@@ -88,3 +88,21 @@ def test_action_economy_resets_for_new_turn() -> None:
 def test_negative_movement_budget_rejected() -> None:
     with pytest.raises(ValidationError):
         ActionEconomy(movement_budget_ft=-1)
+
+
+def test_actions_is_a_package() -> None:
+    import domain.rules.actions as pkg
+
+    assert hasattr(pkg, "__path__")  # modules have no __path__; packages do
+
+
+def test_actions_package_reexports_the_public_surface() -> None:
+    import domain.rules.actions as pkg
+
+    assert pkg.ActionType is ActionType
+    assert pkg.ActionCategory is ActionCategory
+    assert pkg.ACTION_CATEGORY is ACTION_CATEGORY
+    assert pkg.AttackProposal is AttackProposal
+    assert pkg.GenericActionProposal is GenericActionProposal
+    assert pkg.ValidationResult is ValidationResult
+    assert pkg.ActionEconomy is ActionEconomy
