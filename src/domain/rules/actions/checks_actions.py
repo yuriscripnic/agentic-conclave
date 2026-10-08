@@ -1,0 +1,165 @@
+"""Resolvers for the check actions: ability_check, saving_throw, search (R3 spec §3)."""
+
+from __future__ import annotations
+
+from domain.character.abilities import AbilityType
+from domain.combat.state import Combat
+from domain.events.collector import EventCollector
+from domain.events.events import (
+    AbilityCheckRequested,
+    AbilityCheckResolved,
+    ActionRejected,
+    SavingThrowRequested,
+    SavingThrowResolved,
+    SearchRequested,
+    SearchResolved,
+)
+from domain.rules.actions.base import ActionType, GenericActionProposal, ValidationResult
+from domain.rules.actions.protocol import validate_turn
+from domain.rules.checks import CheckResolver
+from domain.rules.dice import DiceRoller
+from domain.world.game import Game
+
+
+def _reject(
+    proposal: GenericActionProposal,
+    reason: str,
+    code: str,
+    collector: EventCollector,
+) -> ValidationResult:
+    collector.record(
+        ActionRejected(
+            actor_id=proposal.actor_id,
+            action_type=proposal.action_type.value,
+            reason=reason,
+        )
+    )
+    return ValidationResult.reject(reason, code)
+
+
+class _CheckResolverBase:
+    action_type: ActionType
+
+    def __init__(self, dice: DiceRoller) -> None:
+        self._checks = CheckResolver(dice)
+
+
+class AbilityCheckResolver(_CheckResolverBase):
+    action_type = ActionType.ABILITY_CHECK
+
+    def validate(
+        self, game: Game, combat: Combat, proposal: GenericActionProposal
+    ) -> ValidationResult:
+        result = validate_turn(game, combat, proposal)
+        if not result.valid:
+            return result
+        if not isinstance(proposal.ability, AbilityType):
+            return ValidationResult.reject("unknown ability", "invalid_action")
+        return result
+
+    def resolve(
+        self,
+        game: Game,
+        combat: Combat,
+        proposal: GenericActionProposal,
+        collector: EventCollector,
+    ) -> ValidationResult:
+        result = self.validate(game, combat, proposal)
+        if not result.valid:
+            return _reject(proposal, result.reason, result.error_code, collector)
+        actor = game.characters[proposal.actor_id]
+        ability = proposal.ability
+        assert ability is not None  # validate guarantees it
+        collector.record(AbilityCheckRequested(character_id=actor.id, ability=ability))
+        modifier = actor.ability_scores.modifier(ability)
+        check = self._checks.ability_check(modifier, dc=proposal.dc)
+        success: bool | None = None if check.dc is None else check.success
+        combat.economy.use(self.action_type)
+        collector.record(
+            AbilityCheckResolved(
+                character_id=actor.id,
+                roll=check.roll,
+                modifier=check.modifier,
+                total=check.total,
+                dc=check.dc,
+                success=success,
+            )
+        )
+        return result
+
+
+class SavingThrowResolver(_CheckResolverBase):
+    action_type = ActionType.SAVING_THROW
+
+    def validate(
+        self, game: Game, combat: Combat, proposal: GenericActionProposal
+    ) -> ValidationResult:
+        result = validate_turn(game, combat, proposal)
+        if not result.valid:
+            return result
+        if not isinstance(proposal.ability, AbilityType):
+            return ValidationResult.reject("unknown ability", "invalid_action")
+        if proposal.dc is None:
+            return ValidationResult.reject("a save requires a DC", "invalid_action")
+        return result
+
+    def resolve(
+        self,
+        game: Game,
+        combat: Combat,
+        proposal: GenericActionProposal,
+        collector: EventCollector,
+    ) -> ValidationResult:
+        result = self.validate(game, combat, proposal)
+        if not result.valid:
+            return _reject(proposal, result.reason, result.error_code, collector)
+        actor = game.characters[proposal.actor_id]
+        ability = proposal.ability
+        dc = proposal.dc
+        assert ability is not None and dc is not None  # validate guarantees both
+        collector.record(
+            SavingThrowRequested(character_id=actor.id, ability=ability, dc=dc)
+        )
+        modifier = actor.ability_scores.modifier(ability)
+        check = self._checks.saving_throw(modifier, dc=dc)
+        combat.economy.use(self.action_type)
+        collector.record(
+            SavingThrowResolved(
+                character_id=actor.id,
+                roll=check.roll,
+                modifier=check.modifier,
+                total=check.total,
+                dc=check.dc,
+                success=check.success,
+            )
+        )
+        return result
+
+
+class SearchResolver(_CheckResolverBase):
+    action_type = ActionType.SEARCH
+
+    def resolve(
+        self,
+        game: Game,
+        combat: Combat,
+        proposal: GenericActionProposal,
+        collector: EventCollector,
+    ) -> ValidationResult:
+        result = validate_turn(game, combat, proposal)
+        if not result.valid:
+            return _reject(proposal, result.reason, result.error_code, collector)
+        actor = game.characters[proposal.actor_id]
+        modifier = actor.ability_scores.modifier(AbilityType.WISDOM)
+        collector.record(SearchRequested(character_id=actor.id))
+        check = self._checks.ability_check(modifier, dc=None)
+        combat.economy.use(self.action_type)
+        collector.record(
+            SearchResolved(
+                character_id=actor.id,
+                roll=check.roll,
+                modifier=check.modifier,
+                total=check.total,
+            )
+        )
+        return result

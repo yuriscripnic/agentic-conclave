@@ -1,7 +1,7 @@
 import pytest
 from collections.abc import Sequence
 
-from domain.character.abilities import AbilityScores
+from domain.character.abilities import AbilityScores, AbilityType
 from domain.character.character import Character, CharacterClass, CharacterType
 from domain.character.vitals import HitPoints
 from domain.character.weapon import Weapon
@@ -298,6 +298,7 @@ def _action_setup(seed: int):
         combat.entries.reverse()
         combat.turn_index = 0
         combat.economy = ActionEconomy(movement_budget_ft=fighter.speed_ft)
+    collector.drain()  # discard the combat_started/initiative_rolled setup events
     return game, engine, combat, collector, fighter.id, goblin.id
 
 
@@ -461,3 +462,71 @@ def test_use_item_matches_the_equipped_weapon_only() -> None:
     assert result.valid
     types = [e.event_type for e in collector.drain()]
     assert "item_used" in types
+
+
+# --- Task 8: ability_check, saving_throw, search resolvers ---
+
+
+def _drained_types(collector: EventCollector) -> list[str]:
+    return [e.event_type for e in collector.drain()]
+
+
+def test_ability_check_rolls_d20_plus_modifier() -> None:
+    game, engine, combat, collector, actor_id, _enemy_id = _action_setup(seed=3)
+    proposal = GenericActionProposal(
+        actor_id=actor_id,
+        action_type=ActionType.ABILITY_CHECK,
+        ability=AbilityType.WISDOM,
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    types = _drained_types(collector)
+    assert types == ["ability_check_requested", "ability_check_resolved"]
+
+
+def test_ability_check_rejects_missing_or_unknown_ability() -> None:
+    game, engine, combat, collector, actor_id, _enemy_id = _action_setup(seed=3)
+    none_ability = GenericActionProposal(
+        actor_id=actor_id, action_type=ActionType.ABILITY_CHECK
+    )
+    result = engine.resolve(game, combat, none_ability, collector)
+    assert result.error_code == "invalid_action"
+
+
+def test_saving_throw_requires_ability_and_dc() -> None:
+    game, engine, combat, collector, actor_id, _enemy_id = _action_setup(seed=3)
+    no_dc = GenericActionProposal(
+        actor_id=actor_id,
+        action_type=ActionType.SAVING_THROW,
+        ability=AbilityType.DEXTERITY,
+    )
+    result = engine.resolve(game, combat, no_dc, collector)
+    assert result.error_code == "invalid_action"
+    no_ability = GenericActionProposal(
+        actor_id=actor_id, action_type=ActionType.SAVING_THROW, dc=13
+    )
+    result = engine.resolve(game, combat, no_ability, collector)
+    assert result.error_code == "invalid_action"
+
+
+def test_saving_throw_resolves_with_success() -> None:
+    game, engine, combat, collector, actor_id, _enemy_id = _action_setup(seed=3)
+    proposal = GenericActionProposal(
+        actor_id=actor_id,
+        action_type=ActionType.SAVING_THROW,
+        ability=AbilityType.DEXTERITY,
+        dc=10,
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    types = _drained_types(collector)
+    assert types == ["saving_throw_requested", "saving_throw_resolved"]
+
+
+def test_search_rolls_wisdom() -> None:
+    game, engine, combat, collector, actor_id, _enemy_id = _action_setup(seed=3)
+    proposal = GenericActionProposal(actor_id=actor_id, action_type=ActionType.SEARCH)
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    types = _drained_types(collector)
+    assert types == ["search_requested", "search_resolved"]

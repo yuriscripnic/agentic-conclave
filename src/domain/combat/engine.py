@@ -28,6 +28,11 @@ from domain.rules.actions import (
     UseItemResolver,
     ValidationResult,
 )
+from domain.rules.actions.checks_actions import (
+    AbilityCheckResolver,
+    SavingThrowResolver,
+    SearchResolver,
+)
 from domain.rules.checks import CheckResolver
 from domain.rules.dice import DiceRoller
 from domain.space.board import Board, Spawns
@@ -94,6 +99,9 @@ class CombatEngine:
         self._register(HelpResolver())
         self._register(ReadyResolver())
         self._register(UseItemResolver())
+        self._register(AbilityCheckResolver(dice))
+        self._register(SavingThrowResolver(dice))
+        self._register(SearchResolver(dice))
 
     def _register(self, resolver: ActionResolver) -> None:
         key = resolver.action_type

@@ -19,12 +19,15 @@ from domain.rules.actions.base import (
 
 _LAZY = (
     "ActionResolver",
+    "AbilityCheckResolver",
     "AttackResolver",
     "DashResolver",
     "DisengageResolver",
     "DodgeResolver",
     "HelpResolver",
     "ReadyResolver",
+    "SavingThrowResolver",
+    "SearchResolver",
     "UseItemResolver",
     "validate_turn",
 )
@@ -35,12 +38,15 @@ __all__ = [
     "ActionEconomy",
     "ActionResolver",
     "ActionType",
+    "AbilityCheckResolver",
     "AttackProposal",
     "AttackResolver",
     "DashResolver",
     "DisengageResolver",
     "DodgeResolver",
     "GenericActionProposal",
+    "SavingThrowResolver",
+    "SearchResolver",
     "ValidationResult",
     "validate_turn",
 ]
@@ -59,6 +65,18 @@ def __getattr__(name: str):  # noqa: ANN202 - PEP 562 hook
         from domain.rules.actions.attack import AttackResolver
 
         return AttackResolver
+    if name == "AbilityCheckResolver":
+        from domain.rules.actions.checks_actions import AbilityCheckResolver
+
+        return AbilityCheckResolver
+    if name == "SavingThrowResolver":
+        from domain.rules.actions.checks_actions import SavingThrowResolver
+
+        return SavingThrowResolver
+    if name == "SearchResolver":
+        from domain.rules.actions.checks_actions import SearchResolver
+
+        return SearchResolver
     if name == "DashResolver":
         from domain.rules.actions.generic import DashResolver
 
