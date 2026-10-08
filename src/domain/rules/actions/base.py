@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 
+from domain.character.abilities import AbilityType
 from domain.common.errors import ActionNotAvailableError, ValidationError
 from domain.common.ids import CharacterId
 
@@ -63,6 +64,11 @@ class AttackProposal:
 class GenericActionProposal:
     actor_id: CharacterId
     action_type: ActionType
+    ability: AbilityType | None = None
+    dc: int | None = None
+    target_id: CharacterId | None = None
+    item_id: str | None = None
+    trigger: str | None = None
 
 
 @dataclass(frozen=True)

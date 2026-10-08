@@ -40,7 +40,7 @@ from domain.common.ids import CampaignId, CharacterId, GameId, LocationId
 from domain.events.collector import EventCollector, EventEnvelope
 from domain.events.events import GameCreated, GameStarted
 from domain.events.repository import EventRepository
-from domain.rules.actions import AttackProposal
+from domain.rules.actions import ActionType, AttackProposal, GenericActionProposal
 from domain.rules.dice import DiceRoller
 from domain.rules.ruleset import Ruleset
 from domain.world.game import Game, GameStatus
@@ -259,15 +259,41 @@ class GameService:
             game_over=game_over,
         )
 
-    def _proposal_from(self, command: SubmitActionCommand) -> AttackProposal:
-        if command.action_type != "attack":
+    _GENERIC_ACTION_TYPES: frozenset[str] = frozenset(
+        action.value
+        for action in ActionType
+        if action not in (ActionType.ATTACK, ActionType.MOVE)
+    )
+
+    def _proposal_from(
+        self, command: SubmitActionCommand
+    ) -> AttackProposal | GenericActionProposal:
+        if command.action_type == "attack":
+            if command.target_id is None:
+                raise InvalidActionError("an attack requires a target")
+            return AttackProposal(
+                actor_id=command.actor_id,
+                target_id=command.target_id,
+                weapon_id=command.weapon_id,
+            )
+        if command.action_type not in self._GENERIC_ACTION_TYPES:
             raise InvalidActionError(f"unsupported action type: {command.action_type}")
-        if command.target_id is None:
-            raise InvalidActionError("an attack requires a target")
-        return AttackProposal(
+        ability: AbilityType | None = None
+        if command.ability is not None:
+            try:
+                ability = AbilityType(command.ability)
+            except ValueError as error:
+                raise InvalidActionError(
+                    f"unknown ability: {command.ability}"
+                ) from error
+        return GenericActionProposal(
             actor_id=command.actor_id,
+            action_type=ActionType(command.action_type),
+            ability=ability,
+            dc=command.dc,
             target_id=command.target_id,
-            weapon_id=command.weapon_id,
+            item_id=command.item_id,
+            trigger=command.trigger,
         )
 
     def _run_enemy_chain(

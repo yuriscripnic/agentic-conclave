@@ -265,3 +265,12 @@ def test_engine_rejects_unregistered_action_type() -> None:
     proposal = GenericActionProposal(actor_id=actor_id, action_type=ActionType.DODGE)
     with pytest.raises(ValidationError):
         engine.resolve(game, combat, proposal, collector)
+
+
+def test_generic_proposal_defaults_are_none() -> None:
+    proposal = GenericActionProposal(actor_id=_fighter().id, action_type=ActionType.DASH)
+    assert proposal.ability is None
+    assert proposal.dc is None
+    assert proposal.target_id is None
+    assert proposal.item_id is None
+    assert proposal.trigger is None

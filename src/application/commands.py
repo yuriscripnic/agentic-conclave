@@ -65,6 +65,10 @@ class SubmitActionCommand:
     action_type: str
     target_id: CharacterId | None = None
     weapon_id: str | None = None
+    ability: str | None = None
+    dc: int | None = None
+    item_id: str | None = None
+    trigger: str | None = None
 
 
 @dataclass(frozen=True)

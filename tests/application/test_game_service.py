@@ -379,3 +379,38 @@ def test_the_rulesets_diagonal_rule_reaches_grid_combat() -> None:
 
     assert report.accepted is True
     assert any(e.event_type == "attack_resolved" for e in report.events)
+
+
+def test_proposal_from_builds_generic_proposals() -> None:
+    from domain.rules.actions import ActionType, GenericActionProposal
+
+    service, game_id, arin_id, _goblin_id = _started_game(seed=42)
+    command = SubmitActionCommand(
+        game_id=game_id, actor_id=arin_id, action_type="dodge"
+    )
+    proposal = service._proposal_from(command)
+    assert isinstance(proposal, GenericActionProposal)
+    assert proposal.action_type is ActionType.DODGE
+
+
+def test_proposal_from_rejects_unknown_action_type() -> None:
+    from domain.common.errors import InvalidActionError
+
+    service, game_id, arin_id, _goblin_id = _started_game(seed=42)
+    command = SubmitActionCommand(
+        game_id=game_id, actor_id=arin_id, action_type="cartwheel"
+    )
+    with pytest.raises(InvalidActionError):
+        service._proposal_from(command)
+
+
+def test_proposal_from_rejects_unknown_ability_string() -> None:
+    from domain.common.errors import InvalidActionError
+
+    service, game_id, arin_id, _goblin_id = _started_game(seed=42)
+    command = SubmitActionCommand(
+        game_id=game_id, actor_id=arin_id, action_type="ability_check",
+        ability="pizzazz",
+    )
+    with pytest.raises(InvalidActionError):
+        service._proposal_from(command)
