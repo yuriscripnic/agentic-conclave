@@ -5,12 +5,15 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from domain.combat.state import Combat, CombatStatus, roll_initiative
+from domain.character.character import Character
 from domain.common.errors import ValidationError
 from domain.common.ids import CharacterId
 from domain.events.collector import EventCollector
 from domain.events.events import (
     CombatEnded,
     CombatStarted,
+    ConditionApplied,
+    ConditionRemoved,
     InitiativeRolled,
     TurnEnded,
     TurnStarted,
@@ -31,6 +34,7 @@ from domain.rules.actions import (
     UseItemResolver,
     ValidationResult,
 )
+from domain.rules.conditions import ActiveCondition, ConditionType
 from domain.rules.actions.checks_actions import (
     AbilityCheckResolver,
     SavingThrowResolver,
@@ -200,6 +204,82 @@ class CombatEngine:
                 TurnStarted(round_number=combat.round_number, actor_id=candidate)
             )
             return
+
+    def apply_condition(
+        self,
+        game: Game,
+        combat: Combat,
+        collector: EventCollector,
+        target_id: CharacterId,
+        condition: ActiveCondition,
+    ) -> ValidationResult:
+        invalid = self._condition_target_check(game, combat, target_id)
+        if invalid is not None:
+            return invalid
+        target = game.characters[target_id]
+        already_present = target.has_condition(condition.type)
+        if not already_present:
+            target.add_condition(condition)
+            collector.record(
+                ConditionApplied(
+                    character_id=target_id,
+                    condition_type=condition.type.value,
+                    source_id=(
+                        str(condition.source_id)
+                        if condition.source_id is not None
+                        else None
+                    ),
+                )
+            )
+        return ValidationResult.ok()
+
+    def remove_condition(
+        self,
+        game: Game,
+        combat: Combat,
+        collector: EventCollector,
+        target_id: CharacterId,
+        condition_type: ConditionType,
+        reason: str = "removed",
+    ) -> ValidationResult:
+        if combat.status is not CombatStatus.ACTIVE:
+            return ValidationResult.reject(
+                "combat is not active", "combat_not_active"
+            )
+        target = game.characters.get(target_id)
+        if target is None:
+            return ValidationResult.reject(
+                "invalid target", "invalid_target"
+            )
+        if target.is_defeated() and reason != "defeated":
+            return ValidationResult.reject(
+                "invalid target", "invalid_target"
+            )
+        if not target.has_condition(condition_type):
+            return ValidationResult.reject(
+                "target does not have that condition", "invalid_action"
+            )
+        target.remove_condition(condition_type)
+        collector.record(
+            ConditionRemoved(
+                character_id=target_id,
+                condition_type=condition_type.value,
+                reason=reason,
+            )
+        )
+        return ValidationResult.ok()
+
+    def _condition_target_check(
+        self, game: Game, combat: Combat, target_id: CharacterId
+    ) -> ValidationResult | None:
+        if combat.status is not CombatStatus.ACTIVE:
+            return ValidationResult.reject(
+                "combat is not active", "combat_not_active"
+            )
+        target: Character | None = game.characters.get(target_id)
+        if target is None or target.is_defeated():
+            return ValidationResult.reject("invalid target", "invalid_target")
+        return None
 
     def _end(self, combat: Combat, collector: EventCollector, winner_side: str) -> None:
         combat.status = CombatStatus.ENDED

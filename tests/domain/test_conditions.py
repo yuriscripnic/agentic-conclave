@@ -1,5 +1,9 @@
 # tests/domain/test_conditions.py
 from domain.character.abilities import AbilityType
+from domain.combat.state import CombatStatus
+from domain.events.collector import EventCollector
+from domain.events.events import ConditionApplied, ConditionRemoved
+from domain.rules.actions.base import ValidationResult
 from domain.rules.conditions import (
     EFFECTS,
     ActiveCondition,
@@ -158,3 +162,186 @@ class TestHelpers:
 
     def test_effects_for_no_conditions(self) -> None:
         assert effects_for(self.make_character()) == ConditionEffects()
+
+
+class TestEngineConditionManagement:
+    """CombatEngine.apply_condition / remove_condition (R4 task 3)."""
+
+    def _setup(self):
+        from test_combat import _fighter, _game, _goblin, _start
+        from domain.rules.dice import DiceRoller
+
+        fighter = _fighter()
+        goblin = _goblin()
+        game = _game(fighter, goblin)
+        engine, combat, collector = _start(DiceRoller(seed=1), game)
+        return engine, game, combat, collector, fighter, goblin
+
+    def _applied(self, collector):
+        return [
+            e
+            for e in collector.events
+            if e.event_type == "condition_applied"
+        ]
+
+    def _removed(self, collector):
+        return [
+            e
+            for e in collector.events
+            if e.event_type == "condition_removed"
+        ]
+
+    def test_apply_condition_records_event_and_state(self) -> None:
+        engine, game, combat, collector, fighter, goblin = self._setup()
+        condition = ActiveCondition(
+            ConditionType.POISONED,
+            source_id=fighter.id,
+            save_ability=AbilityType.CONSTITUTION,
+            save_dc=13,
+        )
+        result = engine.apply_condition(
+            game, combat, collector, goblin.id, condition
+        )
+        assert isinstance(result, ValidationResult)
+        assert result.valid is True
+        assert goblin.has_condition(ConditionType.POISONED)
+        applied = self._applied(collector)
+        assert len(applied) == 1
+        payload = applied[0].payload
+        assert payload["character_id"] == str(goblin.id)
+        assert payload["condition_type"] == "poisoned"
+        assert payload["source_id"] == str(fighter.id)
+
+    def test_reapplying_same_type_is_idempotent_and_records_nothing(
+        self,
+    ) -> None:
+        engine, game, combat, collector, fighter, goblin = self._setup()
+        first = ActiveCondition(
+            ConditionType.POISONED,
+            source_id=fighter.id,
+            save_ability=AbilityType.CONSTITUTION,
+            save_dc=13,
+        )
+        second = ActiveCondition(ConditionType.POISONED)
+        assert engine.apply_condition(
+            game, combat, collector, goblin.id, first
+        ).valid
+        assert engine.apply_condition(
+            game, combat, collector, goblin.id, second
+        ).valid
+        assert len(goblin.conditions) == 1
+        assert len(self._applied(collector)) == 1
+
+    def test_apply_condition_rejects_inactive_combat(self) -> None:
+        engine, game, combat, collector, fighter, goblin = self._setup()
+        combat.status = CombatStatus.ENDED
+        result = engine.apply_condition(
+            game, combat, collector, goblin.id, ActiveCondition(
+                ConditionType.POISONED
+            )
+        )
+        assert result.valid is False
+        assert result.error_code == "combat_not_active"
+
+    def test_apply_condition_rejects_missing_target(self) -> None:
+        engine, game, combat, collector, fighter, goblin = self._setup()
+        from domain.common.ids import CharacterId
+
+        result = engine.apply_condition(
+            game, combat, collector, CharacterId.generate(),
+            ActiveCondition(ConditionType.POISONED),
+        )
+        assert result.valid is False
+        assert result.error_code == "invalid_target"
+        assert not self._applied(collector)
+
+    def test_apply_condition_rejects_defeated_target(self) -> None:
+        engine, game, combat, collector, fighter, goblin = self._setup()
+        goblin.apply_damage(999)
+        result = engine.apply_condition(
+            game, combat, collector, goblin.id, ActiveCondition(
+                ConditionType.POISONED
+            )
+        )
+        assert result.valid is False
+        assert result.error_code == "invalid_target"
+        assert not self._applied(collector)
+
+    def test_remove_condition_records_event_with_reason(self) -> None:
+        engine, game, combat, collector, fighter, goblin = self._setup()
+        engine.apply_condition(
+            game, combat, collector, goblin.id,
+            ActiveCondition(ConditionType.POISONED),
+        )
+        result = engine.remove_condition(
+            game, combat, collector, goblin.id,
+            ConditionType.POISONED, reason="recovered",
+        )
+        assert result.valid is True
+        assert not goblin.has_condition(ConditionType.POISONED)
+        removed = self._removed(collector)
+        assert len(removed) == 1
+        payload = removed[0].payload
+        assert payload["character_id"] == str(goblin.id)
+        assert payload["condition_type"] == "poisoned"
+        assert payload["reason"] == "recovered"
+
+    def test_remove_condition_defaults_to_removed_reason(self) -> None:
+        engine, game, combat, collector, fighter, goblin = self._setup()
+        engine.apply_condition(
+            game, combat, collector, goblin.id,
+            ActiveCondition(ConditionType.PRONE),
+        )
+        assert engine.remove_condition(
+            game, combat, collector, goblin.id, ConditionType.PRONE
+        ).valid
+        payload = self._removed(collector)[-1].payload
+        assert payload["reason"] == "removed"
+
+    def test_remove_absent_condition_rejects(self) -> None:
+        engine, game, combat, collector, fighter, goblin = self._setup()
+        result = engine.remove_condition(
+            game, combat, collector, goblin.id, ConditionType.STUNNED
+        )
+        assert result.valid is False
+        assert result.error_code == "invalid_action"
+        assert not self._removed(collector)
+
+    def test_remove_condition_rejects_inactive_combat(self) -> None:
+        engine, game, combat, collector, fighter, goblin = self._setup()
+        engine.apply_condition(
+            game, combat, collector, goblin.id,
+            ActiveCondition(ConditionType.POISONED),
+        )
+        combat.status = CombatStatus.ENDED
+        result = engine.remove_condition(
+            game, combat, collector, goblin.id, ConditionType.POISONED
+        )
+        assert result.valid is False
+        assert result.error_code == "combat_not_active"
+        assert goblin.has_condition(ConditionType.POISONED)
+
+    def test_remove_condition_rejects_missing_target(self) -> None:
+        engine, game, combat, collector, fighter, goblin = self._setup()
+        from domain.common.ids import CharacterId
+
+        result = engine.remove_condition(
+            game, combat, collector, CharacterId.generate(),
+            ConditionType.POISONED,
+        )
+        assert result.valid is False
+        assert result.error_code == "invalid_target"
+
+    def test_remove_defeated_reason_allows_defeated_target(self) -> None:
+        engine, game, combat, collector, fighter, goblin = self._setup()
+        engine.apply_condition(
+            game, combat, collector, goblin.id,
+            ActiveCondition(ConditionType.POISONED),
+        )
+        goblin.apply_damage(999)
+        result = engine.remove_condition(
+            game, combat, collector, goblin.id,
+            ConditionType.POISONED, reason="defeated",
+        )
+        assert result.valid is True
+        assert not goblin.has_condition(ConditionType.POISONED)

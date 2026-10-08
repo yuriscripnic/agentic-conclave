@@ -177,3 +177,36 @@ class SearchResolved(BaseEvent):
 class ItemUsed(BaseEvent):
     actor_id: CharacterId
     item_id: str
+
+
+@dataclass(frozen=True)
+class ConditionApplied(BaseEvent):
+    character_id: CharacterId
+    condition_type: str
+    source_id: str | None
+
+
+@dataclass(frozen=True)
+class ConditionRemoved(BaseEvent):
+    character_id: CharacterId
+    condition_type: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class RecoverySaveRequested(BaseEvent):
+    character_id: CharacterId
+    condition_type: str
+    ability: str
+    dc: int
+
+
+@dataclass(frozen=True)
+class RecoverySaveResolved(BaseEvent):
+    character_id: CharacterId
+    condition_type: str
+    roll: int
+    modifier: int
+    total: int
+    dc: int
+    success: bool
