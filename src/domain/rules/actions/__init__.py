@@ -23,6 +23,9 @@ _LAZY = (
     "DashResolver",
     "DisengageResolver",
     "DodgeResolver",
+    "HelpResolver",
+    "ReadyResolver",
+    "UseItemResolver",
     "validate_turn",
 )
 
@@ -68,4 +71,16 @@ def __getattr__(name: str):  # noqa: ANN202 - PEP 562 hook
         from domain.rules.actions.generic import DisengageResolver
 
         return DisengageResolver
+    if name == "HelpResolver":
+        from domain.rules.actions.generic import HelpResolver
+
+        return HelpResolver
+    if name == "ReadyResolver":
+        from domain.rules.actions.generic import ReadyResolver
+
+        return ReadyResolver
+    if name == "UseItemResolver":
+        from domain.rules.actions.generic import UseItemResolver
+
+        return UseItemResolver
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

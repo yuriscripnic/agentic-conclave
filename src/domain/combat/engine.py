@@ -23,6 +23,9 @@ from domain.rules.actions import (
     DashResolver,
     DisengageResolver,
     DodgeResolver,
+    HelpResolver,
+    ReadyResolver,
+    UseItemResolver,
     ValidationResult,
 )
 from domain.rules.checks import CheckResolver
@@ -88,6 +91,9 @@ class CombatEngine:
         self._register(DashResolver())
         self._register(DodgeResolver())
         self._register(DisengageResolver())
+        self._register(HelpResolver())
+        self._register(ReadyResolver())
+        self._register(UseItemResolver())
 
     def _register(self, resolver: ActionResolver) -> None:
         key = resolver.action_type

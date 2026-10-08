@@ -1,4 +1,4 @@
-"""Resolvers for the state-effect actions: dash, dodge, disengage (R3 spec §3)."""
+"""Resolvers for the state-effect actions: dash, dodge, disengage, help, ready, use_item (R3 spec §3)."""
 
 from __future__ import annotations
 
@@ -9,6 +9,9 @@ from domain.events.events import (
     DashResolved,
     DisengageResolved,
     DodgeResolved,
+    HelpResolved,
+    ItemUsed,
+    ReadiedAction,
 )
 from domain.rules.actions.base import (
     ActionType,
@@ -16,6 +19,7 @@ from domain.rules.actions.base import (
     ValidationResult,
 )
 from domain.rules.actions.protocol import validate_turn
+from domain.space.geometry import distance_ft
 from domain.world.game import Game
 
 
@@ -113,3 +117,105 @@ class DisengageResolver(_TurnEffectResolver):
     ) -> None:
         combat.disengaging.add(proposal.actor_id)
         collector.record(DisengageResolved(character_id=proposal.actor_id))
+
+
+class HelpResolver(_TurnEffectResolver):
+    action_type = ActionType.HELP
+
+    def validate(
+        self, game: Game, combat: Combat, proposal: GenericActionProposal
+    ) -> ValidationResult:
+        result = validate_turn(game, combat, proposal)
+        if not result.valid:
+            return result
+        if proposal.target_id is None:
+            return ValidationResult.reject("help requires a target", "invalid_target")
+        target = game.characters.get(proposal.target_id)
+        if target is None or target.is_defeated():
+            return ValidationResult.reject("invalid target", "invalid_target")
+        if game.side_of(target.id) != game.side_of(proposal.actor_id):
+            return ValidationResult.reject(
+                "cannot help a member of the other side", "invalid_target"
+            )
+        board = combat.board
+        if board is None:
+            return result
+        actor_square = combat.positions.get(proposal.actor_id)
+        target_square = combat.positions.get(proposal.target_id)
+        if actor_square is None or target_square is None:
+            return ValidationResult.reject(
+                "target is not part of this encounter", "invalid_target"
+            )
+        if distance_ft(actor_square, target_square) > 5:
+            return ValidationResult.reject("ally is out of reach", "out_of_range")
+        return result
+
+    def _apply(
+        self,
+        game: Game,
+        combat: Combat,
+        proposal: GenericActionProposal,
+        collector: EventCollector,
+    ) -> None:
+        combat.helped[proposal.target_id] = proposal.actor_id
+        collector.record(
+            HelpResolved(actor_id=proposal.actor_id, target_id=proposal.target_id)
+        )
+
+
+class ReadyResolver(_TurnEffectResolver):
+    action_type = ActionType.READY
+
+    def validate(
+        self, game: Game, combat: Combat, proposal: GenericActionProposal
+    ) -> ValidationResult:
+        result = validate_turn(game, combat, proposal)
+        if not result.valid:
+            return result
+        if proposal.trigger is None or not proposal.trigger.strip():
+            return ValidationResult.reject("ready requires a trigger", "invalid_action")
+        return result
+
+    def _apply(
+        self,
+        game: Game,
+        combat: Combat,
+        proposal: GenericActionProposal,
+        collector: EventCollector,
+    ) -> None:
+        trigger = proposal.trigger.strip() if proposal.trigger else ""
+        combat.readied[proposal.actor_id] = trigger
+        collector.record(ReadiedAction(actor_id=proposal.actor_id, trigger=trigger))
+
+
+class UseItemResolver(_TurnEffectResolver):
+    action_type = ActionType.USE_ITEM
+
+    def validate(
+        self, game: Game, combat: Combat, proposal: GenericActionProposal
+    ) -> ValidationResult:
+        result = validate_turn(game, combat, proposal)
+        if not result.valid:
+            return result
+        actor = game.characters[proposal.actor_id]
+        equipped = actor.equipped_weapon
+        if (
+            proposal.item_id is None
+            or equipped is None
+            or proposal.item_id != equipped.weapon_id
+        ):
+            return ValidationResult.reject(
+                "unknown item (only the equipped weapon is usable until R7)",
+                "invalid_action",
+            )
+        return result
+
+    def _apply(
+        self,
+        game: Game,
+        combat: Combat,
+        proposal: GenericActionProposal,
+        collector: EventCollector,
+    ) -> None:
+        item_id = proposal.item_id or ""
+        collector.record(ItemUsed(actor_id=proposal.actor_id, item_id=item_id))

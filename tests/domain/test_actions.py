@@ -1,4 +1,5 @@
 import pytest
+from collections.abc import Sequence
 
 from domain.character.abilities import AbilityScores
 from domain.character.character import Character, CharacterClass, CharacterType
@@ -20,6 +21,8 @@ from domain.rules.actions import (
     validate_turn,
 )
 from domain.rules.dice import DiceRoller
+from domain.space.board import Board, Spawns
+from domain.space.square import Square
 from domain.world.game import Game
 
 
@@ -191,11 +194,15 @@ def _game(*members: Character) -> Game:
 def _start(
     dice: DiceRoller,
     game: Game,
+    board: Board | None = None,
+    spawns: Spawns | None = None,
+    participants: Sequence[CharacterId] | None = None,
 ) -> tuple[CombatEngine, Combat, EventCollector]:
     engine = CombatEngine(dice)
     collector = EventCollector(game_id=game.game_id)
-    participants = (*game.party_ids, *game.enemy_ids)
-    combat = engine.start(game, participants, collector)
+    if participants is None:
+        participants = (*game.party_ids, *game.enemy_ids)
+    combat = engine.start(game, participants, collector, board=board, spawns=spawns)
     return engine, combat, collector
 
 
@@ -350,3 +357,107 @@ def test_second_action_of_the_turn_is_rejected() -> None:
     dash = GenericActionProposal(actor_id=actor_id, action_type=ActionType.DASH)
     result = engine.resolve(game, combat, dash, collector)
     assert (result.valid, result.error_code) == (False, "action_unavailable")
+
+
+# --- Task 7: help, ready, use_item resolvers ---
+
+
+def test_help_requires_a_target_on_the_same_side() -> None:
+    game, engine, combat, collector, actor_id, enemy_id = _action_setup(seed=3)
+    missing = GenericActionProposal(actor_id=actor_id, action_type=ActionType.HELP)
+    assert engine.resolve(game, combat, missing, collector).error_code == "invalid_target"
+    foe = GenericActionProposal(
+        actor_id=actor_id, action_type=ActionType.HELP, target_id=enemy_id
+    )
+    assert engine.resolve(game, combat, foe, collector).error_code == "invalid_target"
+
+
+def test_help_records_the_mapping_and_clears_next_turn() -> None:
+    fighter = _fighter()
+    ally = _fighter("Brix")
+    goblin = _goblin()
+    game = _game(fighter, ally, goblin)
+    engine, combat, collector = _start(DiceRoller(seed=3), game)
+    if combat.active_actor() != fighter.id:
+        combat.entries.reverse()
+        combat.turn_index = 0
+        combat.economy = ActionEconomy(movement_budget_ft=fighter.speed_ft)
+    proposal = GenericActionProposal(
+        actor_id=fighter.id, action_type=ActionType.HELP, target_id=ally.id
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    assert combat.helped[ally.id] == fighter.id
+    types = [e.event_type for e in collector.drain()]
+    assert "help_resolved" in types
+
+    engine.advance_turn(game, combat, collector)
+    while combat.active_actor() != fighter.id:
+        engine.advance_turn(game, combat, collector)
+    assert ally.id not in combat.helped
+
+
+def test_help_rejects_distant_allies_on_a_board() -> None:
+    fighter = _fighter()
+    ally = _fighter("Brix")
+    goblin = _goblin()
+    game = _game(fighter, ally, goblin)
+    board = Board(width=10, height=10)
+    spawns = Spawns(
+        party=(Square(x=0, y=0), Square(x=9, y=9)), enemies=(Square(x=5, y=5),)
+    )
+    engine, combat, collector = _start(
+        DiceRoller(seed=3),
+        game,
+        board=board,
+        spawns=spawns,
+        participants=(*game.party_ids, *game.enemy_ids),
+    )
+    if combat.active_actor() != fighter.id:
+        combat.entries.reverse()
+        combat.turn_index = 0
+        combat.economy = ActionEconomy(movement_budget_ft=fighter.speed_ft)
+    proposal = GenericActionProposal(
+        actor_id=fighter.id, action_type=ActionType.HELP, target_id=ally.id
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert (result.valid, result.error_code) == (False, "out_of_range")
+
+
+def test_ready_records_the_trigger_and_clears_next_turn() -> None:
+    game, engine, combat, collector, actor_id, _enemy_id = _action_setup(seed=3)
+    empty = GenericActionProposal(
+        actor_id=actor_id, action_type=ActionType.READY, trigger="   "
+    )
+    assert engine.resolve(game, combat, empty, collector).error_code == "invalid_action"
+
+    proposal = GenericActionProposal(
+        actor_id=actor_id, action_type=ActionType.READY, trigger="when the goblin moves"
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    assert combat.readied[actor_id] == "when the goblin moves"
+    types = [e.event_type for e in collector.drain()]
+    assert "readied_action" in types
+
+    engine.advance_turn(game, combat, collector)
+    while combat.active_actor() != actor_id:
+        engine.advance_turn(game, combat, collector)
+    assert actor_id not in combat.readied
+
+
+def test_use_item_matches_the_equipped_weapon_only() -> None:
+    game, engine, combat, collector, actor_id, _enemy_id = _action_setup(seed=3)
+    wrong = GenericActionProposal(
+        actor_id=actor_id, action_type=ActionType.USE_ITEM, item_id="potion"
+    )
+    result = engine.resolve(game, combat, wrong, collector)
+    assert (result.valid, result.error_code) == (False, "invalid_action")
+
+    good = GenericActionProposal(
+        actor_id=actor_id, action_type=ActionType.USE_ITEM, item_id="longsword"
+    )
+    result = engine.resolve(game, combat, good, collector)
+    assert result.valid
+    types = [e.event_type for e in collector.drain()]
+    assert "item_used" in types
