@@ -269,7 +269,7 @@ def test_engine_rejects_unregistered_action_type() -> None:
     game = _game(_fighter(), _goblin())
     engine, combat, collector = _start(DiceRoller(seed=0), game)
     actor_id = combat.active_actor()
-    proposal = GenericActionProposal(actor_id=actor_id, action_type=ActionType.HIDE)
+    proposal = GenericActionProposal(actor_id=actor_id, action_type=ActionType.MOVE)
     with pytest.raises(ValidationError):
         engine.resolve(game, combat, proposal, collector)
 
@@ -530,3 +530,78 @@ def test_search_rolls_wisdom() -> None:
     assert result.valid
     types = _drained_types(collector)
     assert types == ["search_requested", "search_resolved"]
+
+
+# --- Task 9: the hide resolver + the no-dead-enum registry test ---
+
+
+def _board_setup():
+    """Fighter and goblin on a 10x10 board, far apart, no walls between."""
+    fighter = _fighter()
+    goblin = _goblin()
+    game = _game(fighter, goblin)
+    board = Board(width=10, height=10)
+    spawns = Spawns(party=(Square(x=0, y=0),), enemies=(Square(x=9, y=9),))
+    engine, combat, collector = _start(
+        DiceRoller(seed=3),
+        game,
+        board=board,
+        spawns=spawns,
+        participants=(*game.party_ids, *game.enemy_ids),
+    )
+    if combat.active_actor() != fighter.id:
+        combat.entries.reverse()
+        combat.turn_index = 0
+        combat.economy = ActionEconomy(movement_budget_ft=fighter.speed_ft)
+    return game, engine, combat, collector, fighter.id
+
+
+def test_hide_rejects_on_an_ungridded_encounter() -> None:
+    game, engine, combat, collector, actor_id, _enemy_id = _action_setup(seed=3)
+    proposal = GenericActionProposal(actor_id=actor_id, action_type=ActionType.HIDE)
+    result = engine.resolve(game, combat, proposal, collector)
+    assert (result.valid, result.error_code) == (False, "action_unavailable")
+
+
+def test_hide_rejects_when_an_enemy_sees_the_actor() -> None:
+    game, engine, combat, collector, actor_id = _board_setup()
+    proposal = GenericActionProposal(actor_id=actor_id, action_type=ActionType.HIDE)
+    result = engine.resolve(game, combat, proposal, collector)
+    assert (result.valid, result.error_code) == (False, "action_unavailable")
+
+
+def test_hide_succeeds_out_of_sight_and_marks_hidden() -> None:
+    fighter = _fighter()
+    goblin = _goblin()
+    game = _game(fighter, goblin)
+    # A wall column separates them: no corner-to-corner sight line survives.
+    walls = frozenset(Square(x=5, y=y) for y in range(10))
+    board = Board(width=10, height=10, walls=walls)
+    spawns = Spawns(party=(Square(x=0, y=0),), enemies=(Square(x=9, y=9),))
+    engine, combat, collector = _start(
+        DiceRoller(seed=3),
+        game,
+        board=board,
+        spawns=spawns,
+        participants=(*game.party_ids, *game.enemy_ids),
+    )
+    if combat.active_actor() != fighter.id:
+        combat.entries.reverse()
+        combat.turn_index = 0
+        combat.economy = ActionEconomy(movement_budget_ft=fighter.speed_ft)
+    collector.drain()  # discard the combat_started/initiative_rolled setup events
+    proposal = GenericActionProposal(actor_id=fighter.id, action_type=ActionType.HIDE)
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    types = [e.event_type for e in collector.drain()]
+    assert types == ["hide_attempted", "hide_resolved"]
+    assert fighter.id in combat.hidden
+
+
+def test_every_action_type_except_move_has_a_resolver() -> None:
+    game = _game(_fighter(), _goblin())
+    engine, _combat, _collector = _start(DiceRoller(seed=0), game)
+    for member in ActionType:
+        if member is ActionType.MOVE:  # exempted explicitly (spec §1)
+            continue
+        assert member in engine._resolvers, f"no resolver for {member}"

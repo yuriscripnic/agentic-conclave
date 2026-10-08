@@ -25,6 +25,7 @@ _LAZY = (
     "DisengageResolver",
     "DodgeResolver",
     "HelpResolver",
+    "HideResolver",
     "ReadyResolver",
     "SavingThrowResolver",
     "SearchResolver",
@@ -93,6 +94,10 @@ def __getattr__(name: str):  # noqa: ANN202 - PEP 562 hook
         from domain.rules.actions.generic import HelpResolver
 
         return HelpResolver
+    if name == "HideResolver":
+        from domain.rules.actions.hide import HideResolver
+
+        return HideResolver
     if name == "ReadyResolver":
         from domain.rules.actions.generic import ReadyResolver
 

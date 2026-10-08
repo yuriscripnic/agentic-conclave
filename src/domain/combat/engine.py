@@ -24,6 +24,7 @@ from domain.rules.actions import (
     DisengageResolver,
     DodgeResolver,
     HelpResolver,
+    HideResolver,
     ReadyResolver,
     UseItemResolver,
     ValidationResult,
@@ -97,6 +98,7 @@ class CombatEngine:
         self._register(DodgeResolver())
         self._register(DisengageResolver())
         self._register(HelpResolver())
+        self._register(HideResolver(dice))
         self._register(ReadyResolver())
         self._register(UseItemResolver())
         self._register(AbilityCheckResolver(dice))
