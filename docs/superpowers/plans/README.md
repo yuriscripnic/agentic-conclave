@@ -45,7 +45,7 @@ mandated by the Implementation Plan document.
 | 14 | `2026-10-06-rules-core-r1-grid.md` | R1 Grid & space - battle map, coordinates, distance, reach, cover, line of sight | Complete |
 | 15 | `2026-10-07-rules-core-r2-ruleset.md` | R2 Ruleset & data - Ruleset port, `data/rules/*.toml`, loader, SRD NOTICE | Complete |
 | 16 | `2026-10-08-rules-core-r3-actions.md` | R3 Actions - resolvers and events for the nine inert actions, bonus/reaction members | Complete |
-| 17 | `<date>-rules-core-r4-conditions.md` | R4 Conditions - typed SRD conditions with mechanical effects | Planned |
+| 17 | `2026-10-08-rules-core-r4-conditions.md` | R4 Conditions - typed SRD conditions with mechanical effects | Complete |
 | 18 | `<date>-rules-core-r5-life-death.md` | R5 Life & death - dying, death saves, stabilization, healing, rests | Planned |
 | 19 | `<date>-rules-core-r6-skills.md` | R6 Skills & contests - skills, passive scores, grapple/shove | Planned |
 | 20 | `<date>-rules-core-r7-inventory.md` | R7 Inventory - items, equip, armor to AC, consumables, loot, gold | Planned |
