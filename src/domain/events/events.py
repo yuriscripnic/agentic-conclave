@@ -210,3 +210,55 @@ class RecoverySaveResolved(BaseEvent):
     total: int
     dc: int
     success: bool
+
+
+@dataclass(frozen=True)
+class DroppedUnconscious(BaseEvent):
+    character_id: CharacterId
+
+
+@dataclass(frozen=True)
+class DeathSaveFailed(BaseEvent):
+    character_id: CharacterId
+    automatic: bool
+
+
+@dataclass(frozen=True)
+class DeathSaveResolved(BaseEvent):
+    character_id: CharacterId
+    roll: int
+    success: bool | None
+
+
+@dataclass(frozen=True)
+class Stabilized(BaseEvent):
+    character_id: CharacterId
+
+
+@dataclass(frozen=True)
+class StabilizeRequested(BaseEvent):
+    actor_id: CharacterId
+    target_id: CharacterId
+
+
+@dataclass(frozen=True)
+class StabilizeResolved(BaseEvent):
+    actor_id: CharacterId
+    target_id: CharacterId
+    roll: int
+    modifier: int
+    total: int
+    success: bool
+
+
+@dataclass(frozen=True)
+class HealingApplied(BaseEvent):
+    character_id: CharacterId
+    amount: int
+    hp_before: int
+    hp_after: int
+
+
+@dataclass(frozen=True)
+class LongRestCompleted(BaseEvent):
+    character_ids: tuple[CharacterId, ...]

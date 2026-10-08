@@ -13,18 +13,26 @@ from domain.events.events import (
     CombatStarted,
     DamageApplied,
     DashResolved,
+    DeathSaveFailed,
+    DeathSaveResolved,
     DisengageResolved,
+    DroppedUnconscious,
     DodgeResolved,
     GameCreated,
     GameStarted,
     HelpResolved,
     HideAttempted,
     HideResolved,
+    HealingApplied,
     ItemUsed,
+    LongRestCompleted,
     ReadiedAction,
     SavingThrowResolved,
     SearchRequested,
     SearchResolved,
+    Stabilized,
+    StabilizeRequested,
+    StabilizeResolved,
 )
 
 
@@ -165,4 +173,76 @@ def test_r3_state_and_item_events_serialize() -> None:
     assert HelpResolved(actor_id=actor, target_id=ally).to_payload() == {
         "actor_id": str(actor),
         "target_id": str(ally),
+    }
+
+
+def test_r5_life_and_death_events_serialize() -> None:
+    character = CharacterId.generate()
+    ally = CharacterId.generate()
+    events = [
+        DroppedUnconscious(character_id=character),
+        DeathSaveFailed(character_id=character, automatic=True),
+        DeathSaveResolved(character_id=character, roll=9, success=None),
+        Stabilized(character_id=character),
+        StabilizeRequested(actor_id=ally, target_id=character),
+        StabilizeResolved(
+            actor_id=ally,
+            target_id=character,
+            roll=12,
+            modifier=2,
+            total=14,
+            success=True,
+        ),
+        HealingApplied(
+            character_id=character, amount=6, hp_before=-3, hp_after=3
+        ),
+        LongRestCompleted(character_ids=(character, ally)),
+    ]
+    assert [e.event_type for e in events] == [
+        "dropped_unconscious",
+        "death_save_failed",
+        "death_save_resolved",
+        "stabilized",
+        "stabilize_requested",
+        "stabilize_resolved",
+        "healing_applied",
+        "long_rest_completed",
+    ]
+    assert DeathSaveFailed(character_id=character, automatic=False).to_payload() == {
+        "character_id": str(character),
+        "automatic": False,
+    }
+    assert DeathSaveResolved(
+        character_id=character, roll=9, success=None
+    ).to_payload() == {"character_id": str(character), "roll": 9, "success": None}
+    assert StabilizeRequested(actor_id=ally, target_id=character).to_payload() == {
+        "actor_id": str(ally),
+        "target_id": str(character),
+    }
+    assert StabilizeResolved(
+        actor_id=ally,
+        target_id=character,
+        roll=12,
+        modifier=2,
+        total=14,
+        success=True,
+    ).to_payload() == {
+        "actor_id": str(ally),
+        "target_id": str(character),
+        "roll": 12,
+        "modifier": 2,
+        "total": 14,
+        "success": True,
+    }
+    assert HealingApplied(
+        character_id=character, amount=6, hp_before=-3, hp_after=3
+    ).to_payload() == {
+        "character_id": str(character),
+        "amount": 6,
+        "hp_before": -3,
+        "hp_after": 3,
+    }
+    rest = LongRestCompleted(character_ids=(character, ally))
+    assert rest.to_payload() == {
+        "character_ids": [str(character), str(ally)]
     }
