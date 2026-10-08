@@ -115,6 +115,11 @@ def _combine_modes(a: RollMode, b: RollMode) -> RollMode:
     return a
 
 
+def combine_modes(a: RollMode, b: RollMode) -> RollMode:
+    """Combine two roll modes (R4 stacking rule: any ADV + any DIS -> NORMAL)."""
+    return _combine_modes(a, b)
+
+
 def _reduce_modes(modes: Iterable[RollMode]) -> RollMode:
     result = RollMode.NORMAL
     for mode in modes:

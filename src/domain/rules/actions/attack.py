@@ -15,6 +15,7 @@ from domain.rules.actions.base import (
 )
 from domain.rules.actions.protocol import validate_turn
 from domain.rules.checks import CheckResolver
+from domain.rules.conditions import EFFECTS, ConditionType, combine_modes, effects_for
 from domain.rules.dice import DiceRoller, RollMode
 from domain.rules.progression import proficiency_bonus
 from domain.space.board import CoverLevel
@@ -74,6 +75,102 @@ class AttackResolver:
             return ValidationResult.reject("target has total cover", "total_cover")
         return ValidationResult.ok()
 
+    def _fear_source_in_sight(self, game, combat, actor, condition) -> bool:
+        """Frightened's attack disadvantage applies only to a seen, living,
+        opposing fear source on a gridded encounter (R4 spec Review Focus 5)."""
+        board = combat.board
+        if board is None or condition.source_id is None:
+            return False
+        if (
+            actor.id not in combat.positions
+            or condition.source_id not in combat.positions
+        ):
+            return False
+        source = game.characters.get(condition.source_id)
+        if source is None or source.is_defeated():
+            return False
+        if game.side_of(source.id) == game.side_of(actor.id):
+            return False
+        return line_of_sight(
+            board, combat.positions[actor.id], combat.positions[condition.source_id]
+        )
+
+    def _attacker_mode(self, game, combat, actor) -> RollMode:
+        """The attacker's conditions' effect on their own attack rolls."""
+        mode = RollMode.NORMAL
+        for condition in actor.conditions:
+            row = EFFECTS[condition.type]
+            candidate = row.your_attack_rolls
+            if (
+                condition.type is ConditionType.FRIGHTENED
+                and not self._fear_source_in_sight(game, combat, actor, condition)
+            ):
+                candidate = RollMode.NORMAL
+            mode = combine_modes(mode, candidate)
+        return mode
+
+    def _target_mode(self, combat, attacker_id, target) -> RollMode:
+        """The target's conditions' effect on attacks against them.
+
+        Adjacent (<= 5 ft) attacks against a prone/stunned/paralyzed target
+        use the adjacency ADVANTAGE instead of the prone row's 5+ ft
+        DISADVANTAGE; other conditions combine per the stacking rule.
+        """
+        adjacent = False
+        board = combat.board
+        if (
+            board is not None
+            and attacker_id in combat.positions
+            and target.id in combat.positions
+        ):
+            adjacent = (
+                distance_ft(
+                    combat.positions[attacker_id],
+                    combat.positions[target.id],
+                    diagonal_rule=self._diagonal_rule,
+                )
+                <= 5
+            )
+        mode = RollMode.NORMAL
+        for condition in target.conditions:
+            row = EFFECTS[condition.type]
+            if adjacent and row.attacks_within_5ft_advantage:
+                mode = combine_modes(mode, RollMode.ADVANTAGE)
+            else:
+                mode = combine_modes(mode, row.attacks_against_you)
+        return mode
+
+    def _attack_mode(self, game, combat, proposal) -> RollMode:
+        """Dodge/hidden selection, then attacker, then target conditions."""
+        mode = (
+            RollMode.DISADVANTAGE
+            if proposal.target_id in combat.dodging
+            else RollMode.NORMAL
+        )
+        actor = game.characters[proposal.actor_id]
+        target = game.characters[proposal.target_id]
+        mode = combine_modes(mode, self._attacker_mode(game, combat, actor))
+        mode = combine_modes(mode, self._target_mode(combat, actor.id, target))
+        return mode
+
+    def _auto_crit(self, combat, actor, target, weapon) -> bool:
+        """Paralyzed-style auto-crit: adjacent (<= 5 ft) melee weapon attack."""
+        board = combat.board
+        if board is None:
+            return False
+        if actor.id not in combat.positions or target.id not in combat.positions:
+            return False
+        distance = distance_ft(
+            combat.positions[actor.id],
+            combat.positions[target.id],
+            diagonal_rule=self._diagonal_rule,
+        )
+        return (
+            effects_for(target).attacks_within_5ft_auto_crit
+            and distance <= 5
+            and weapon.range_ft <= 5
+        )
+
     def resolve(self, game, combat, proposal, collector) -> ValidationResult:
         result = self.validate(game, combat, proposal)
         if not result.valid:
@@ -111,30 +208,34 @@ class AttackResolver:
                 target_ac += 2
             elif cover is CoverLevel.THREE_QUARTERS:
                 target_ac += 5
-        mode = (
-            RollMode.DISADVANTAGE
-            if proposal.target_id in combat.dodging
-            else RollMode.NORMAL
-        )
-        roll = self._checks.attack_roll(attack_bonus, target_ac, mode=mode)
+        mode = self._attack_mode(game, combat, proposal)
+        if self._auto_crit(combat, actor, target, weapon):
+            # No d20 is consumed: the auto-crit is deterministic (R4 spec).
+            natural, total, hit, is_critical = 0, 0, True, True
+        else:
+            roll = self._checks.attack_roll(attack_bonus, target_ac, mode=mode)
+            natural = roll.roll
+            total = roll.total
+            hit = roll.hit
+            is_critical = roll.is_critical
         collector.record(
             AttackResolved(
                 attacker_id=actor.id,
                 target_id=target.id,
-                roll=roll.roll,
+                roll=natural,
                 attack_bonus=attack_bonus,
-                total=roll.total,
-                target_ac=roll.target_ac,
-                hit=roll.hit,
-                critical=roll.is_critical,
+                total=total,
+                target_ac=target_ac,
+                hit=hit,
+                critical=is_critical,
             )
         )
         combat.economy.use(ActionType.ATTACK)
-        if not roll.hit:
+        if not hit:
             return result
 
         die_count = (
-            weapon.damage_die_count * 2 if roll.is_critical else weapon.damage_die_count
+            weapon.damage_die_count * 2 if is_critical else weapon.damage_die_count
         )
         damage = max(
             0,

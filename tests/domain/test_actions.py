@@ -20,6 +20,7 @@ from domain.rules.actions import (
     ValidationResult,
     validate_turn,
 )
+from domain.rules.conditions import ActiveCondition, ConditionType
 from domain.rules.dice import DiceRoller, RollMode
 from domain.space.board import Board, Spawns
 from domain.space.square import Square
@@ -293,6 +294,16 @@ def _seed_with_rolls(rolls: list[int]) -> int:
         if [roller.roll_d20().natural for _ in rolls] == rolls:
             return seed
     raise AssertionError("no seed produced the requested rolls")
+
+
+def _seed_where(predicate, count: int = 4) -> int:
+    """Find a seed whose first `count` d20 rolls satisfy the predicate."""
+    for seed in range(1_000_000):
+        roller = DiceRoller(seed=seed)
+        rolls = [roller.roll_d20().natural for _ in range(count)]
+        if predicate(rolls):
+            return seed
+    raise AssertionError("no seed satisfied the predicate")
 
 
 def _action_setup(seed: int):
@@ -654,3 +665,283 @@ def test_attack_cannot_target_a_hidden_character() -> None:
     assert (result.valid, result.error_code) == (False, "invalid_target")
     types = [e.event_type for e in collector.drain()]
     assert "action_rejected" in types
+
+
+# --- R4 Task 4: attack rolls respect conditions ---
+
+
+def _attack_events(
+    collector: EventCollector,
+) -> tuple[dict[str, object], list[int]]:
+    """Drain the collector; return (attack_resolved payload, damage amounts)."""
+    attack = None
+    amounts: list[int] = []
+    for envelope in collector.drain():
+        if envelope.event_type == "attack_resolved":
+            attack = envelope.payload
+        elif envelope.event_type == "damage_applied":
+            amounts.append(envelope.payload["amount"])
+    if attack is None:
+        pytest.fail("no attack_resolved event")
+    return attack, amounts
+
+
+def _adjacent_setup(seed: int):
+    """Fighter and goblin 5 ft apart on a bare board; the fighter acts first."""
+    fighter = _fighter()
+    goblin = _goblin()
+    game = _game(fighter, goblin)
+    board = Board(width=10, height=10)
+    spawns = Spawns(party=(Square(x=0, y=0),), enemies=(Square(x=0, y=1),))
+    engine, combat, collector = _start(
+        DiceRoller(seed=seed),
+        game,
+        board=board,
+        spawns=spawns,
+        participants=(*game.party_ids, *game.enemy_ids),
+    )
+    if combat.active_actor() != fighter.id:
+        combat.entries.reverse()
+        combat.turn_index = 0
+        combat.economy = ActionEconomy(movement_budget_ft=fighter.speed_ft)
+    collector.drain()  # discard the combat_started/initiative_rolled setup events
+    return game, engine, combat, collector, fighter.id, goblin.id
+
+
+def _ranged_setup(seed: int):
+    """Longbow fighter and goblin 65 ft apart on a bare board; fighter acts."""
+    fighter = _fighter()
+    fighter.equipped_weapon = _weapon("longbow", "Longbow", 6, range_ft=100)
+    goblin = _goblin()
+    game = _game(fighter, goblin)
+    board = Board(width=10, height=10)
+    spawns = Spawns(party=(Square(x=0, y=0),), enemies=(Square(x=9, y=9),))
+    engine, combat, collector = _start(
+        DiceRoller(seed=seed),
+        game,
+        board=board,
+        spawns=spawns,
+        participants=(*game.party_ids, *game.enemy_ids),
+    )
+    if combat.active_actor() != fighter.id:
+        combat.entries.reverse()
+        combat.turn_index = 0
+        combat.economy = ActionEconomy(movement_budget_ft=fighter.speed_ft)
+    collector.drain()
+    return game, engine, combat, collector, fighter.id, goblin.id
+
+
+def test_poisoned_attacker_rolls_with_disadvantage() -> None:
+    # Initiative d20s (18, 10), then the attack pair [20, 1]: NORMAL would
+    # crit on the natural 20; DISADVANTAGE keeps 1 -> total 6 -> miss.
+    seed = _seed_with_rolls([18, 10, 20, 1])
+    game, engine, combat, collector, actor_id, enemy_id = _action_setup(seed)
+    assert engine.apply_condition(
+        game, combat, collector, actor_id, ActiveCondition(ConditionType.POISONED)
+    ).valid
+    proposal = AttackProposal(actor_id=actor_id, target_id=enemy_id)
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    payload, _amounts = _attack_events(collector)
+    assert payload["roll"] == 1
+    assert payload["hit"] is False
+
+
+def test_invisible_attacker_rolls_with_advantage() -> None:
+    # ADVANTAGE keeps the pair's 20 -> crit; NORMAL keeps the first roll
+    # (<= 7) -> total <= 12 -> miss against AC 13.
+    seed = _seed_where(lambda rolls: rolls[2] <= 7 and rolls[3] == 20)
+    game, engine, combat, collector, actor_id, enemy_id = _action_setup(seed)
+    assert engine.apply_condition(
+        game, combat, collector, actor_id, ActiveCondition(ConditionType.INVISIBLE)
+    ).valid
+    proposal = AttackProposal(actor_id=actor_id, target_id=enemy_id)
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    payload, _amounts = _attack_events(collector)
+    assert payload["roll"] == 20
+    assert payload["hit"] is True
+
+
+def test_blinded_attacker_rolls_with_disadvantage() -> None:
+    seed = _seed_with_rolls([18, 10, 20, 1])
+    game, engine, combat, collector, actor_id, enemy_id = _action_setup(seed)
+    assert engine.apply_condition(
+        game, combat, collector, actor_id, ActiveCondition(ConditionType.BLINDED)
+    ).valid
+    proposal = AttackProposal(actor_id=actor_id, target_id=enemy_id)
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    payload, _amounts = _attack_events(collector)
+    assert payload["roll"] == 1
+    assert payload["hit"] is False
+
+
+def test_blinded_attacker_vs_invisible_target_still_has_disadvantage() -> None:
+    # Two disadvantages never cancel (SRD 5.2 stacking): blinded attacker
+    # (DIS) + invisible target (DIS) keeps DISADVANTAGE.
+    seed = _seed_with_rolls([18, 10, 20, 1])
+    game, engine, combat, collector, actor_id, enemy_id = _action_setup(seed)
+    assert engine.apply_condition(
+        game, combat, collector, actor_id, ActiveCondition(ConditionType.BLINDED)
+    ).valid
+    assert engine.apply_condition(
+        game, combat, collector, enemy_id, ActiveCondition(ConditionType.INVISIBLE)
+    ).valid
+    proposal = AttackProposal(actor_id=actor_id, target_id=enemy_id)
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid  # invisible is NOT hidden: no rejection
+    payload, _amounts = _attack_events(collector)
+    assert payload["roll"] == 1
+    assert payload["hit"] is False
+
+
+def test_advantage_and_disadvantage_on_the_attack_cancel_to_normal() -> None:
+    # Invisible (ADV) + poisoned (DIS) on the attacker -> NORMAL: the pair
+    # [20, 1] keeps 20 -> crit. A stacked mode would keep 1 and miss.
+    seed = _seed_with_rolls([18, 10, 20, 1])
+    game, engine, combat, collector, actor_id, enemy_id = _action_setup(seed)
+    assert engine.apply_condition(
+        game, combat, collector, actor_id, ActiveCondition(ConditionType.INVISIBLE)
+    ).valid
+    assert engine.apply_condition(
+        game, combat, collector, actor_id, ActiveCondition(ConditionType.POISONED)
+    ).valid
+    proposal = AttackProposal(actor_id=actor_id, target_id=enemy_id)
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    payload, _amounts = _attack_events(collector)
+    assert payload["roll"] == 20
+    assert payload["hit"] is True
+
+
+def test_frightened_attacker_with_source_in_sight_rolls_with_disadvantage() -> None:
+    seed = _seed_with_rolls([18, 10, 20, 1])
+    game, engine, combat, collector, actor_id, enemy_id = _adjacent_setup(seed)
+    assert engine.apply_condition(
+        game,
+        combat,
+        collector,
+        actor_id,
+        ActiveCondition(ConditionType.FRIGHTENED, source_id=enemy_id),
+    ).valid
+    proposal = AttackProposal(actor_id=actor_id, target_id=enemy_id)
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    payload, _amounts = _attack_events(collector)
+    assert payload["roll"] == 1
+    assert payload["hit"] is False
+
+
+def test_frightened_attacker_without_a_board_is_unaffected() -> None:
+    # No board -> no sight to check -> no frightened disadvantage.
+    seed = _seed_with_rolls([18, 10, 20, 1])
+    game, engine, combat, collector, actor_id, enemy_id = _action_setup(seed)
+    assert engine.apply_condition(
+        game,
+        combat,
+        collector,
+        actor_id,
+        ActiveCondition(ConditionType.FRIGHTENED, source_id=enemy_id),
+    ).valid
+    proposal = AttackProposal(actor_id=actor_id, target_id=enemy_id)
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    payload, _amounts = _attack_events(collector)
+    assert payload["roll"] == 20
+    assert payload["hit"] is True
+
+
+def test_frightened_attacker_with_a_dead_source_is_unaffected() -> None:
+    fighter = _fighter()
+    source = _goblin("Fearsource")
+    target = _goblin()
+    game = _game(fighter, source, target)
+    # Three initiative d20s, then the attack roll: NORMAL keeps rolls[3]
+    # (>= 8 -> hit); a wrongly-applied DISADVANTAGE keeps rolls[4] (<= 7
+    # -> miss).
+    seed = _seed_where(lambda rolls: rolls[3] >= 8 and rolls[4] <= 7, count=5)
+    engine, combat, collector = _start(DiceRoller(seed=seed), game)
+    fighter_entry = next(e for e in combat.entries if e.character_id == fighter.id)
+    combat.entries = [
+        fighter_entry,
+        *(e for e in combat.entries if e is not fighter_entry),
+    ]
+    combat.turn_index = 0
+    combat.economy = ActionEconomy(movement_budget_ft=fighter.speed_ft)
+    collector.drain()
+    assert engine.apply_condition(
+        game,
+        combat,
+        collector,
+        fighter.id,
+        ActiveCondition(ConditionType.FRIGHTENED, source_id=source.id),
+    ).valid
+    game.characters[source.id].apply_damage(999)  # the fear source is dead
+    proposal = AttackProposal(actor_id=fighter.id, target_id=target.id)
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    payload, _amounts = _attack_events(collector)
+    probe = DiceRoller(seed=seed)
+    for _ in range(3):
+        probe.roll_d20()  # initiative, one d20 per participant
+    attack_natural = probe.roll_d20().natural  # the NORMAL attack roll
+    assert payload["roll"] == attack_natural
+    assert payload["hit"] is True
+
+
+def test_paralyzed_target_adjacent_auto_crits_without_spending_a_d20() -> None:
+    # The attack pair [3, 7] would keep 7 -> total 12 -> miss if a d20 were
+    # spent; the auto-crit skips the roll, so the next consumed rolls are the
+    # crit damage 2d8+3.
+    seed = _seed_with_rolls([18, 10, 3, 7])
+    game, engine, combat, collector, actor_id, enemy_id = _adjacent_setup(seed)
+    assert engine.apply_condition(
+        game, combat, collector, enemy_id, ActiveCondition(ConditionType.PARALYZED)
+    ).valid
+    proposal = AttackProposal(actor_id=actor_id, target_id=enemy_id)
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    payload, amounts = _attack_events(collector)
+    assert payload["roll"] == 0
+    assert payload["total"] == 0
+    assert payload["critical"] is True
+    assert payload["hit"] is True
+
+    probe = DiceRoller(seed=seed)
+    probe.roll_d20()  # initiative, fighter
+    probe.roll_d20()  # initiative, goblin
+    expected_damage = probe.roll(2, 8, modifier=3).total  # crit 2d8 + str 3
+    assert amounts == [expected_damage]
+
+
+def test_prone_target_adjacent_grants_advantage() -> None:
+    # ADVANTAGE keeps the pair's 20 -> crit; prone's 5+ ft DISADVANTAGE (or
+    # NORMAL) keeps the first roll (<= 7) -> total <= 12 -> miss.
+    seed = _seed_where(lambda rolls: rolls[2] <= 7 and rolls[3] == 20)
+    game, engine, combat, collector, actor_id, enemy_id = _adjacent_setup(seed)
+    assert engine.apply_condition(
+        game, combat, collector, enemy_id, ActiveCondition(ConditionType.PRONE)
+    ).valid
+    proposal = AttackProposal(actor_id=actor_id, target_id=enemy_id)
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    payload, _amounts = _attack_events(collector)
+    assert payload["roll"] == 20
+    assert payload["hit"] is True
+
+
+def test_prone_target_at_range_rolls_with_disadvantage() -> None:
+    # Ranged attack (longbow, 65 ft) at a prone target: the prone row's
+    # attacks_against_you DISADVANTAGE applies; pair [20, 1] keeps 1 -> miss.
+    seed = _seed_with_rolls([18, 10, 20, 1])
+    game, engine, combat, collector, actor_id, enemy_id = _ranged_setup(seed)
+    assert engine.apply_condition(
+        game, combat, collector, enemy_id, ActiveCondition(ConditionType.PRONE)
+    ).valid
+    proposal = AttackProposal(actor_id=actor_id, target_id=enemy_id)
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    payload, _amounts = _attack_events(collector)
+    assert payload["roll"] == 1
+    assert payload["hit"] is False
