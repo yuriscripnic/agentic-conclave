@@ -3,14 +3,28 @@ from datetime import UTC, datetime
 from domain.common.ids import CampaignId, CharacterId, GameId
 from domain.events.base import BaseEvent
 from domain.events.collector import EventCollector
+from domain.character.abilities import AbilityType
 from domain.events.events import (
+    AbilityCheckRequested,
+    AbilityCheckResolved,
     ActionRejected,
     AttackResolved,
     CombatEnded,
     CombatStarted,
     DamageApplied,
+    DashResolved,
+    DisengageResolved,
+    DodgeResolved,
     GameCreated,
     GameStarted,
+    HelpResolved,
+    HideAttempted,
+    HideResolved,
+    ItemUsed,
+    ReadiedAction,
+    SavingThrowResolved,
+    SearchRequested,
+    SearchResolved,
 )
 
 
@@ -99,3 +113,56 @@ def test_drain_returns_pending_only_once() -> None:
 def test_combat_ended_event_payload() -> None:
     payload = CombatEnded(winner_side="party", round_number=2).to_payload()
     assert payload == {"winner_side": "party", "round_number": 2}
+
+
+def test_r3_check_events_serialize_ids_enums_and_optional_success() -> None:
+    actor = CharacterId.generate()
+    requested = AbilityCheckRequested(character_id=actor, ability=AbilityType.WISDOM)
+    assert requested.event_type == "ability_check_requested"
+    payload = requested.to_payload()
+    assert payload["character_id"] == str(actor)
+    assert payload["ability"] == "wisdom"
+
+    resolved = AbilityCheckResolved(
+        character_id=actor, roll=7, modifier=1, total=8, dc=None, success=None
+    )
+    assert resolved.to_payload()["success"] is None
+
+    saved = SavingThrowResolved(
+        character_id=actor, roll=14, modifier=2, total=16, dc=13, success=True
+    )
+    payload = saved.to_payload()
+    assert payload["dc"] == 13 and payload["success"] is True
+
+
+def test_r3_state_and_item_events_serialize() -> None:
+    actor = CharacterId.generate()
+    ally = CharacterId.generate()
+    events = [
+        DashResolved(character_id=actor),
+        DodgeResolved(character_id=actor),
+        DisengageResolved(character_id=actor),
+        HelpResolved(actor_id=actor, target_id=ally),
+        HideAttempted(character_id=actor),
+        HideResolved(character_id=actor, hidden=False),
+        ReadiedAction(actor_id=actor, trigger="when it moves"),
+        SearchRequested(character_id=actor),
+        SearchResolved(character_id=actor, roll=11, modifier=1, total=12),
+        ItemUsed(actor_id=actor, item_id="longsword"),
+    ]
+    assert [e.event_type for e in events] == [
+        "dash_resolved",
+        "dodge_resolved",
+        "disengage_resolved",
+        "help_resolved",
+        "hide_attempted",
+        "hide_resolved",
+        "readied_action",
+        "search_requested",
+        "search_resolved",
+        "item_used",
+    ]
+    assert HelpResolved(actor_id=actor, target_id=ally).to_payload() == {
+        "actor_id": str(actor),
+        "target_id": str(ally),
+    }

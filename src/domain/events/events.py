@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from domain.character.abilities import AbilityType
 from domain.common.ids import CampaignId, CharacterId
 from domain.events.base import BaseEvent
 
@@ -86,3 +87,93 @@ class ActionRejected(BaseEvent):
 class CombatEnded(BaseEvent):
     winner_side: str
     round_number: int
+
+
+@dataclass(frozen=True)
+class AbilityCheckRequested(BaseEvent):
+    character_id: CharacterId
+    ability: AbilityType
+
+
+@dataclass(frozen=True)
+class AbilityCheckResolved(BaseEvent):
+    character_id: CharacterId
+    roll: int
+    modifier: int
+    total: int
+    dc: int | None
+    success: bool | None
+
+
+@dataclass(frozen=True)
+class SavingThrowRequested(BaseEvent):
+    character_id: CharacterId
+    ability: AbilityType
+    dc: int
+
+
+@dataclass(frozen=True)
+class SavingThrowResolved(BaseEvent):
+    character_id: CharacterId
+    roll: int
+    modifier: int
+    total: int
+    dc: int
+    success: bool
+
+
+@dataclass(frozen=True)
+class DashResolved(BaseEvent):
+    character_id: CharacterId
+
+
+@dataclass(frozen=True)
+class DodgeResolved(BaseEvent):
+    character_id: CharacterId
+
+
+@dataclass(frozen=True)
+class DisengageResolved(BaseEvent):
+    character_id: CharacterId
+
+
+@dataclass(frozen=True)
+class HelpResolved(BaseEvent):
+    actor_id: CharacterId
+    target_id: CharacterId
+
+
+@dataclass(frozen=True)
+class HideAttempted(BaseEvent):
+    character_id: CharacterId
+
+
+@dataclass(frozen=True)
+class HideResolved(BaseEvent):
+    character_id: CharacterId
+    hidden: bool
+
+
+@dataclass(frozen=True)
+class ReadiedAction(BaseEvent):
+    actor_id: CharacterId
+    trigger: str
+
+
+@dataclass(frozen=True)
+class SearchRequested(BaseEvent):
+    character_id: CharacterId
+
+
+@dataclass(frozen=True)
+class SearchResolved(BaseEvent):
+    character_id: CharacterId
+    roll: int
+    modifier: int
+    total: int
+
+
+@dataclass(frozen=True)
+class ItemUsed(BaseEvent):
+    actor_id: CharacterId
+    item_id: str
