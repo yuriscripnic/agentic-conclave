@@ -9,7 +9,13 @@ from domain.character.vitals import HitPoints
 from domain.character.weapon import Weapon
 from domain.combat.engine import CombatEngine
 from domain.combat.policy import SimpleMeleeEnemyPolicy
-from domain.combat.state import Combat, CombatStatus, InitiativeEntry, roll_initiative
+from domain.combat.state import (
+    Combat,
+    CombatStatus,
+    DeathSaveTracker,
+    InitiativeEntry,
+    roll_initiative,
+)
 from domain.common.errors import AgentDecisionFailedError, ValidationError
 from domain.common.ids import CampaignId, CharacterId, GameId
 from domain.events.collector import EventCollector
@@ -293,7 +299,7 @@ def test_resolve_natural_one_always_misses() -> None:
     assert game.characters[target_id].hit_points.current == 7
 
 
-def test_defeated_target_emits_character_defeated() -> None:
+def test_drop_to_zero_hp_renders_the_target_unconscious() -> None:
     seed = _seed_with_rolls([16, 10, 15])
     game = _game(_fighter(), _goblin(hp=1))
     engine, combat, collector = _start(DiceRoller(seed=seed), game)
@@ -304,9 +310,78 @@ def test_defeated_target_emits_character_defeated() -> None:
         game, combat, AttackProposal(actor_id=actor_id, target_id=target_id), collector
     )
 
-    defeated = collector.events[-1]
-    assert defeated.event_type == "character_defeated"
-    assert defeated.payload["character_id"] == str(target_id)
+    dropped = collector.events[-1]
+    assert dropped.event_type == "dropped_unconscious"
+    assert dropped.payload["character_id"] == str(target_id)
+    target = game.characters[target_id]
+    assert target.has_condition(ConditionType.UNCONSCIOUS)
+    assert target_id in combat.dying
+    assert combat.dying[target_id] == DeathSaveTracker()
+    # A mere drop is not a defeat: no character_defeated on this path.
+    assert not [e for e in collector.events if e.event_type == "character_defeated"]
+
+
+def test_combat_continues_while_an_enemy_is_dying() -> None:
+    seed = _seed_with_rolls([16, 10, 15])
+    game = _game(_fighter(), _goblin(hp=1))
+    engine, combat, collector = _start(DiceRoller(seed=seed), game)
+    actor_id = combat.active_actor()
+    target_id = game.opponents_of(actor_id)[0]
+    engine.resolve(
+        game, combat, AttackProposal(actor_id=actor_id, target_id=target_id), collector
+    )
+    collector.drain()
+
+    engine.advance_turn(game, combat, collector)
+
+    # The down-but-alive goblin keeps the fight going: no wipe yet.
+    assert combat.status is CombatStatus.ACTIVE
+    assert not [e for e in collector.events if e.event_type == "combat_ended"]
+
+
+def test_seeded_death_saves_end_the_combat() -> None:
+    seed = _seed_with_rolls([16, 10, 15])
+    game = _game(_fighter(), _goblin(hp=1))
+    engine, combat, collector = _start(DiceRoller(seed=seed), game)
+    actor_id = combat.active_actor()
+    target_id = game.opponents_of(actor_id)[0]
+    engine.resolve(
+        game, combat, AttackProposal(actor_id=actor_id, target_id=target_id), collector
+    )
+    combat.dying[target_id].failures = 3  # three failed death saves: dead
+    collector.drain()
+
+    engine.advance_turn(game, combat, collector)
+
+    assert combat.status is CombatStatus.ENDED
+    ended = collector.events[-1]
+    assert ended.event_type == "combat_ended"
+    assert ended.payload["winner_side"] == "party"
+
+
+def test_hitting_a_dying_target_is_legal_and_records_no_new_drop() -> None:
+    seed = _seed_with_rolls([16, 10, 15])
+    game = _game(_fighter(), _goblin(hp=1))
+    engine, combat, collector = _start(DiceRoller(seed=seed), game)
+    actor_id = combat.active_actor()
+    target_id = game.opponents_of(actor_id)[0]
+    engine.resolve(
+        game, combat, AttackProposal(actor_id=actor_id, target_id=target_id), collector
+    )
+    collector.drain()
+    combat.economy.action_taken = False  # a fresh turn for the same attacker
+
+    result = engine.resolve(
+        game, combat, AttackProposal(actor_id=actor_id, target_id=target_id), collector
+    )
+
+    assert result.valid is True
+    drops = [
+        e for e in collector.drain() if e.event_type == "dropped_unconscious"
+    ]
+    assert drops == []
+    assert game.characters[target_id].hit_points.current == 0
+    assert target_id in combat.dying
 
 
 def test_advance_turn_skips_defeated_actors() -> None:

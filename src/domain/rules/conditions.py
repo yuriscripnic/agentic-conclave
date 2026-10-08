@@ -22,6 +22,7 @@ class ConditionType(StrEnum):
     PRONE = "prone"
     RESTRAINED = "restrained"
     STUNNED = "stunned"
+    UNCONSCIOUS = "unconscious"
 
 
 @dataclass(frozen=True)
@@ -93,6 +94,12 @@ _E: dict[ConditionType, ConditionEffects] = {
             {AbilityType.STRENGTH, AbilityType.DEXTERITY}
         ),
         blocks_actions=True,
+        attacks_within_5ft_advantage=True,
+    ),
+    ConditionType.UNCONSCIOUS: ConditionEffects(
+        speed_zero=True,
+        blocks_actions=True,
+        attacks_within_5ft_auto_crit=True,
         attacks_within_5ft_advantage=True,
     ),
 }

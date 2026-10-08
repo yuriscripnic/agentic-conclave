@@ -10,9 +10,11 @@ foe standing on the shipped map) until the engine ends the combat; at other
 seeds a strike can still land on a foe the AI party dropped first, which
 fails no-rejections by design of static human scripts.
 
-R2 retune: agent weapons now resolve through the ruleset (R2 spec §5), which
-changes the seeded dice order, so the strikes were re-searched at seed 42:
-two scout strikes then orc strikes until the engine ends the combat.
+R5 interim (Task 3): a hit that leaves a foe at 0 hp drops them
+unconscious (dying, not dead), so the fight can no longer reach a winner
+through attacks alone until death saves land (Task 4/5). The ground truth
+is therefore both goblins DROPPED in every run; the strikes on the dropped
+scout stay legal, so no-rejections still holds.
 """
 
 from __future__ import annotations
@@ -26,14 +28,14 @@ def _no_rejections(result: ScenarioResult) -> bool:
     return result.metrics.get("rejection_count") == 0
 
 
-def _skirmish_enemies_defeated(result: ScenarioResult) -> bool:
+def _skirmish_enemies_dropped(result: ScenarioResult) -> bool:
     for run in result.runs:
-        defeated = {
+        dropped = {
             event.actor
             for event in run.event_summaries
-            if event.event_type == "character_defeated"
+            if event.event_type == "dropped_unconscious"
         }
-        if not set(_ENEMY_NAMES) <= defeated:
+        if not set(_ENEMY_NAMES) <= dropped:
             return False
     return True
 
@@ -62,9 +64,12 @@ GOBLIN_SKIRMISH = Scenario(
             evaluate=_no_rejections,
         ),
         ScenarioCheck(
-            name="skirmish-enemies-defeated",
-            description="Goblin Scout and Goblin Skulker are defeated in every run",
-            evaluate=_skirmish_enemies_defeated,
+            name="skirmish-enemies-dropped",
+            description=(
+                "Goblin Scout and Goblin Skulker are dropped unconscious in "
+                "every run (R5 interim: dying, not dead, until Task 4/5)"
+            ),
+            evaluate=_skirmish_enemies_dropped,
         ),
         ScenarioCheck(
             name="consistent-runs",

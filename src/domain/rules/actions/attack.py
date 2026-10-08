@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from domain.combat.state import DeathSaveTracker
 from domain.events.events import (
     ActionRejected,
     AttackRequested,
     AttackResolved,
-    CharacterDefeated,
     DamageApplied,
+    DroppedUnconscious,
 )
 from domain.rules.actions.base import (
     ActionType,
@@ -15,7 +16,13 @@ from domain.rules.actions.base import (
 )
 from domain.rules.actions.protocol import validate_turn
 from domain.rules.checks import CheckResolver
-from domain.rules.conditions import EFFECTS, ConditionType, combine_modes, effects_for
+from domain.rules.conditions import (
+    EFFECTS,
+    ActiveCondition,
+    ConditionType,
+    combine_modes,
+    effects_for,
+)
 from domain.rules.conditions_sight import fear_source_in_sight
 from domain.rules.dice import DiceRoller, RollMode
 from domain.rules.progression import proficiency_bonus
@@ -46,7 +53,15 @@ class AttackResolver:
                 "requested weapon is not available", "invalid_action"
             )
         target = game.characters.get(proposal.target_id)
-        if target is None or target.id == actor.id or target.is_defeated():
+        dying = target is not None and target.id in combat.dying
+        if (
+            target is None
+            or target.id == actor.id
+            or (target.is_defeated() and not dying)
+        ):
+            # A dropped (dying) combatant is unconscious, not gone: it can
+            # still be attacked (R5). A 0-hp target outside combat.dying was
+            # defeated off the drop path and is out of the fight.
             return ValidationResult.reject("invalid target", "invalid_target")
         if game.side_of(target.id) == game.side_of(actor.id):
             return ValidationResult.reject(
@@ -238,6 +253,13 @@ class AttackResolver:
                 hp_after=target.hit_points.current,
             )
         )
-        if target.is_defeated():
-            collector.record(CharacterDefeated(character_id=target.id))
+        # R5 drop path (Task 3): every hit that leaves the target at 0 hp is a
+        # drop — massive damage and damage-at-0 death-save failures arrive in
+        # Task 4, which inserts its branches BEFORE this default.
+        if target.hit_points.current == 0 and target.id not in combat.dying:
+            target.add_condition(ActiveCondition(type=ConditionType.UNCONSCIOUS))
+            combat.dying[target.id] = DeathSaveTracker()
+            # The drop event records the condition's presence; no separate
+            # ConditionApplied, and no CharacterDefeated for a mere drop.
+            collector.record(DroppedUnconscious(character_id=target.id))
         return result

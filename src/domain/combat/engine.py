@@ -195,6 +195,23 @@ class CombatEngine:
             if tracker.failures >= 3
         }
 
+    def _side_wiped(
+        self, game: Game, combat: Combat, side_ids: Sequence[CharacterId]
+    ) -> bool:
+        """True when every member of the side is out of the fight (R5).
+
+        A member is out when they are at 0 hp and not dying with failures
+        left: a dropped-but-not-dead member keeps their side alive (Task 3),
+        and a tracker with 3 failures is a confirmed death.
+        """
+        for character_id in side_ids:
+            if not game.characters[character_id].is_defeated():
+                return False
+            tracker = combat.dying.get(character_id)
+            if tracker is not None and tracker.failures < 3:
+                return False
+        return True
+
     def advance_turn(
         self, game: Game, combat: Combat, collector: EventCollector
     ) -> None:
@@ -205,10 +222,12 @@ class CombatEngine:
         collector.record(
             TurnEnded(round_number=combat.round_number, actor_id=actor_id)
         )
-        if not game.living_enemy_ids():
+        # R5: a dropped (0 hp, dying) combatant keeps their side in the fight;
+        # only confirmed deaths (3 failed saves) count toward a wipe.
+        if self._side_wiped(game, combat, game.enemy_ids):
             self._end(combat, collector, winner_side="party")
             return
-        if not game.living_party_ids():
+        if self._side_wiped(game, combat, game.party_ids):
             self._end(combat, collector, winner_side="enemies")
             return
 

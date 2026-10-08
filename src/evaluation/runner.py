@@ -204,7 +204,7 @@ def _summarize_event(
     elif event_type == "damage_applied":
         actor = _name("character_id")
         detail = f"-{payload['amount']} ({payload['hp_after']} hp)"
-    elif event_type == "character_defeated":
+    elif event_type in ("character_defeated", "dropped_unconscious"):
         actor = _name("character_id")
     elif event_type == "initiative_rolled":
         actor = _name("character_id")

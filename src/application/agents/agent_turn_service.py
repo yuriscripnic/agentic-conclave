@@ -18,7 +18,6 @@ from application.agents.character_agent import (
 )
 from application.agents.party_board import PartyMessage, PartyMessageBoard
 from application.agents.perception import (
-    AgentNotInCombatError,
     AgentPerception,
     build_perception,
     first_living_opponent,
@@ -211,8 +210,34 @@ class AgentTurnService:
         view = self._game_service.get_view(game_id)
         target_id = first_living_opponent(view, actor_id.value)
         if target_id is None:
-            raise AgentNotInCombatError(
-                f"character {actor_id.value} has no living opponent to attack"
+            # R5: every opponent is dropped (dying, not dead) — no legal attack
+            # exists for the fallback. Yield the turn or the fight spins on
+            # this actor (§28); death saves resolve the stall in Task 5.
+            self._game_service.yield_turn(game_id)
+            detail = (
+                "; ".join(rejection_reasons) if rejection_reasons else "no model decision"
+            )
+            return AgentTurnReport(
+                actor_id=actor_id.value,
+                actor_name=perception.self_view.name,
+                accepted=False,
+                proposal_source="fallback",
+                action_attempts=self._max_action_retries + 1,
+                rejection_reasons=rejection_reasons,
+                fallback_reason=f"no living opponent to attack ({detail}); turn yielded",
+                public_message=None,
+                invocations=self._flush(game_id, actor_id.value, correlation_id, invocations),
+                turn_report=TurnReport(
+                    game_id=str(game_id),
+                    accepted=False,
+                    error_code="action_unavailable",
+                    reason="no living opponent to attack",
+                    events=[],
+                    view=self._game_service.get_view(game_id),
+                    game_over=False,
+                ),
+                party_message=None,
+                memory_retrieved=len(memories),
             )
         detail = "; ".join(rejection_reasons) if rejection_reasons else "no model decision"
         turn_report = self._game_service.submit_action(

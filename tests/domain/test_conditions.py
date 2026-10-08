@@ -50,6 +50,15 @@ def test_paralyzed_row_has_auto_crit_and_save_failures() -> None:
     assert row.blocks_actions is True
 
 
+def test_unconscious_row_blocks_actions_and_invites_adjacent_crits() -> None:
+    row = EFFECTS[ConditionType.UNCONSCIOUS]
+    assert row.blocks_actions is True
+    assert row.speed_zero is True
+    assert row.attacks_within_5ft_auto_crit is True
+    assert row.attacks_within_5ft_advantage is True
+    assert row.attacks_against_you is RollMode.NORMAL
+
+
 def test_deafened_row_is_hearing_auto_fail_only() -> None:
     row = EFFECTS[ConditionType.DEAFENED]
     assert row.auto_fail_checks_hearing is True

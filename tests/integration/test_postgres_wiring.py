@@ -76,12 +76,17 @@ def test_cli_game_on_postgres_persists_game_and_events(
                 ["attack goblin scout"] * 30
                 + ["attack goblin skulker"] * 30
                 + ["attack orc brute"] * 60
+                + ["/quit"]
             )
         ),
     )
 
     assert code == 0
-    assert "The adventure has ended" in buffer.getvalue()
+    # R5 interim (Task 3): a CLI fight can no longer reach "ended" through
+    # attacks alone (dropped foes are dying until death saves land in
+    # Task 4/5), so the fight is quit deliberately; the wiring assertions
+    # below are what this test exists for.
+    assert "LLM telemetry" in buffer.getvalue()
 
     connection = connect(postgres_url)
     games = connection.execute("SELECT status, version FROM games").fetchall()
@@ -94,8 +99,7 @@ def test_cli_game_on_postgres_persists_game_and_events(
     connection.close()
 
     assert len(games) == games_before + 1
-    assert games[-1]["status"] == "ended"
+    assert games[-1]["status"] == "running"
     assert games[-1]["version"] > 1
     assert "attack_resolved" in event_types
     assert "damage_applied" in event_types
-    assert "combat_ended" in event_types
