@@ -20,7 +20,7 @@ from domain.rules.actions import (
     ValidationResult,
     validate_turn,
 )
-from domain.rules.dice import DiceRoller
+from domain.rules.dice import DiceRoller, RollMode
 from domain.space.board import Board, Spawns
 from domain.space.square import Square
 from domain.world.game import Game
@@ -284,6 +284,15 @@ def test_generic_proposal_defaults_are_none() -> None:
 
 
 # --- Task 6: dash, dodge, disengage resolvers + turn-effect clearing ---
+
+
+def _seed_with_rolls(rolls: list[int]) -> int:
+    """Find a seed whose d20 sequence equals `rolls` (deterministic test helper)."""
+    for seed in range(100_000):
+        roller = DiceRoller(seed=seed)
+        if [roller.roll_d20().natural for _ in rolls] == rolls:
+            return seed
+    raise AssertionError("no seed produced the requested rolls")
 
 
 def _action_setup(seed: int):
@@ -605,3 +614,35 @@ def test_every_action_type_except_move_has_a_resolver() -> None:
         if member is ActionType.MOVE:  # exempted explicitly (spec §1)
             continue
         assert member in engine._resolvers, f"no resolver for {member}"
+
+
+# --- Task 10: attack x effects (dodge, hidden) ---
+
+
+def test_attack_against_a_dodging_target_rolls_with_disadvantage() -> None:
+    # Fighter: str 16 (+3) + prof (+2) = +5 vs goblin AC 13. Initiative d20s
+    # (18, 10), then attack rolls [20, 1]: NORMAL would crit (natural 20);
+    # DISADVANTAGE takes 1 -> total 6 -> miss.
+    seed = _seed_with_rolls([18, 10, 20, 1])
+    game, engine, combat, collector, actor_id, enemy_id = _action_setup(seed)
+    combat.dodging.add(enemy_id)
+    proposal = AttackProposal(actor_id=actor_id, target_id=enemy_id)
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    for envelope in collector.drain():
+        if envelope.event_type == "attack_resolved":
+            assert envelope.payload["roll"] == 1
+            assert envelope.payload["hit"] is False
+            break
+    else:
+        pytest.fail("no attack_resolved event")
+
+
+def test_attack_cannot_target_a_hidden_character() -> None:
+    game, engine, combat, collector, actor_id, enemy_id = _action_setup(seed=3)
+    combat.hidden.add(enemy_id)
+    proposal = AttackProposal(actor_id=actor_id, target_id=enemy_id)
+    result = engine.resolve(game, combat, proposal, collector)
+    assert (result.valid, result.error_code) == (False, "invalid_target")
+    types = [e.event_type for e in collector.drain()]
+    assert "action_rejected" in types

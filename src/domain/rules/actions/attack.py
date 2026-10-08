@@ -15,7 +15,7 @@ from domain.rules.actions.base import (
 )
 from domain.rules.actions.protocol import validate_turn
 from domain.rules.checks import CheckResolver
-from domain.rules.dice import DiceRoller
+from domain.rules.dice import DiceRoller, RollMode
 from domain.rules.progression import proficiency_bonus
 from domain.space.board import CoverLevel
 from domain.space.geometry import cover_between, distance_ft, line_of_sight
@@ -50,6 +50,8 @@ class AttackResolver:
             return ValidationResult.reject(
                 "cannot attack a member of your own side", "invalid_target"
             )
+        if proposal.target_id in combat.hidden:
+            return ValidationResult.reject("target is hidden", "invalid_target")
         board = combat.board
         if board is None:
             return ValidationResult.ok()
@@ -109,7 +111,12 @@ class AttackResolver:
                 target_ac += 2
             elif cover is CoverLevel.THREE_QUARTERS:
                 target_ac += 5
-        roll = self._checks.attack_roll(attack_bonus, target_ac)
+        mode = (
+            RollMode.DISADVANTAGE
+            if proposal.target_id in combat.dodging
+            else RollMode.NORMAL
+        )
+        roll = self._checks.attack_roll(attack_bonus, target_ac, mode=mode)
         collector.record(
             AttackResolved(
                 attacker_id=actor.id,
