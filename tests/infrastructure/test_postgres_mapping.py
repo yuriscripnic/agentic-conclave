@@ -13,6 +13,7 @@ from domain.character.weapon import Weapon
 from domain.common.errors import ValidationError
 from domain.common.ids import CampaignId, CharacterId, EventId, GameId, LocationId
 from domain.events.collector import EventEnvelope
+from domain.rules.conditions import ActiveCondition, ConditionType
 from domain.world.game import Game, GameStatus
 from infrastructure.persistence.postgres.mapping import (
     event_to_row,
@@ -57,7 +58,7 @@ def _character(
         armor_class=16,
         speed_ft=30,
         hit_points=HitPoints(current=hp, maximum=hp),
-        conditions=("prone",),
+        conditions=(ActiveCondition(type=ConditionType.PRONE),),
         inventory=Inventory(gold=25),
         equipped_weapon=_weapon()
         if character_type is CharacterType.PLAYER_CHARACTER
@@ -148,6 +149,43 @@ def test_corrupt_row_raises_validation_error() -> None:
     del missing["state"]["characters"][0]["name"]
     with pytest.raises(ValidationError, match="corrupt persisted state"):
         game_from_row(missing)
+
+
+def test_conditions_load_from_type_value_strings() -> None:
+    game = _full_game()
+    row = game_to_row(game)
+    row["state"]["characters"][0]["conditions"] = ["prone", "poisoned"]
+
+    rebuilt = game_from_row(row)
+    assert rebuilt.party_ids[0] in rebuilt.characters
+    character = rebuilt.characters[rebuilt.party_ids[0]]
+    assert character.conditions == (
+        ActiveCondition(type=ConditionType.PRONE),
+        ActiveCondition(type=ConditionType.POISONED),
+    )
+
+
+def test_conditions_load_from_structured_documents() -> None:
+    game = _full_game()
+    row = game_to_row(game)
+    row["state"]["characters"][0]["conditions"] = [
+        {"type": "poisoned", "save_dc": 11},
+    ]
+
+    rebuilt = game_from_row(row)
+    character = rebuilt.characters[rebuilt.party_ids[0]]
+    assert character.conditions == (
+        ActiveCondition(type=ConditionType.POISONED, save_dc=11),
+    )
+
+
+def test_unknown_condition_string_raises_corrupt_state() -> None:
+    game = _full_game()
+    row = game_to_row(game)
+    row["state"]["characters"][0]["conditions"] = ["magnetic"]
+
+    with pytest.raises(ValidationError, match="corrupt persisted state"):
+        game_from_row(row)
 
 
 def test_event_envelope_roundtrip() -> None:

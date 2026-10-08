@@ -6,6 +6,7 @@ from domain.character.vitals import HitPoints
 from domain.character.weapon import Weapon
 from domain.common.errors import ValidationError
 from domain.common.ids import CharacterId
+from domain.rules.conditions import ActiveCondition, ConditionType
 
 
 def _longsword() -> Weapon:
@@ -95,13 +96,28 @@ def test_apply_damage_and_healing_go_through_domain_methods() -> None:
 
 def test_conditions_add_and_remove() -> None:
     arin = _character()
-    arin.add_condition("prone")
-    arin.add_condition("prone")  # idempotent
-    assert arin.conditions == ("prone",)
-    arin.remove_condition("prone")
+    arin.add_condition(ActiveCondition(type=ConditionType.PRONE))
+    arin.add_condition(ActiveCondition(type=ConditionType.PRONE))  # idempotent
+    assert arin.conditions == (ActiveCondition(type=ConditionType.PRONE),)
+    arin.remove_condition(ConditionType.PRONE)
     assert arin.conditions == ()
     with pytest.raises(ValidationError):
-        arin.remove_condition("prone")
+        arin.remove_condition(ConditionType.PRONE)
+
+
+def test_has_condition_reports_presence_by_type() -> None:
+    arin = _character()
+    assert arin.has_condition(ConditionType.POISONED) is False
+    arin.add_condition(ActiveCondition(type=ConditionType.POISONED))
+    assert arin.has_condition(ConditionType.POISONED) is True
+
+
+def test_reapplying_a_condition_is_idempotent() -> None:
+    arin = _character()
+    condition = ActiveCondition(type=ConditionType.POISONED, save_dc=11)
+    arin.add_condition(condition)
+    arin.add_condition(ActiveCondition(type=ConditionType.POISONED))  # no-op
+    assert arin.conditions == (condition,)
 
 
 def test_equipped_weapon_defaults_to_none() -> None:

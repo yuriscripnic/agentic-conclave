@@ -528,7 +528,7 @@ class GameService:
             hp_current=character.hit_points.current,
             hp_max=character.hit_points.maximum,
             armor_class=character.armor_class,
-            conditions=list(character.conditions),
+            conditions=[c.type.value for c in character.conditions],
             is_defeated=character.is_defeated(),
         )
 

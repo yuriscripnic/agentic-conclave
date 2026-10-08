@@ -7,6 +7,7 @@ from enum import StrEnum
 from typing import Iterable, Protocol
 
 from domain.character.abilities import AbilityType
+from domain.common.ids import CharacterId
 from domain.rules.dice import RollMode
 
 
@@ -26,7 +27,7 @@ class ConditionType(StrEnum):
 @dataclass(frozen=True)
 class ActiveCondition:
     type: ConditionType
-    source_id: object | None = None        # CharacterId; frightened's fear source
+    source_id: CharacterId | None = None   # frightened's fear source
     save_ability: AbilityType | None = None
     save_dc: int | None = None
 

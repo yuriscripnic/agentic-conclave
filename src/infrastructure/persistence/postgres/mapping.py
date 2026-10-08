@@ -22,6 +22,7 @@ from domain.character.weapon import Weapon
 from domain.common.errors import ValidationError
 from domain.common.ids import CampaignId, CharacterId, EventId, GameId, LocationId
 from domain.events.collector import EventEnvelope
+from domain.rules.conditions import ActiveCondition, ConditionType
 from domain.world.game import Game, GameStatus
 
 
@@ -112,7 +113,9 @@ def _character_document(character: Character) -> dict[str, object]:
             "current": character.hit_points.current,
             "maximum": character.hit_points.maximum,
         },
-        "conditions": list(character.conditions),
+        "conditions": [
+            condition.type.value for condition in character.conditions
+        ],
         "inventory": _inventory_document(character.inventory),
         "equipped_weapon": (
             None if character.equipped_weapon is None
@@ -208,6 +211,50 @@ def _weapon_from(document: Mapping[str, object]) -> Weapon:
     )
 
 
+def _condition_from(value: object, label: str) -> ActiveCondition:
+    """Load one condition: a type-value string or a structured document."""
+    if isinstance(value, str):
+        document: Mapping[str, object] = {"type": value}
+    elif isinstance(value, Mapping):
+        document = value
+    else:
+        raise ValidationError(
+            f"corrupt persisted state: {label} entries must be strings or objects"
+        )
+    type_value = _as_str(_require(document, "type"), f"{label}.type")
+    try:
+        condition_type = ConditionType(type_value)
+    except ValueError as error:
+        raise ValidationError(
+            f"corrupt persisted state: unknown condition '{type_value}'"
+        ) from error
+    save_ability_value = document.get("save_ability")
+    try:
+        save_ability = (
+            None
+            if save_ability_value is None
+            else AbilityType(_as_str(save_ability_value, f"{label}.save_ability"))
+        )
+    except ValueError as error:
+        raise ValidationError(
+            f"corrupt persisted state: unknown save ability '{save_ability_value}'"
+        ) from error
+    source_id_value = document.get("source_id")
+    save_dc_value = document.get("save_dc")
+    return ActiveCondition(
+        type=condition_type,
+        source_id=(
+            None
+            if source_id_value is None
+            else CharacterId(_as_str(source_id_value, f"{label}.source_id"))
+        ),
+        save_ability=save_ability,
+        save_dc=(
+            None if save_dc_value is None else _as_int(save_dc_value, f"{label}.save_dc")
+        ),
+    )
+
+
 def _character_from(document: Mapping[str, object]) -> Character:
     class_value = _require(document, "character_class")
     try:
@@ -224,7 +271,7 @@ def _character_from(document: Mapping[str, object]) -> Character:
             f"corrupt persisted state: unknown character enum value: {error}"
         ) from error
     conditions = [
-        _as_str(condition, "character.condition")
+        _condition_from(condition, "character.conditions")
         for condition in _require_list(
             _require(document, "conditions"), "character.conditions"
         )

@@ -11,6 +11,7 @@ from domain.character.vitals import HitPoints
 from domain.character.weapon import Weapon
 from domain.common.errors import ValidationError
 from domain.common.ids import CharacterId
+from domain.rules.conditions import ActiveCondition, ConditionType
 from domain.rules.progression import MAX_LEVEL, MIN_LEVEL
 
 MIN_AC = 1
@@ -43,7 +44,7 @@ class Character:
     armor_class: int
     speed_ft: int
     hit_points: HitPoints
-    conditions: tuple[str, ...] = ()
+    conditions: tuple[ActiveCondition, ...] = ()
     inventory: Inventory = field(default_factory=Inventory)
     equipped_weapon: Weapon | None = None
 
@@ -78,13 +79,19 @@ class Character:
     def apply_healing(self, amount: int) -> None:
         self.hit_points = self.hit_points.apply_healing(amount)
 
-    def add_condition(self, name: str) -> None:
-        if not name.strip():
-            raise ValidationError("condition name must be a non-empty string")
-        if name not in self.conditions:
-            self.conditions = (*self.conditions, name)
+    def add_condition(self, condition: ActiveCondition) -> None:
+        if any(c.type is condition.type for c in self.conditions):
+            return
+        self.conditions = (*self.conditions, condition)
 
-    def remove_condition(self, name: str) -> None:
-        if name not in self.conditions:
-            raise ValidationError(f"character does not have condition '{name}'")
-        self.conditions = tuple(c for c in self.conditions if c != name)
+    def remove_condition(self, condition_type: ConditionType) -> None:
+        if not any(c.type is condition_type for c in self.conditions):
+            raise ValidationError(
+                f"character does not have condition '{condition_type}'"
+            )
+        self.conditions = tuple(
+            c for c in self.conditions if c.type is not condition_type
+        )
+
+    def has_condition(self, condition_type: ConditionType) -> bool:
+        return any(c.type is condition_type for c in self.conditions)

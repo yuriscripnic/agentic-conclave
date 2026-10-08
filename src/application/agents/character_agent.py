@@ -78,7 +78,9 @@ class CharacterAgent:
         memories: tuple[MemoryRecord, ...] = (),
     ) -> str:
         me = perception.self_view
-        conditions = ", ".join(me.conditions) if me.conditions else "none"
+        conditions = (
+            ", ".join(c.type.value for c in me.conditions) if me.conditions else "none"
+        )
         lines = [
             f"Round {perception.round_number}. It is your turn.",
             f"You: {me.name} (level {me.level}, {me.character_class}), "
