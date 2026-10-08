@@ -20,6 +20,9 @@ from domain.rules.actions import (
     ActionResolver,
     ActionType,
     AttackResolver,
+    DashResolver,
+    DisengageResolver,
+    DodgeResolver,
     ValidationResult,
 )
 from domain.rules.checks import CheckResolver
@@ -82,6 +85,9 @@ class CombatEngine:
         self._checks = CheckResolver(dice)
         self._resolvers: dict[ActionType, ActionResolver] = {}
         self._register(AttackResolver(dice, diagonal_rule=diagonal_rule))
+        self._register(DashResolver())
+        self._register(DodgeResolver())
+        self._register(DisengageResolver())
 
     def _register(self, resolver: ActionResolver) -> None:
         key = resolver.action_type
@@ -160,6 +166,7 @@ class CombatEngine:
             combat.economy = ActionEconomy(
                 movement_budget_ft=game.characters[candidate].speed_ft
             )
+            combat.clear_turn_effects(candidate)
             collector.record(
                 TurnStarted(round_number=combat.round_number, actor_id=candidate)
             )

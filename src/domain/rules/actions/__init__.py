@@ -17,7 +17,14 @@ from domain.rules.actions.base import (
     ValidationResult,
 )
 
-_LAZY = ("ActionResolver", "AttackResolver", "validate_turn")
+_LAZY = (
+    "ActionResolver",
+    "AttackResolver",
+    "DashResolver",
+    "DisengageResolver",
+    "DodgeResolver",
+    "validate_turn",
+)
 
 __all__ = [
     "ACTION_CATEGORY",
@@ -27,6 +34,9 @@ __all__ = [
     "ActionType",
     "AttackProposal",
     "AttackResolver",
+    "DashResolver",
+    "DisengageResolver",
+    "DodgeResolver",
     "GenericActionProposal",
     "ValidationResult",
     "validate_turn",
@@ -46,4 +56,16 @@ def __getattr__(name: str):  # noqa: ANN202 - PEP 562 hook
         from domain.rules.actions.attack import AttackResolver
 
         return AttackResolver
+    if name == "DashResolver":
+        from domain.rules.actions.generic import DashResolver
+
+        return DashResolver
+    if name == "DodgeResolver":
+        from domain.rules.actions.generic import DodgeResolver
+
+        return DodgeResolver
+    if name == "DisengageResolver":
+        from domain.rules.actions.generic import DisengageResolver
+
+        return DisengageResolver
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

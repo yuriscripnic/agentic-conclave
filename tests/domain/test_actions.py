@@ -262,7 +262,7 @@ def test_engine_rejects_unregistered_action_type() -> None:
     game = _game(_fighter(), _goblin())
     engine, combat, collector = _start(DiceRoller(seed=0), game)
     actor_id = combat.active_actor()
-    proposal = GenericActionProposal(actor_id=actor_id, action_type=ActionType.DODGE)
+    proposal = GenericActionProposal(actor_id=actor_id, action_type=ActionType.HIDE)
     with pytest.raises(ValidationError):
         engine.resolve(game, combat, proposal, collector)
 
@@ -274,3 +274,79 @@ def test_generic_proposal_defaults_are_none() -> None:
     assert proposal.target_id is None
     assert proposal.item_id is None
     assert proposal.trigger is None
+
+
+# --- Task 6: dash, dodge, disengage resolvers + turn-effect clearing ---
+
+
+def _action_setup(seed: int):
+    """Fighter first in initiative; returns (game, engine, combat, collector, actor_id, enemy_id)."""
+    fighter = _fighter()
+    goblin = _goblin()
+    game = _game(fighter, goblin)
+    dice = DiceRoller(seed=seed)
+    engine, combat, collector = _start(dice, game)
+    # Force the fighter to act: rebuild entries so the fighter is first.
+    if combat.active_actor() != fighter.id:
+        combat.entries.reverse()
+        combat.turn_index = 0
+        combat.economy = ActionEconomy(movement_budget_ft=fighter.speed_ft)
+    return game, engine, combat, collector, fighter.id, goblin.id
+
+
+def test_dash_grows_the_movement_budget_for_this_turn() -> None:
+    game, engine, combat, collector, actor_id, _enemy_id = _action_setup(seed=3)
+    proposal = GenericActionProposal(actor_id=actor_id, action_type=ActionType.DASH)
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    assert combat.economy.movement_budget_ft == 60  # 30 speed, dashed once
+    types = [e.event_type for e in collector.drain()]
+    assert "dash_resolved" in types
+
+
+def test_dash_rejected_when_no_movement_left() -> None:
+    game, engine, combat, collector, actor_id, _enemy_id = _action_setup(seed=3)
+    combat.economy.movement_used_ft = combat.economy.movement_budget_ft
+    proposal = GenericActionProposal(actor_id=actor_id, action_type=ActionType.DASH)
+    result = engine.resolve(game, combat, proposal, collector)
+    assert (result.valid, result.error_code) == (False, "action_unavailable")
+    assert combat.economy.movement_budget_ft == 30  # nothing changed
+
+
+def test_dodge_marks_the_actor_and_clears_next_turn() -> None:
+    game, engine, combat, collector, actor_id, _enemy_id = _action_setup(seed=3)
+    proposal = GenericActionProposal(actor_id=actor_id, action_type=ActionType.DODGE)
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    assert actor_id in combat.dodging
+    types = [e.event_type for e in collector.drain()]
+    assert "dodge_resolved" in types
+
+    engine.advance_turn(game, combat, collector)  # ... turns pass ...
+    while combat.active_actor() != actor_id:
+        engine.advance_turn(game, combat, collector)
+    assert actor_id not in combat.dodging  # cleared at the start of the next turn
+
+
+def test_disengage_marks_the_actor_and_clears_next_turn() -> None:
+    game, engine, combat, collector, actor_id, _enemy_id = _action_setup(seed=3)
+    proposal = GenericActionProposal(actor_id=actor_id, action_type=ActionType.DISENGAGE)
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    assert actor_id in combat.disengaging
+    types = [e.event_type for e in collector.drain()]
+    assert "disengage_resolved" in types
+
+    engine.advance_turn(game, combat, collector)
+    while combat.active_actor() != actor_id:
+        engine.advance_turn(game, combat, collector)
+    assert actor_id not in combat.disengaging
+
+
+def test_second_action_of_the_turn_is_rejected() -> None:
+    game, engine, combat, collector, actor_id, _enemy_id = _action_setup(seed=3)
+    dodge = GenericActionProposal(actor_id=actor_id, action_type=ActionType.DODGE)
+    assert engine.resolve(game, combat, dodge, collector).valid
+    dash = GenericActionProposal(actor_id=actor_id, action_type=ActionType.DASH)
+    result = engine.resolve(game, combat, dash, collector)
+    assert (result.valid, result.error_code) == (False, "action_unavailable")
