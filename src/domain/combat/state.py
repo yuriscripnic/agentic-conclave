@@ -64,6 +64,23 @@ class Combat:
     status: CombatStatus = CombatStatus.ACTIVE
     board: Board | None = None
     positions: dict[CharacterId, Square] = field(default_factory=dict)
+    # Turn-scoped action effects (R3 spec §4): dodge/disengage/help last until
+    # the actor's next turn; clear_turn_effects wipes them at that turn's start.
+    dodging: set[CharacterId] = field(default_factory=set)
+    disengaging: set[CharacterId] = field(default_factory=set)
+    hidden: set[CharacterId] = field(default_factory=set)
+    helped: dict[CharacterId, CharacterId] = field(default_factory=dict)
+    readied: dict[CharacterId, str] = field(default_factory=dict)
 
     def active_actor(self) -> CharacterId:
         return self.entries[self.turn_index].character_id
+
+    def clear_turn_effects(self, actor_id: CharacterId) -> None:
+        """Drop every turn-scoped effect created by or for ``actor_id``."""
+        self.dodging.discard(actor_id)
+        self.disengaging.discard(actor_id)
+        self.hidden.discard(actor_id)
+        self.helped.pop(actor_id, None)          # actor was the helped ally
+        for ally in [a for a, helper in self.helped.items() if helper == actor_id]:
+            del self.helped[ally]                # actor was the helper
+        self.readied.pop(actor_id, None)

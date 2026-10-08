@@ -703,3 +703,33 @@ def test_engine_honours_a_non_default_diagonal_rule() -> None:
 
     engine_5 = CombatEngine(DiceRoller(seed=1), diagonal_rule="5_5_5")
     assert engine_5.validate(game, _combat(engine_5), proposal).valid
+
+
+def test_combat_turn_effects_default_empty() -> None:
+    combat = Combat(entries=[], economy=ActionEconomy(movement_budget_ft=30))
+    assert combat.dodging == set()
+    assert combat.disengaging == set()
+    assert combat.hidden == set()
+    assert combat.helped == {}
+    assert combat.readied == {}
+
+
+def test_clear_turn_effects_removes_every_entry_for_the_actor() -> None:
+    actor = CharacterId.generate()
+    ally = CharacterId.generate()
+    other = CharacterId.generate()
+    combat = Combat(entries=[], economy=ActionEconomy(movement_budget_ft=30))
+    combat.dodging.update({actor, other})
+    combat.disengaging.add(actor)
+    combat.hidden.add(other)
+    combat.helped[ally] = actor      # actor is the helper -> cleared
+    combat.helped[actor] = other     # actor is the helped ally -> cleared
+    combat.readied[actor] = "when the goblin moves"
+
+    combat.clear_turn_effects(actor)
+
+    assert combat.dodging == {other}
+    assert combat.disengaging == set()
+    assert combat.hidden == {other}
+    assert combat.helped == {}       # both entries involved the actor
+    assert combat.readied == {}
