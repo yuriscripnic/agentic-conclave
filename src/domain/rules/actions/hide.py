@@ -62,7 +62,7 @@ class HideResolver:
             return ValidationResult.reject(
                 "actor is not part of this encounter", "action_unavailable"
             )
-        for enemy_id in game.living_enemy_ids:
+        for enemy_id in game.living_enemy_ids():
             enemy_square = combat.positions.get(enemy_id)
             if enemy_square is None:
                 continue

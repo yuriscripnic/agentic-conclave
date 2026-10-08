@@ -56,6 +56,18 @@ def roll_initiative(
 
 
 @dataclass
+class DeathSaveTracker:
+    """Tracks a dying character's death-save successes and failures (R5).
+
+    Three failures mean death; three successes mean stabilization. Ties on
+    the same roll cancel out and count as neither.
+    """
+
+    successes: int = 0
+    failures: int = 0
+
+
+@dataclass
 class Combat:
     entries: list[InitiativeEntry]
     economy: ActionEconomy
@@ -71,6 +83,9 @@ class Combat:
     hidden: set[CharacterId] = field(default_factory=set)
     helped: dict[CharacterId, CharacterId] = field(default_factory=dict)
     readied: dict[CharacterId, str] = field(default_factory=dict)
+    # Dying 0-hp combatants (R5): one tracker per character making death saves.
+    # Dead characters leave this map (Task 5); until then, dead ids are derived.
+    dying: dict[CharacterId, DeathSaveTracker] = field(default_factory=dict)
 
     def active_actor(self) -> CharacterId:
         return self.entries[self.turn_index].character_id

@@ -81,16 +81,24 @@ class Game:
             return list(self.enemy_ids)
         return list(self.party_ids)
 
-    @property
-    def living_party_ids(self) -> list[CharacterId]:
+    def living_party_ids(
+        self, dead: set[CharacterId] | None = None
+    ) -> list[CharacterId]:
+        dead = dead or set()
         return [
-            cid for cid in self.party_ids if not self.characters[cid].is_defeated()
+            cid
+            for cid in self.party_ids
+            if not self.characters[cid].is_defeated() and cid not in dead
         ]
 
-    @property
-    def living_enemy_ids(self) -> list[CharacterId]:
+    def living_enemy_ids(
+        self, dead: set[CharacterId] | None = None
+    ) -> list[CharacterId]:
+        dead = dead or set()
         return [
-            cid for cid in self.enemy_ids if not self.characters[cid].is_defeated()
+            cid
+            for cid in self.enemy_ids
+            if not self.characters[cid].is_defeated() and cid not in dead
         ]
 
     def mark_started(self) -> None:

@@ -853,3 +853,17 @@ def test_recovery_save_is_a_fresh_roll_ignoring_auto_fail() -> None:
     ][-1]
     assert resolved.payload["success"] is True
     assert resolved.payload["modifier"] == 1
+
+
+def test_living_ids_exclude_only_the_dead_set() -> None:
+    fighter = _fighter()
+    goblin = _goblin()
+    game = _game(fighter, goblin)
+    assert game.living_party_ids() == [fighter.id]
+    assert game.living_party_ids(dead={fighter.id}) == []
+    assert game.living_enemy_ids(dead={goblin.id}) == []
+
+
+def test_combat_has_a_dying_map_defaulting_empty() -> None:
+    combat = Combat(entries=[], economy=ActionEconomy(movement_budget_ft=30))
+    assert combat.dying == {}

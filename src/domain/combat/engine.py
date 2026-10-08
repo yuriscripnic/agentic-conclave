@@ -183,6 +183,18 @@ class CombatEngine:
         collector.record(TurnStarted(round_number=combat.round_number, actor_id=first))
         return combat
 
+    def _dead_ids(self, combat: Combat) -> set[CharacterId]:
+        """CharacterIds confirmed dead by failed death saves (R5).
+
+        Dead characters leave ``combat.dying`` in Task 5; until then, the
+        dead set is derived from the trackers that already have 3 failures.
+        """
+        return {
+            cid
+            for cid, tracker in combat.dying.items()
+            if tracker.failures >= 3
+        }
+
     def advance_turn(
         self, game: Game, combat: Combat, collector: EventCollector
     ) -> None:
@@ -193,10 +205,10 @@ class CombatEngine:
         collector.record(
             TurnEnded(round_number=combat.round_number, actor_id=actor_id)
         )
-        if not game.living_enemy_ids:
+        if not game.living_enemy_ids():
             self._end(combat, collector, winner_side="party")
             return
-        if not game.living_party_ids:
+        if not game.living_party_ids():
             self._end(combat, collector, winner_side="enemies")
             return
 

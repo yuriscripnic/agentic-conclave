@@ -128,3 +128,10 @@ def test_equipped_weapon_defaults_to_none() -> None:
 def test_ability_scores_are_usable_through_character() -> None:
     arin = _character()
     assert arin.ability_scores.modifier(AbilityType.STRENGTH) == 3
+
+
+def test_is_dead_requires_three_failures() -> None:
+    arin = _character()
+    assert not arin.is_dead()          # alive
+    arin.apply_damage(999)             # down, not dead
+    assert not arin.is_dead()

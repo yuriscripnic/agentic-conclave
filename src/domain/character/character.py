@@ -73,6 +73,14 @@ class Character:
     def is_defeated(self) -> bool:
         return self.hit_points.is_defeated
 
+    def is_dead(self) -> bool:
+        """True only once death is confirmed (3 failed death saves, etc.).
+
+        Being at 0 hp (defeated/down) is not death; Task 4/5 wire this to
+        the dying-state resolution path. Until then it is always False.
+        """
+        return False
+
     def apply_damage(self, amount: int) -> None:
         self.hit_points = self.hit_points.apply_damage(amount)
 

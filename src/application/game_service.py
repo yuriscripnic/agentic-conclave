@@ -489,8 +489,8 @@ class GameService:
         if self._world is None:
             return None
         hero = (
-            game.living_party_ids[0]
-            if game.living_party_ids
+            game.living_party_ids()[0]
+            if game.living_party_ids()
             else (game.party_ids[0] if game.party_ids else None)
         )
         if hero is None:

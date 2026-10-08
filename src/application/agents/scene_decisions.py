@@ -79,7 +79,7 @@ def validate_scene_decision(
     )
     if actor not in game.characters:
         return "unknown_character"
-    if actor not in game.living_party_ids:
+    if actor not in game.living_party_ids():
         return "unknown_character"
     if decision.action_type == "talk" and not decision.speech:
         return "talk_needs_speech"

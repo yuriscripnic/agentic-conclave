@@ -107,8 +107,8 @@ def test_living_lists_filter_defeated() -> None:
     game.add_enemy(goblin2)
 
     goblin1.apply_damage(999)
-    assert game.living_enemy_ids == [goblin2.id]
-    assert game.living_party_ids == [arin.id]
+    assert game.living_enemy_ids() == [goblin2.id]
+    assert game.living_party_ids() == [arin.id]
 
 
 def test_roster_cannot_change_after_start() -> None:
