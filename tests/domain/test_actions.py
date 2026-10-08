@@ -532,6 +532,14 @@ def test_saving_throw_resolves_with_success() -> None:
     assert types == ["saving_throw_requested", "saving_throw_resolved"]
 
 
+def test_search_validates_through_the_engine() -> None:
+    game, engine, combat, collector, actor_id, _enemy_id = _action_setup(seed=3)
+    proposal = GenericActionProposal(actor_id=actor_id, action_type=ActionType.SEARCH)
+    result = engine.validate(game, combat, proposal)
+    assert result.valid
+    assert collector.drain() == []
+
+
 def test_search_rolls_wisdom() -> None:
     game, engine, combat, collector, actor_id, _enemy_id = _action_setup(seed=3)
     proposal = GenericActionProposal(actor_id=actor_id, action_type=ActionType.SEARCH)

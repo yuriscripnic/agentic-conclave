@@ -217,16 +217,7 @@ def main(
             if outcome.gm_result is not None:
                 render_gm_result(console, outcome.gm_result, view)
             continue
-        if outcome.kind == "attack":
-            if outcome.error is not None:
-                console.print(f"[red]{outcome.error}[/red]")
-                continue
-            if outcome.turn_report is not None:
-                render_report(console, outcome.turn_report, view)
-            if outcome.gm_result is not None:
-                render_gm_result(console, outcome.gm_result, view)
-            continue
-        if outcome.kind == "action":
+        if outcome.kind in ("attack", "action"):
             if outcome.error is not None:
                 console.print(f"[red]{outcome.error}[/red]")
                 continue

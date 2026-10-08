@@ -19,10 +19,12 @@ from domain.rules.actions import (
     ActionEconomy,
     ActionResolver,
     ActionType,
+    AttackProposal,
     AttackResolver,
     DashResolver,
     DisengageResolver,
     DodgeResolver,
+    GenericActionProposal,
     HelpResolver,
     HideResolver,
     ReadyResolver,
@@ -34,7 +36,6 @@ from domain.rules.actions.checks_actions import (
     SavingThrowResolver,
     SearchResolver,
 )
-from domain.rules.checks import CheckResolver
 from domain.rules.dice import DiceRoller
 from domain.space.board import Board, Spawns
 from domain.space.square import Square
@@ -91,13 +92,12 @@ class CombatEngine:
     def __init__(self, dice: DiceRoller, diagonal_rule: str = "5_10_5") -> None:
         self._dice = dice
         self._diagonal_rule = diagonal_rule
-        self._checks = CheckResolver(dice)
         self._resolvers: dict[ActionType, ActionResolver] = {}
         self._register(AttackResolver(dice, diagonal_rule=diagonal_rule))
         self._register(DashResolver())
         self._register(DodgeResolver())
         self._register(DisengageResolver())
-        self._register(HelpResolver())
+        self._register(HelpResolver(diagonal_rule=diagonal_rule))
         self._register(HideResolver(dice))
         self._register(ReadyResolver())
         self._register(UseItemResolver())
@@ -112,7 +112,9 @@ class CombatEngine:
             raise ValidationError(f"duplicate resolver for {key}")
         self._resolvers[key] = resolver
 
-    def _resolver_for(self, proposal) -> ActionResolver:
+    def _resolver_for(
+        self, proposal: AttackProposal | GenericActionProposal
+    ) -> ActionResolver:
         resolver = self._resolvers.get(proposal.action_type)
         if resolver is None:
             raise ValidationError(
@@ -120,10 +122,21 @@ class CombatEngine:
             )
         return resolver
 
-    def validate(self, game, combat, proposal) -> ValidationResult:
+    def validate(
+        self,
+        game: Game,
+        combat: Combat,
+        proposal: AttackProposal | GenericActionProposal,
+    ) -> ValidationResult:
         return self._resolver_for(proposal).validate(game, combat, proposal)
 
-    def resolve(self, game, combat, proposal, collector) -> ValidationResult:
+    def resolve(
+        self,
+        game: Game,
+        combat: Combat,
+        proposal: AttackProposal | GenericActionProposal,
+        collector: EventCollector,
+    ) -> ValidationResult:
         return self._resolver_for(proposal).resolve(game, combat, proposal, collector)
 
     def start(

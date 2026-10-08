@@ -46,8 +46,12 @@ __all__ = [
     "DisengageResolver",
     "DodgeResolver",
     "GenericActionProposal",
+    "HelpResolver",
+    "HideResolver",
+    "ReadyResolver",
     "SavingThrowResolver",
     "SearchResolver",
+    "UseItemResolver",
     "ValidationResult",
     "validate_turn",
 ]

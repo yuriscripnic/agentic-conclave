@@ -139,6 +139,11 @@ class SavingThrowResolver(_CheckResolverBase):
 class SearchResolver(_CheckResolverBase):
     action_type = ActionType.SEARCH
 
+    def validate(
+        self, game: Game, combat: Combat, proposal: GenericActionProposal
+    ) -> ValidationResult:
+        return validate_turn(game, combat, proposal)
+
     def resolve(
         self,
         game: Game,

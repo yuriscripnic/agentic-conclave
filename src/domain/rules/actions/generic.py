@@ -122,6 +122,9 @@ class DisengageResolver(_TurnEffectResolver):
 class HelpResolver(_TurnEffectResolver):
     action_type = ActionType.HELP
 
+    def __init__(self, diagonal_rule: str = "5_10_5") -> None:
+        self._diagonal_rule = diagonal_rule
+
     def validate(
         self, game: Game, combat: Combat, proposal: GenericActionProposal
     ) -> ValidationResult:
@@ -146,7 +149,12 @@ class HelpResolver(_TurnEffectResolver):
             return ValidationResult.reject(
                 "target is not part of this encounter", "invalid_target"
             )
-        if distance_ft(actor_square, target_square) > 5:
+        if (
+            distance_ft(
+                actor_square, target_square, diagonal_rule=self._diagonal_rule
+            )
+            > 5
+        ):
             return ValidationResult.reject("ally is out of reach", "out_of_range")
         return result
 
@@ -217,5 +225,6 @@ class UseItemResolver(_TurnEffectResolver):
         proposal: GenericActionProposal,
         collector: EventCollector,
     ) -> None:
-        item_id = proposal.item_id or ""
+        item_id = proposal.item_id
+        assert item_id is not None  # validate guarantees it
         collector.record(ItemUsed(actor_id=proposal.actor_id, item_id=item_id))
