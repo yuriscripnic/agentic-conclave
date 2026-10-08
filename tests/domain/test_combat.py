@@ -3,7 +3,7 @@ from collections.abc import Sequence
 
 import pytest
 
-from domain.character.abilities import AbilityScores
+from domain.character.abilities import AbilityScores, AbilityType
 from domain.character.character import Character, CharacterClass, CharacterType
 from domain.character.vitals import HitPoints
 from domain.character.weapon import Weapon
@@ -14,6 +14,7 @@ from domain.common.errors import AgentDecisionFailedError, ValidationError
 from domain.common.ids import CampaignId, CharacterId, GameId
 from domain.events.collector import EventCollector
 from domain.rules.actions import ActionEconomy, AttackProposal
+from domain.rules.conditions import ActiveCondition, ConditionType
 from domain.rules.dice import DiceRoller
 from domain.space.board import Board, CoverLevel, Spawns
 from domain.space.square import Square
@@ -733,3 +734,122 @@ def test_clear_turn_effects_removes_every_entry_for_the_actor() -> None:
     assert combat.hidden == {other}
     assert combat.helped == {}       # both entries involved the actor
     assert combat.readied == {}
+
+
+# --- End-of-turn recovery saves (R4 task 7) -------------------------------
+
+
+def _conditioned_actor_setup(
+    rolls: list[int], condition: ActiveCondition
+) -> tuple[CombatEngine, Game, Combat, EventCollector, CharacterId]:
+    """Start a fight, then give the active actor `condition` (no dice consumed)."""
+    seed = _seed_with_rolls(rolls)
+    game = _game(_fighter(), _goblin())
+    engine, combat, collector = _start(DiceRoller(seed=seed), game)
+    actor_id = combat.active_actor()
+    result = engine.apply_condition(game, combat, collector, actor_id, condition)
+    assert result.valid is True
+    return engine, game, combat, collector, actor_id
+
+
+def _poisoned_actor_setup(
+    save_roll: int,
+) -> tuple[CombatEngine, Game, Combat, EventCollector, CharacterId]:
+    # Rolls: initiative (fighter's 16 beats the goblin's 10), then the CON
+    # recovery save. Fighter CON 15 is +2, so a natural 9 totals 11 and meets
+    # DC 11 exactly; a natural 8 totals 10 and fails.
+    return _conditioned_actor_setup(
+        [16, 10, save_roll],
+        ActiveCondition(
+            ConditionType.POISONED,
+            save_ability=AbilityType.CONSTITUTION,
+            save_dc=11,
+        ),
+    )
+
+
+def test_recovery_save_success_removes_condition_before_turn_ended() -> None:
+    engine, game, combat, collector, actor_id = _poisoned_actor_setup(9)
+    actor = game.characters[actor_id]
+
+    engine.advance_turn(game, combat, collector)
+
+    assert not actor.has_condition(ConditionType.POISONED)
+    types = [e.event_type for e in collector.events]
+    requested = types.index("recovery_save_requested")
+    resolved = types.index("recovery_save_resolved")
+    removed = types.index("condition_removed")
+    ended = types.index("turn_ended")
+    assert requested < resolved < removed < ended
+    assert collector.events[requested].payload == {
+        "character_id": str(actor_id),
+        "condition_type": "poisoned",
+        "ability": "constitution",
+        "dc": 11,
+    }
+    assert collector.events[resolved].payload == {
+        "character_id": str(actor_id),
+        "condition_type": "poisoned",
+        "roll": 9,
+        "modifier": 2,
+        "total": 11,
+        "dc": 11,
+        "success": True,
+    }
+    assert collector.events[removed].payload == {
+        "character_id": str(actor_id),
+        "condition_type": "poisoned",
+        "reason": "recovered",
+    }
+
+
+def test_recovery_save_failure_keeps_condition() -> None:
+    engine, game, combat, collector, actor_id = _poisoned_actor_setup(8)
+    actor = game.characters[actor_id]
+
+    engine.advance_turn(game, combat, collector)
+
+    assert actor.has_condition(ConditionType.POISONED)
+    types = [e.event_type for e in collector.events]
+    resolved = [e for e in collector.events
+                if e.event_type == "recovery_save_resolved"][-1]
+    assert resolved.payload["success"] is False
+    assert resolved.payload["total"] == 10
+    assert "condition_removed" not in types
+
+
+def test_condition_without_a_save_spec_persists_silently() -> None:
+    engine, game, combat, collector, actor_id = _conditioned_actor_setup(
+        [16, 10], ActiveCondition(ConditionType.BLINDED)
+    )
+    actor = game.characters[actor_id]
+
+    engine.advance_turn(game, combat, collector)
+
+    assert actor.has_condition(ConditionType.BLINDED)
+    types = [e.event_type for e in collector.events]
+    assert "recovery_save_requested" not in types
+    assert "recovery_save_resolved" not in types
+
+
+def test_recovery_save_is_a_fresh_roll_ignoring_auto_fail() -> None:
+    # Paralyzed auto-fails DEX saves, but the recovery save is fresh: the
+    # fighter's DEX +1 on a natural 9 totals 10 and beats DC 8.
+    engine, game, combat, collector, actor_id = _conditioned_actor_setup(
+        [16, 10, 9],
+        ActiveCondition(
+            ConditionType.PARALYZED,
+            save_ability=AbilityType.DEXTERITY,
+            save_dc=8,
+        ),
+    )
+    actor = game.characters[actor_id]
+
+    engine.advance_turn(game, combat, collector)
+
+    assert not actor.has_condition(ConditionType.PARALYZED)
+    resolved = [
+        e for e in collector.events if e.event_type == "recovery_save_resolved"
+    ][-1]
+    assert resolved.payload["success"] is True
+    assert resolved.payload["modifier"] == 1

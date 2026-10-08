@@ -15,6 +15,8 @@ from domain.events.events import (
     ConditionApplied,
     ConditionRemoved,
     InitiativeRolled,
+    RecoverySaveRequested,
+    RecoverySaveResolved,
     TurnEnded,
     TurnStarted,
 )
@@ -44,6 +46,7 @@ from domain.rules.actions.checks_actions import (
     SavingThrowResolver,
     SearchResolver,
 )
+from domain.rules.checks import CheckResolver
 from domain.rules.dice import DiceRoller
 from domain.space.board import Board, Spawns
 from domain.space.square import Square
@@ -99,6 +102,7 @@ def _assign_positions(
 class CombatEngine:
     def __init__(self, dice: DiceRoller, diagonal_rule: str = "5_10_5") -> None:
         self._dice = dice
+        self._checks = CheckResolver(dice)
         self._diagonal_rule = diagonal_rule
         self._resolvers: dict[ActionType, ActionResolver] = {}
         self._register(AttackResolver(dice, diagonal_rule=diagonal_rule))
@@ -181,8 +185,10 @@ class CombatEngine:
     ) -> None:
         if combat.status is not CombatStatus.ACTIVE:
             return
+        actor_id = combat.active_actor()
+        self._roll_recovery_saves(game, collector, actor_id)
         collector.record(
-            TurnEnded(round_number=combat.round_number, actor_id=combat.active_actor())
+            TurnEnded(round_number=combat.round_number, actor_id=actor_id)
         )
         if not game.living_enemy_ids:
             self._end(combat, collector, winner_side="party")
@@ -208,6 +214,54 @@ class CombatEngine:
                 TurnStarted(round_number=combat.round_number, actor_id=candidate)
             )
             return
+
+    def _roll_recovery_saves(
+        self, game: Game, collector: EventCollector, actor_id: CharacterId
+    ) -> None:
+        """End-of-turn recovery saves for the actor's save-carrying conditions.
+
+        Recovery rolls are FRESH rolls (R4 binding ruling): the condition's own
+        auto-fail effects (e.g. paralyzed STR/DEX) do not apply to them, and no
+        roll-mode modifier is carried over. Conditions without both
+        `save_ability` and `save_dc` set persist silently. Success removes the
+        condition; failure leaves it in place.
+        """
+        actor = game.characters[actor_id]
+        for condition in list(actor.conditions):
+            if condition.save_ability is None or condition.save_dc is None:
+                continue
+            ability = condition.save_ability
+            dc = condition.save_dc
+            collector.record(
+                RecoverySaveRequested(
+                    character_id=actor_id,
+                    condition_type=condition.type.value,
+                    ability=ability.value,
+                    dc=dc,
+                )
+            )
+            modifier = actor.ability_scores.modifier(ability)
+            check = self._checks.ability_check(modifier, dc=dc)
+            collector.record(
+                RecoverySaveResolved(
+                    character_id=actor_id,
+                    condition_type=condition.type.value,
+                    roll=check.roll,
+                    modifier=check.modifier,
+                    total=check.total,
+                    dc=dc,
+                    success=check.success,
+                )
+            )
+            if check.success:
+                actor.remove_condition(condition.type)
+                collector.record(
+                    ConditionRemoved(
+                        character_id=actor_id,
+                        condition_type=condition.type.value,
+                        reason="recovered",
+                    )
+                )
 
     def apply_condition(
         self,
