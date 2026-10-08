@@ -17,6 +17,7 @@ from domain.events.events import (
 from domain.rules.actions.base import ActionType, GenericActionProposal, ValidationResult
 from domain.rules.actions.protocol import validate_turn
 from domain.rules.checks import CheckResolver
+from domain.rules.conditions import effects_for
 from domain.rules.dice import DiceRoller
 from domain.world.game import Game
 
@@ -72,7 +73,12 @@ class AbilityCheckResolver(_CheckResolverBase):
         assert ability is not None  # validate guarantees it
         collector.record(AbilityCheckRequested(character_id=actor.id, ability=ability))
         modifier = actor.ability_scores.modifier(ability)
-        check = self._checks.ability_check(modifier, dc=proposal.dc)
+        # R4 ruling: the flat ability_check carries no sight tag until R6,
+        # so a blinded actor still rolls normally here; the SIGHT auto-fail
+        # applies only to HIDE. The conditions' your_ability_checks mode
+        # (e.g. poisoned's DISADVANTAGE) applies.
+        mode = effects_for(actor).your_ability_checks
+        check = self._checks.ability_check(modifier, dc=proposal.dc, mode=mode)
         success: bool | None = None if check.dc is None else check.success
         combat.economy.use(self.action_type)
         collector.record(
@@ -121,7 +127,12 @@ class SavingThrowResolver(_CheckResolverBase):
             SavingThrowRequested(character_id=actor.id, ability=ability, dc=dc)
         )
         modifier = actor.ability_scores.modifier(ability)
+        # Auto-fail saves (e.g. paralyzed dex/str) still roll: the event
+        # keeps its int fields, but success is forced False regardless of
+        # the total (R4 spec Review Focus 2).
+        auto_fail = ability in effects_for(actor).auto_fail_saves
         check = self._checks.saving_throw(modifier, dc=dc)
+        success = False if auto_fail else check.success
         combat.economy.use(self.action_type)
         collector.record(
             SavingThrowResolved(
@@ -130,7 +141,7 @@ class SavingThrowResolver(_CheckResolverBase):
                 modifier=check.modifier,
                 total=check.total,
                 dc=check.dc,
-                success=check.success,
+                success=success,
             )
         )
         return result
@@ -157,7 +168,8 @@ class SearchResolver(_CheckResolverBase):
         actor = game.characters[proposal.actor_id]
         modifier = actor.ability_scores.modifier(AbilityType.WISDOM)
         collector.record(SearchRequested(character_id=actor.id))
-        check = self._checks.ability_check(modifier, dc=None)
+        mode = effects_for(actor).your_ability_checks
+        check = self._checks.ability_check(modifier, dc=None, mode=mode)
         combat.economy.use(self.action_type)
         collector.record(
             SearchResolved(

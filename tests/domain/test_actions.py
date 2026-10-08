@@ -945,3 +945,122 @@ def test_prone_target_at_range_rolls_with_disadvantage() -> None:
     payload, _amounts = _attack_events(collector)
     assert payload["roll"] == 1
     assert payload["hit"] is False
+
+
+# --- R4 Task 5: checks and saves respect conditions ---
+
+
+def _payload_of(collector: EventCollector, event_type: str) -> dict[str, object]:
+    for envelope in collector.drain():
+        if envelope.event_type == event_type:
+            return envelope.payload
+    pytest.fail(f"no {event_type} event")
+
+
+def test_poisoned_actor_s_ability_check_rolls_with_disadvantage() -> None:
+    # Initiative d20s (18, 10), then the check pair [20, 1]: NORMAL keeps
+    # 20; poisoned's your_ability_checks DISADVANTAGE keeps 1.
+    seed = _seed_with_rolls([18, 10, 20, 1])
+    game, engine, combat, collector, actor_id, _enemy_id = _action_setup(seed)
+    assert engine.apply_condition(
+        game, combat, collector, actor_id, ActiveCondition(ConditionType.POISONED)
+    ).valid
+    proposal = GenericActionProposal(
+        actor_id=actor_id,
+        action_type=ActionType.ABILITY_CHECK,
+        ability=AbilityType.WISDOM,
+        dc=10,
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    payload = _payload_of(collector, "ability_check_resolved")
+    assert payload["roll"] == 1
+    assert payload["success"] is False
+
+
+def test_poisoned_actor_s_search_rolls_with_disadvantage() -> None:
+    seed = _seed_with_rolls([18, 10, 20, 1])
+    game, engine, combat, collector, actor_id, _enemy_id = _action_setup(seed)
+    assert engine.apply_condition(
+        game, combat, collector, actor_id, ActiveCondition(ConditionType.POISONED)
+    ).valid
+    proposal = GenericActionProposal(actor_id=actor_id, action_type=ActionType.SEARCH)
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    payload = _payload_of(collector, "search_resolved")
+    assert payload["roll"] == 1
+
+
+def test_blinded_actor_s_plain_ability_check_still_rolls() -> None:
+    # R4 ruling: flat ability checks carry no sight tag until R6, so
+    # blinded does NOT auto-fail them (and adds no mode). NORMAL keeps the
+    # single roll 20 -> total 21 -> success.
+    seed = _seed_with_rolls([18, 10, 20])
+    game, engine, combat, collector, actor_id, _enemy_id = _action_setup(seed)
+    assert engine.apply_condition(
+        game, combat, collector, actor_id, ActiveCondition(ConditionType.BLINDED)
+    ).valid
+    proposal = GenericActionProposal(
+        actor_id=actor_id,
+        action_type=ActionType.ABILITY_CHECK,
+        ability=AbilityType.WISDOM,
+        dc=5,
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    payload = _payload_of(collector, "ability_check_resolved")
+    assert payload["roll"] == 20
+    assert payload["success"] is True
+
+
+def test_blinded_actor_cannot_hide() -> None:
+    fighter = _fighter()
+    goblin = _goblin()
+    game = _game(fighter, goblin)
+    walls = frozenset(Square(x=5, y=y) for y in range(10))
+    board = Board(width=10, height=10, walls=walls)
+    spawns = Spawns(party=(Square(x=0, y=0),), enemies=(Square(x=9, y=9),))
+    engine, combat, collector = _start(
+        DiceRoller(seed=3),
+        game,
+        board=board,
+        spawns=spawns,
+        participants=(*game.party_ids, *game.enemy_ids),
+    )
+    if combat.active_actor() != fighter.id:
+        combat.entries.reverse()
+        combat.turn_index = 0
+        combat.economy = ActionEconomy(movement_budget_ft=fighter.speed_ft)
+    collector.drain()
+    assert engine.apply_condition(
+        game, combat, collector, fighter.id, ActiveCondition(ConditionType.BLINDED)
+    ).valid
+    collector.drain()
+    proposal = GenericActionProposal(actor_id=fighter.id, action_type=ActionType.HIDE)
+    result = engine.resolve(game, combat, proposal, collector)
+    assert (result.valid, result.error_code) == (False, "action_unavailable")
+    types = [e.event_type for e in collector.drain()]
+    assert "action_rejected" in types
+
+
+def test_paralyzed_actor_s_dexterity_save_fails_even_with_a_passing_total() -> None:
+    # Initiative d20s (18, 10), then the save roll 20: total 21 >= dc 10,
+    # but paralyzed's auto_fail_saves forces success=False. The event still
+    # records the rolled ints.
+    seed = _seed_with_rolls([18, 10, 20])
+    game, engine, combat, collector, actor_id, _enemy_id = _action_setup(seed)
+    assert engine.apply_condition(
+        game, combat, collector, actor_id, ActiveCondition(ConditionType.PARALYZED)
+    ).valid
+    proposal = GenericActionProposal(
+        actor_id=actor_id,
+        action_type=ActionType.SAVING_THROW,
+        ability=AbilityType.DEXTERITY,
+        dc=10,
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    payload = _payload_of(collector, "saving_throw_resolved")
+    assert payload["roll"] == 20
+    assert payload["total"] == 21
+    assert payload["success"] is False

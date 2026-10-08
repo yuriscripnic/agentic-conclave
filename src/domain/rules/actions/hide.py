@@ -9,6 +9,7 @@ from domain.events.events import ActionRejected, HideAttempted, HideResolved
 from domain.rules.actions.base import ActionType, GenericActionProposal, ValidationResult
 from domain.rules.actions.protocol import validate_turn
 from domain.rules.checks import CheckResolver
+from domain.rules.conditions import effects_for
 from domain.rules.dice import DiceRoller
 from domain.space.geometry import line_of_sight
 from domain.world.game import Game
@@ -44,6 +45,13 @@ class HideResolver:
         result = validate_turn(game, combat, proposal)
         if not result.valid:
             return result
+        actor = game.characters[proposal.actor_id]
+        # Hiding is a sight-based act: a blinded character cannot attempt it
+        # (R4: the SIGHT auto-fail lands here until R6 tags skills).
+        if effects_for(actor).auto_fail_checks_sight:
+            return ValidationResult.reject(
+                "you cannot see to hide", "action_unavailable"
+            )
         board = combat.board
         if board is None:
             return ValidationResult.reject(
