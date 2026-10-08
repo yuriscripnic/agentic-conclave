@@ -208,6 +208,12 @@ def test_r5_life_and_death_events_serialize() -> None:
         "healing_applied",
         "long_rest_completed",
     ]
+    assert DroppedUnconscious(character_id=character).to_payload() == {
+        "character_id": str(character)
+    }
+    assert Stabilized(character_id=character).to_payload() == {
+        "character_id": str(character)
+    }
     assert DeathSaveFailed(character_id=character, automatic=False).to_payload() == {
         "character_id": str(character),
         "automatic": False,
