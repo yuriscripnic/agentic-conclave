@@ -10,11 +10,11 @@ foe standing on the shipped map) until the engine ends the combat; at other
 seeds a strike can still land on a foe the AI party dropped first, which
 fails no-rejections by design of static human scripts.
 
-R5 interim (Task 3): a hit that leaves a foe at 0 hp drops them
-unconscious (dying, not dead), so the fight can no longer reach a winner
-through attacks alone until death saves land (Task 4/5). The ground truth
-is therefore both goblins DROPPED in every run; the strikes on the dropped
-scout stay legal, so no-rejections still holds.
+R5 Task 4: massive damage (a hit dealing >= the foe's hp maximum) kills
+outright, so a foe the AI party drops can be followed up into instant death
+instead of staying dropped. The ground truth is therefore both goblins OUT
+of the fight in every run (dropped unconscious or defeated); the strikes on
+an already-0-hp foe stay legal, so no-rejections still holds.
 """
 
 from __future__ import annotations
@@ -28,14 +28,15 @@ def _no_rejections(result: ScenarioResult) -> bool:
     return result.metrics.get("rejection_count") == 0
 
 
-def _skirmish_enemies_dropped(result: ScenarioResult) -> bool:
+def _skirmish_enemies_out(result: ScenarioResult) -> bool:
     for run in result.runs:
-        dropped = {
+        out = {
             event.actor
             for event in run.event_summaries
-            if event.event_type == "dropped_unconscious"
+            if event.event_type
+            in ("dropped_unconscious", "character_defeated")
         }
-        if not set(_ENEMY_NAMES) <= dropped:
+        if not set(_ENEMY_NAMES) <= out:
             return False
     return True
 
@@ -64,12 +65,12 @@ GOBLIN_SKIRMISH = Scenario(
             evaluate=_no_rejections,
         ),
         ScenarioCheck(
-            name="skirmish-enemies-dropped",
+            name="skirmish-enemies-out",
             description=(
-                "Goblin Scout and Goblin Skulker are dropped unconscious in "
-                "every run (R5 interim: dying, not dead, until Task 4/5)"
+                "Goblin Scout and Goblin Skulker are out of the fight in "
+                "every run (dropped or defeated: R5 massive damage kills)"
             ),
-            evaluate=_skirmish_enemies_dropped,
+            evaluate=_skirmish_enemies_out,
         ),
         ScenarioCheck(
             name="consistent-runs",

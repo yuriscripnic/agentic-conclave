@@ -20,7 +20,7 @@ def test_get_scenario_returns_goblin_skirmish() -> None:
     ) + ("attack orc brute",) * 10
     assert {check.name for check in scenario.checks} == {
         "no-rejections",
-        "skirmish-enemies-dropped",
+        "skirmish-enemies-out",
         "consistent-runs",
     }
 

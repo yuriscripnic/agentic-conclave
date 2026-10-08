@@ -287,3 +287,20 @@ def test_game_from_row_defaults_missing_placements() -> None:
                 "state": {},
             }
         )
+
+
+def test_dead_marker_roundtrips_and_legacy_documents_default_to_alive() -> None:
+    game = _full_game()
+    victim_id = game.enemy_ids[0]
+    game.characters[victim_id].mark_dead()  # confirmed death (R5)
+    row = game_to_row(game)
+    assert game_from_row(row).characters[victim_id].is_dead() is True
+
+    # Legacy documents written before R5 carry no "dead" key: alive.
+    legacy = game_to_row(game)
+    for character_document in legacy["state"]["characters"]:
+        del character_document["dead"]
+    rebuilt = game_from_row(legacy)
+    assert all(
+        not character.is_dead() for character in rebuilt.characters.values()
+    )

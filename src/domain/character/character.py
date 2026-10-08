@@ -47,6 +47,7 @@ class Character:
     conditions: tuple[ActiveCondition, ...] = ()
     inventory: Inventory = field(default_factory=Inventory)
     equipped_weapon: Weapon | None = None
+    _dead: bool = False
 
     def __post_init__(self) -> None:
         if not self.name.strip():
@@ -76,10 +77,16 @@ class Character:
     def is_dead(self) -> bool:
         """True only once death is confirmed (3 failed death saves, etc.).
 
-        Being at 0 hp (defeated/down) is not death; Task 4/5 wire this to
-        the dying-state resolution path. Until then it is always False.
+        Being at 0 hp (defeated/down) is not death. Death is recorded by the
+        rules engine through :meth:`mark_dead`, so the flag persists with the
+        character document (postgres mapping key ``dead``; legacy documents
+        without it default to False).
         """
-        return False
+        return self.hit_points.is_defeated and self._dead
+
+    def mark_dead(self) -> None:
+        """Confirm the character's death (engine-called; a domain operation)."""
+        self._dead = True
 
     def apply_damage(self, amount: int) -> None:
         self.hit_points = self.hit_points.apply_damage(amount)

@@ -135,3 +135,12 @@ def test_is_dead_requires_three_failures() -> None:
     assert not arin.is_dead()          # alive
     arin.apply_damage(999)             # down, not dead
     assert not arin.is_dead()
+
+
+def test_mark_dead_confirms_death_only_at_zero_hp() -> None:
+    arin = _character()
+    arin.apply_damage(999)             # down
+    assert not arin.is_dead()          # still not dead
+    arin.mark_dead()                   # the engine confirms death (R5)
+    assert arin.is_dead()              # hp == 0 AND marked
+    assert arin.is_defeated()          # still "down" as well

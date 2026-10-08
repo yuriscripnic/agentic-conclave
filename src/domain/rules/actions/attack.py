@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+from domain.character.character import Character
 from domain.combat.state import DeathSaveTracker
+from domain.events.collector import EventCollector
 from domain.events.events import (
     ActionRejected,
     AttackRequested,
     AttackResolved,
+    CharacterDefeated,
+    ConditionRemoved,
     DamageApplied,
+    DeathSaveFailed,
     DroppedUnconscious,
 )
 from domain.rules.actions.base import (
@@ -254,12 +259,45 @@ class AttackResolver:
             )
         )
         # R5 drop path (Task 3): every hit that leaves the target at 0 hp is a
-        # drop — massive damage and damage-at-0 death-save failures arrive in
-        # Task 4, which inserts its branches BEFORE this default.
-        if target.hit_points.current == 0 and target.id not in combat.dying:
-            target.add_condition(ActiveCondition(type=ConditionType.UNCONSCIOUS))
-            combat.dying[target.id] = DeathSaveTracker()
-            # The drop event records the condition's presence; no separate
-            # ConditionApplied, and no CharacterDefeated for a mere drop.
-            collector.record(DroppedUnconscious(character_id=target.id))
+        # drop. Task 4's branches come first: massive damage kills outright,
+        # and damage to an already-0-hp target is automatic death-save
+        # failures (two on a critical).
+        if damage >= target.hit_points.maximum:
+            self._confirm_death(target, collector)
+        elif target.hit_points.current == 0:
+            if target.id in combat.dying:
+                tracker = combat.dying[target.id]
+                tracker.failures += 2 if is_critical else 1
+                collector.record(
+                    DeathSaveFailed(character_id=target.id, automatic=True)
+                )
+                if tracker.failures >= 3:
+                    self._confirm_death(target, collector)
+            else:
+                target.add_condition(ActiveCondition(type=ConditionType.UNCONSCIOUS))
+                combat.dying[target.id] = DeathSaveTracker()
+                # The drop event records the condition's presence; no separate
+                # ConditionApplied, and no CharacterDefeated for a mere drop.
+                collector.record(DroppedUnconscious(character_id=target.id))
         return result
+
+    def _confirm_death(
+        self, target: Character, collector: EventCollector
+    ) -> None:
+        """Instant or accumulated death: mark dead, strip unconscious, record.
+
+        The unconscious condition is removed with reason "defeated" (the R4
+        removal reason set); the dying tracker entry stays in ``combat.dying``
+        until Task 5 moves dead characters out of it.
+        """
+        target.mark_dead()
+        if target.has_condition(ConditionType.UNCONSCIOUS):
+            target.remove_condition(ConditionType.UNCONSCIOUS)
+            collector.record(
+                ConditionRemoved(
+                    character_id=target.id,
+                    condition_type=ConditionType.UNCONSCIOUS.value,
+                    reason="defeated",
+                )
+            )
+        collector.record(CharacterDefeated(character_id=target.id))

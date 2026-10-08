@@ -301,7 +301,10 @@ def test_resolve_natural_one_always_misses() -> None:
 
 def test_drop_to_zero_hp_renders_the_target_unconscious() -> None:
     seed = _seed_with_rolls([16, 10, 15])
-    game = _game(_fighter(), _goblin(hp=1))
+    # current 1 / maximum 12: a plain hit drops (not massive-kills) the goblin
+    goblin = _goblin(hp=12)
+    goblin.apply_damage(11)
+    game = _game(_fighter(), goblin)
     engine, combat, collector = _start(DiceRoller(seed=seed), game)
     actor_id = combat.active_actor()
     target_id = game.opponents_of(actor_id)[0]
@@ -323,7 +326,10 @@ def test_drop_to_zero_hp_renders_the_target_unconscious() -> None:
 
 def test_combat_continues_while_an_enemy_is_dying() -> None:
     seed = _seed_with_rolls([16, 10, 15])
-    game = _game(_fighter(), _goblin(hp=1))
+    # current 1 / maximum 12: a plain hit drops (not massive-kills) the goblin
+    goblin = _goblin(hp=12)
+    goblin.apply_damage(11)
+    game = _game(_fighter(), goblin)
     engine, combat, collector = _start(DiceRoller(seed=seed), game)
     actor_id = combat.active_actor()
     target_id = game.opponents_of(actor_id)[0]
@@ -341,7 +347,10 @@ def test_combat_continues_while_an_enemy_is_dying() -> None:
 
 def test_seeded_death_saves_end_the_combat() -> None:
     seed = _seed_with_rolls([16, 10, 15])
-    game = _game(_fighter(), _goblin(hp=1))
+    # current 1 / maximum 12: a plain hit drops (not massive-kills) the goblin
+    goblin = _goblin(hp=12)
+    goblin.apply_damage(11)
+    game = _game(_fighter(), goblin)
     engine, combat, collector = _start(DiceRoller(seed=seed), game)
     actor_id = combat.active_actor()
     target_id = game.opponents_of(actor_id)[0]
@@ -361,7 +370,10 @@ def test_seeded_death_saves_end_the_combat() -> None:
 
 def test_hitting_a_dying_target_is_legal_and_records_no_new_drop() -> None:
     seed = _seed_with_rolls([16, 10, 15])
-    game = _game(_fighter(), _goblin(hp=1))
+    # current 1 / maximum 12: a plain hit drops (not massive-kills) the goblin
+    goblin = _goblin(hp=12)
+    goblin.apply_damage(11)
+    game = _game(_fighter(), goblin)
     engine, combat, collector = _start(DiceRoller(seed=seed), game)
     actor_id = combat.active_actor()
     target_id = game.opponents_of(actor_id)[0]

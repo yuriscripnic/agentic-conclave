@@ -1,12 +1,13 @@
-import pytest
 from collections.abc import Sequence
+
+import pytest
 
 from domain.character.abilities import AbilityScores, AbilityType
 from domain.character.character import Character, CharacterClass, CharacterType
 from domain.character.vitals import HitPoints
 from domain.character.weapon import Weapon
 from domain.combat.engine import CombatEngine
-from domain.combat.state import Combat, CombatStatus
+from domain.combat.state import Combat, CombatStatus, DeathSaveTracker
 from domain.common.errors import ActionNotAvailableError, ValidationError
 from domain.common.ids import CampaignId, CharacterId, GameId
 from domain.events.collector import EventCollector
@@ -21,7 +22,7 @@ from domain.rules.actions import (
     validate_turn,
 )
 from domain.rules.conditions import ActiveCondition, ConditionType
-from domain.rules.dice import DiceRoller, RollMode
+from domain.rules.dice import DiceRoller
 from domain.space.board import Board, Spawns
 from domain.space.square import Square
 from domain.world.game import Game
@@ -1193,3 +1194,118 @@ def test_restrained_actor_s_dash_is_rejected() -> None:
     assert (result.valid, result.error_code) == (False, "action_unavailable")
     types = [e.event_type for e in collector.drain()]
     assert "action_rejected" in types
+
+
+# --- R5 Task 4: damage at 0 hp and massive damage ---
+
+
+def _drop_the_goblin(game, engine, combat, collector, actor_id, enemy_id) -> None:
+    """One seeded hit that drops the goblin to 0 hp without killing it.
+
+    The goblin's hit points are set to current 1 / maximum 12 first: a plain
+    1d8+3 hit then drops it (damage >= current) without being massive
+    (damage < maximum).
+    """
+    game.characters[enemy_id].hit_points = HitPoints(current=1, maximum=12)
+    engine.resolve(
+        game, combat, AttackProposal(actor_id=actor_id, target_id=enemy_id), collector
+    )
+    collector.drain()
+    combat.economy.action_taken = False  # a fresh turn for the same attacker
+
+
+def test_hitting_a_dying_target_records_an_automatic_death_save_failure() -> None:
+    # Seed 28: initiative d20s, attack 18 (hit) + damage 6 (drop, < max 12),
+    # attack 8 (hit, total 13 vs AC 13) + damage 6 (again < max: no massive).
+    game, engine, combat, collector, actor_id, enemy_id = _action_setup(seed=28)
+    _drop_the_goblin(game, engine, combat, collector, actor_id, enemy_id)
+    assert combat.dying[enemy_id].failures == 0
+
+    result = engine.resolve(
+        game, combat, AttackProposal(actor_id=actor_id, target_id=enemy_id), collector
+    )
+
+    assert result.valid
+    failures = [
+        e for e in collector.drain() if e.event_type == "death_save_failed"
+    ]
+    assert len(failures) == 1
+    assert failures[0].payload["character_id"] == str(enemy_id)
+    assert failures[0].payload["automatic"] is True
+    assert combat.dying[enemy_id].failures == 1
+    assert not game.characters[enemy_id].is_dead()
+
+
+def test_critical_hit_on_a_dying_target_records_two_failures() -> None:
+    # Seed 30: initiative d20s, then a natural 20; the doubled 2d8+3 damage
+    # (8) stays below the goblin's 12 max, so it is not massive damage.
+    goblin = _goblin(hp=12)
+    goblin.apply_damage(12)  # 0 hp, dying setup done by hand
+    game, engine, combat, collector, actor_id, enemy_id = _action_setup(seed=30)
+    game.characters[enemy_id].hit_points = goblin.hit_points
+    game.characters[enemy_id].add_condition(
+        ActiveCondition(type=ConditionType.UNCONSCIOUS)
+    )
+    combat.dying[enemy_id] = DeathSaveTracker()
+
+    result = engine.resolve(
+        game, combat, AttackProposal(actor_id=actor_id, target_id=enemy_id), collector
+    )
+
+    assert result.valid
+    failures = [
+        e for e in collector.drain() if e.event_type == "death_save_failed"
+    ]
+    assert len(failures) == 1
+    assert failures[0].payload["automatic"] is True
+    assert combat.dying[enemy_id].failures == 2
+    assert not game.characters[enemy_id].is_dead()
+
+
+def test_massive_damage_kills_instantly_without_dying() -> None:
+    # Seed 6: initiative d20s, attack 16 (hit) + damage 8 >= the goblin's
+    # 7 hp maximum: instant death, no dying entry.
+    game, engine, combat, collector, actor_id, enemy_id = _action_setup(seed=6)
+    target = game.characters[enemy_id]
+
+    result = engine.resolve(
+        game, combat, AttackProposal(actor_id=actor_id, target_id=enemy_id), collector
+    )
+
+    assert result.valid
+    types = [e.event_type for e in collector.drain()]
+    assert "character_defeated" in types
+    assert "dropped_unconscious" not in types
+    assert "death_save_failed" not in types
+    assert target.hit_points.current == 0
+    assert not target.has_condition(ConditionType.UNCONSCIOUS)
+    assert enemy_id not in combat.dying
+    assert target.is_dead()
+
+
+def test_third_accumulated_failure_kills_the_dying_target() -> None:
+    # Seed 28 drops the goblin (damage 6 < max 12); two failures are staged,
+    # and the next hit (damage 6, again not massive) is the third failure.
+    game, engine, combat, collector, actor_id, enemy_id = _action_setup(seed=28)
+    _drop_the_goblin(game, engine, combat, collector, actor_id, enemy_id)
+    combat.dying[enemy_id].failures = 2
+    target = game.characters[enemy_id]
+
+    result = engine.resolve(
+        game, combat, AttackProposal(actor_id=actor_id, target_id=enemy_id), collector
+    )
+
+    assert result.valid
+    types = [e.event_type for e in collector.drain()]
+    assert "character_defeated" in types
+    removals = [
+        e
+        for e in collector.events
+        if e.event_type == "condition_removed"
+        and e.payload["reason"] == "defeated"
+    ]
+    assert len(removals) == 1
+    assert removals[0].payload["condition_type"] == "unconscious"
+    assert combat.dying[enemy_id].failures == 3  # the tracker stays (Task 5)
+    assert not target.has_condition(ConditionType.UNCONSCIOUS)
+    assert target.is_dead()

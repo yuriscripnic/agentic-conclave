@@ -114,6 +114,7 @@ def _character_document(character: Character) -> dict[str, object]:
             "maximum": character.hit_points.maximum,
         },
         "conditions": [_condition_document(c) for c in character.conditions],
+        "dead": character.is_dead(),
         "inventory": _inventory_document(character.inventory),
         "equipped_weapon": (
             None if character.equipped_weapon is None
@@ -294,7 +295,10 @@ def _character_from(document: Mapping[str, object]) -> Character:
         )
     ]
     weapon_value = _require(document, "equipped_weapon")
-    return Character(
+    dead_value = document.get("dead", False)
+    if not isinstance(dead_value, bool):
+        raise ValidationError("corrupt persisted state: character.dead must be a bool")
+    character = Character(
         id=CharacterId(_as_id(_require(document, "id"), "character.id")),
         name=_as_str(_require(document, "name"), "character.name"),
         character_type=character_type,
@@ -320,6 +324,9 @@ def _character_from(document: Mapping[str, object]) -> Character:
             else _weapon_from(_require_dict(weapon_value, "character.equipped_weapon"))
         ),
     )
+    if dead_value:
+        character.mark_dead()
+    return character
 
 
 def game_from_row(row: Mapping[str, object]) -> Game:

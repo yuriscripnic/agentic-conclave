@@ -41,19 +41,18 @@ def test_main_quit_leaves_a_created_game() -> None:
     assert "Party" in buffer.getvalue()
 
 
-def test_main_full_fight_reaches_the_drop_stall() -> None:
-    # R5 interim (Task 3): a CLI fight can no longer reach a winner through
-    # attacks alone — a dropped foe is dying, not dead, until death saves
-    # land (Task 4/5), so the fight stalls with every foe down and the test
-    # quits deliberately. The auto-crit hits against the dropped scout prove
-    # the unconscious rule reached the engine through the CLI.
+def test_main_full_fight_massively_defeats_the_scout() -> None:
+    # R5 Task 4: a scout hit for damage >= its 7 hp maximum dies outright
+    # (massive damage), so the auto-crit-on-a-dropped-foe stall of Task 3 is
+    # gone: the scout is defeated before it can ever be merely dropped, and
+    # the fight goes on while the skulker and the orc still stand.
     console, buffer = _console()
     lines = ["attack goblin scout"] * 6 + ["/quit"]
     code = main(argv=[], console=console, input_fn=_scripted(*lines))
     assert code == 0
     output = buffer.getvalue()
-    assert "CRITICAL HIT" in output
-    assert "0/7" in output  # the dropped scout renders at 0 hp
+    assert "Goblin Scout is defeated!" in output
+    assert "0/7" in output  # the dead scout renders at 0 hp
     assert "wins the combat" not in output
 
 
