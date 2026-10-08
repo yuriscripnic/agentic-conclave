@@ -298,6 +298,21 @@ class TestEngineConditionManagement:
         payload = self._removed(collector)[-1].payload
         assert payload["reason"] == "removed"
 
+    def test_remove_condition_rejects_an_unknown_reason(self) -> None:
+        engine, game, combat, collector, fighter, goblin = self._setup()
+        engine.apply_condition(
+            game, combat, collector, goblin.id,
+            ActiveCondition(ConditionType.POISONED),
+        )
+        result = engine.remove_condition(
+            game, combat, collector, goblin.id,
+            ConditionType.POISONED, reason="invalid_action",
+        )
+        assert result.valid is False
+        assert result.error_code == "invalid_action"
+        assert goblin.has_condition(ConditionType.POISONED)
+        assert not self._removed(collector)
+
     def test_remove_absent_condition_rejects(self) -> None:
         engine, game, combat, collector, fighter, goblin = self._setup()
         result = engine.remove_condition(

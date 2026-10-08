@@ -5,7 +5,7 @@ import uuid
 
 import pytest
 
-from domain.character.abilities import AbilityScores
+from domain.character.abilities import AbilityScores, AbilityType
 from domain.character.character import Character, CharacterClass, CharacterType
 from domain.character.inventory import Inventory
 from domain.character.vitals import HitPoints
@@ -177,6 +177,43 @@ def test_conditions_load_from_structured_documents() -> None:
     assert character.conditions == (
         ActiveCondition(type=ConditionType.POISONED, save_dc=11),
     )
+
+
+def test_save_specs_and_source_ids_survive_save_load() -> None:
+    game = _full_game()
+    character = game.characters[game.party_ids[0]]
+    poisoned = ActiveCondition(
+        type=ConditionType.POISONED,
+        save_ability=AbilityType.CONSTITUTION,
+        save_dc=11,
+    )
+    frightened = ActiveCondition(
+        type=ConditionType.FRIGHTENED,
+        source_id=game.enemy_ids[0],
+    )
+    character.conditions = (poisoned, frightened)
+
+    row = game_to_row(game)
+    document = row["state"]["characters"][0]["conditions"]
+    assert document == [
+        {
+            "type": "poisoned",
+            "save_ability": "constitution",
+            "save_dc": 11,
+        },
+        {"type": "frightened", "source_id": str(game.enemy_ids[0])},
+    ]
+
+    rebuilt = game_from_row(row)
+    clone = rebuilt.characters[character.id]
+    assert clone.conditions == (poisoned, frightened)
+
+
+def test_bare_conditions_still_serialize_as_plain_strings() -> None:
+    game = _full_game()
+    row = game_to_row(game)
+    document = row["state"]["characters"][0]["conditions"]
+    assert document == ["prone"]
 
 
 def test_unknown_condition_string_raises_corrupt_state() -> None:

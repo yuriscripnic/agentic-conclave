@@ -16,6 +16,7 @@ from domain.rules.actions.base import (
 from domain.rules.actions.protocol import validate_turn
 from domain.rules.checks import CheckResolver
 from domain.rules.conditions import EFFECTS, ConditionType, combine_modes, effects_for
+from domain.rules.conditions_sight import fear_source_in_sight
 from domain.rules.dice import DiceRoller, RollMode
 from domain.rules.progression import proficiency_bonus
 from domain.space.board import CoverLevel
@@ -75,26 +76,6 @@ class AttackResolver:
             return ValidationResult.reject("target has total cover", "total_cover")
         return ValidationResult.ok()
 
-    def _fear_source_in_sight(self, game, combat, actor, condition) -> bool:
-        """Frightened's attack disadvantage applies only to a seen, living,
-        opposing fear source on a gridded encounter (R4 spec Review Focus 5)."""
-        board = combat.board
-        if board is None or condition.source_id is None:
-            return False
-        if (
-            actor.id not in combat.positions
-            or condition.source_id not in combat.positions
-        ):
-            return False
-        source = game.characters.get(condition.source_id)
-        if source is None or source.is_defeated():
-            return False
-        if game.side_of(source.id) == game.side_of(actor.id):
-            return False
-        return line_of_sight(
-            board, combat.positions[actor.id], combat.positions[condition.source_id]
-        )
-
     def _attacker_mode(self, game, combat, actor) -> RollMode:
         """The attacker's conditions' effect on their own attack rolls."""
         mode = RollMode.NORMAL
@@ -103,7 +84,9 @@ class AttackResolver:
             candidate = row.your_attack_rolls
             if (
                 condition.type is ConditionType.FRIGHTENED
-                and not self._fear_source_in_sight(game, combat, actor, condition)
+                and not fear_source_in_sight(
+                    game, combat, actor.id, condition.source_id
+                )
             ):
                 candidate = RollMode.NORMAL
             mode = combine_modes(mode, candidate)

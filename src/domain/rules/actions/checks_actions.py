@@ -17,8 +17,14 @@ from domain.events.events import (
 from domain.rules.actions.base import ActionType, GenericActionProposal, ValidationResult
 from domain.rules.actions.protocol import validate_turn
 from domain.rules.checks import CheckResolver
-from domain.rules.conditions import effects_for
-from domain.rules.dice import DiceRoller
+from domain.rules.conditions import (
+    EFFECTS,
+    ConditionType,
+    combine_modes,
+    effects_for,
+)
+from domain.rules.conditions_sight import fear_source_in_sight
+from domain.rules.dice import DiceRoller, RollMode
 from domain.world.game import Game
 
 
@@ -43,6 +49,26 @@ class _CheckResolverBase:
 
     def __init__(self, dice: DiceRoller) -> None:
         self._checks = CheckResolver(dice)
+
+    def _check_mode(self, game: Game, combat: Combat, actor) -> RollMode:
+        """The actor's conditions' effect on their ability checks.
+
+        Frightened's check disadvantage is gated on seeing the fear source,
+        like the attack path (R4 spec Review Focus 5); frightened's only
+        check effect is DISADVANTAGE.
+        """
+        mode = RollMode.NORMAL
+        for condition in actor.conditions:
+            candidate = EFFECTS[condition.type].your_ability_checks
+            if (
+                condition.type is ConditionType.FRIGHTENED
+                and not fear_source_in_sight(
+                    game, combat, actor.id, condition.source_id
+                )
+            ):
+                candidate = RollMode.NORMAL
+            mode = combine_modes(mode, candidate)
+        return mode
 
 
 class AbilityCheckResolver(_CheckResolverBase):
@@ -76,8 +102,9 @@ class AbilityCheckResolver(_CheckResolverBase):
         # R4 ruling: the flat ability_check carries no sight tag until R6,
         # so a blinded actor still rolls normally here; the SIGHT auto-fail
         # applies only to HIDE. The conditions' your_ability_checks mode
-        # (e.g. poisoned's DISADVANTAGE) applies.
-        mode = effects_for(actor).your_ability_checks
+        # (e.g. poisoned's DISADVANTAGE) applies, with frightened gated on
+        # seeing its fear source.
+        mode = self._check_mode(game, combat, actor)
         check = self._checks.ability_check(modifier, dc=proposal.dc, mode=mode)
         success: bool | None = None if check.dc is None else check.success
         combat.economy.use(self.action_type)
@@ -168,7 +195,7 @@ class SearchResolver(_CheckResolverBase):
         actor = game.characters[proposal.actor_id]
         modifier = actor.ability_scores.modifier(AbilityType.WISDOM)
         collector.record(SearchRequested(character_id=actor.id))
-        mode = effects_for(actor).your_ability_checks
+        mode = self._check_mode(game, combat, actor)
         check = self._checks.ability_check(modifier, dc=None, mode=mode)
         combat.economy.use(self.action_type)
         collector.record(

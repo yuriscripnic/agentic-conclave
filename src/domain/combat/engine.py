@@ -52,6 +52,9 @@ from domain.space.board import Board, Spawns
 from domain.space.square import Square
 from domain.world.game import Game
 
+#: The only reasons a condition may be removed under (R4 spec §5).
+CONDITION_REMOVAL_REASONS = frozenset({"removed", "recovered", "defeated"})
+
 
 def _positions_for(
     game: Game,
@@ -303,6 +306,10 @@ class CombatEngine:
         if combat.status is not CombatStatus.ACTIVE:
             return ValidationResult.reject(
                 "combat is not active", "combat_not_active"
+            )
+        if reason not in CONDITION_REMOVAL_REASONS:
+            return ValidationResult.reject(
+                "invalid removal reason", "invalid_action"
             )
         target = game.characters.get(target_id)
         if target is None:

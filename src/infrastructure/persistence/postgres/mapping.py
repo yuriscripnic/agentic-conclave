@@ -113,15 +113,32 @@ def _character_document(character: Character) -> dict[str, object]:
             "current": character.hit_points.current,
             "maximum": character.hit_points.maximum,
         },
-        "conditions": [
-            condition.type.value for condition in character.conditions
-        ],
+        "conditions": [_condition_document(c) for c in character.conditions],
         "inventory": _inventory_document(character.inventory),
         "equipped_weapon": (
             None if character.equipped_weapon is None
             else _weapon_document(character.equipped_weapon)
         ),
     }
+
+
+def _condition_document(condition: ActiveCondition) -> object:
+    """A bare condition serializes as a plain string (legacy-compatible);
+    one with any optional field set serializes as a structured document."""
+    if (
+        condition.source_id is None
+        and condition.save_ability is None
+        and condition.save_dc is None
+    ):
+        return condition.type.value
+    document: dict[str, object] = {"type": condition.type.value}
+    if condition.source_id is not None:
+        document["source_id"] = str(condition.source_id)
+    if condition.save_ability is not None:
+        document["save_ability"] = condition.save_ability.value
+    if condition.save_dc is not None:
+        document["save_dc"] = condition.save_dc
+    return document
 
 
 def game_to_row(game: Game) -> dict[str, object]:

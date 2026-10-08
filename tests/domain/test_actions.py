@@ -991,6 +991,90 @@ def test_poisoned_actor_s_search_rolls_with_disadvantage() -> None:
     assert payload["roll"] == 1
 
 
+def test_frightened_actor_s_ability_check_without_a_board_rolls_normally() -> None:
+    # Frightened's check disadvantage is gated on seeing the fear source;
+    # with no board there is no sight to check, so NORMAL keeps 20.
+    seed = _seed_with_rolls([18, 10, 20, 1])
+    game, engine, combat, collector, actor_id, enemy_id = _action_setup(seed)
+    assert engine.apply_condition(
+        game,
+        combat,
+        collector,
+        actor_id,
+        ActiveCondition(ConditionType.FRIGHTENED, source_id=enemy_id),
+    ).valid
+    proposal = GenericActionProposal(
+        actor_id=actor_id,
+        action_type=ActionType.ABILITY_CHECK,
+        ability=AbilityType.WISDOM,
+        dc=10,
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    payload = _payload_of(collector, "ability_check_resolved")
+    assert payload["roll"] == 20
+    assert payload["success"] is True
+
+
+def test_frightened_actor_s_ability_check_with_source_seen_is_disadvantaged() -> None:
+    # The fear source is adjacent and seen on the board: DISADVANTAGE
+    # keeps 1, mirroring the attack path's frightened test seed.
+    seed = _seed_with_rolls([18, 10, 20, 1])
+    game, engine, combat, collector, actor_id, enemy_id = _adjacent_setup(seed)
+    assert engine.apply_condition(
+        game,
+        combat,
+        collector,
+        actor_id,
+        ActiveCondition(ConditionType.FRIGHTENED, source_id=enemy_id),
+    ).valid
+    proposal = GenericActionProposal(
+        actor_id=actor_id,
+        action_type=ActionType.ABILITY_CHECK,
+        ability=AbilityType.WISDOM,
+        dc=10,
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    payload = _payload_of(collector, "ability_check_resolved")
+    assert payload["roll"] == 1
+    assert payload["success"] is False
+
+
+def test_frightened_actor_s_search_without_a_board_rolls_normally() -> None:
+    seed = _seed_with_rolls([18, 10, 20, 1])
+    game, engine, combat, collector, actor_id, enemy_id = _action_setup(seed)
+    assert engine.apply_condition(
+        game,
+        combat,
+        collector,
+        actor_id,
+        ActiveCondition(ConditionType.FRIGHTENED, source_id=enemy_id),
+    ).valid
+    proposal = GenericActionProposal(actor_id=actor_id, action_type=ActionType.SEARCH)
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    payload = _payload_of(collector, "search_resolved")
+    assert payload["roll"] == 20
+
+
+def test_frightened_actor_s_search_with_source_in_sight_is_disadvantaged() -> None:
+    seed = _seed_with_rolls([18, 10, 20, 1])
+    game, engine, combat, collector, actor_id, enemy_id = _adjacent_setup(seed)
+    assert engine.apply_condition(
+        game,
+        combat,
+        collector,
+        actor_id,
+        ActiveCondition(ConditionType.FRIGHTENED, source_id=enemy_id),
+    ).valid
+    proposal = GenericActionProposal(actor_id=actor_id, action_type=ActionType.SEARCH)
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    payload = _payload_of(collector, "search_resolved")
+    assert payload["roll"] == 1
+
+
 def test_blinded_actor_s_plain_ability_check_still_rolls() -> None:
     # R4 ruling: flat ability checks carry no sight tag until R6, so
     # blinded does NOT auto-fail them (and adds no mode). NORMAL keeps the
