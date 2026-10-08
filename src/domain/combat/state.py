@@ -10,7 +10,7 @@ from domain.character.abilities import AbilityType
 from domain.character.character import Character
 from domain.common.errors import ValidationError
 from domain.common.ids import CharacterId
-from domain.rules.actions import ActionEconomy
+from domain.rules.actions.base import ActionEconomy
 from domain.rules.dice import DiceRoller
 from domain.space.board import Board
 from domain.space.square import Square

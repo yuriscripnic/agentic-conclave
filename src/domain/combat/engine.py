@@ -9,28 +9,22 @@ from domain.common.errors import ValidationError
 from domain.common.ids import CharacterId
 from domain.events.collector import EventCollector
 from domain.events.events import (
-    ActionRejected,
-    AttackRequested,
-    AttackResolved,
-    CharacterDefeated,
     CombatEnded,
     CombatStarted,
-    DamageApplied,
     InitiativeRolled,
     TurnEnded,
     TurnStarted,
 )
 from domain.rules.actions import (
     ActionEconomy,
+    ActionResolver,
     ActionType,
-    AttackProposal,
+    AttackResolver,
     ValidationResult,
 )
 from domain.rules.checks import CheckResolver
 from domain.rules.dice import DiceRoller
-from domain.rules.progression import proficiency_bonus
-from domain.space.board import Board, CoverLevel, Spawns
-from domain.space.geometry import cover_between, distance_ft, line_of_sight
+from domain.space.board import Board, Spawns
 from domain.space.square import Square
 from domain.world.game import Game
 
@@ -86,6 +80,29 @@ class CombatEngine:
         self._dice = dice
         self._diagonal_rule = diagonal_rule
         self._checks = CheckResolver(dice)
+        self._resolvers: dict[ActionType, ActionResolver] = {}
+        self._register(AttackResolver(dice, diagonal_rule=diagonal_rule))
+
+    def _register(self, resolver: ActionResolver) -> None:
+        key = resolver.action_type
+        existing = self._resolvers.get(key)
+        if existing is not None and existing is not resolver:
+            raise ValidationError(f"duplicate resolver for {key}")
+        self._resolvers[key] = resolver
+
+    def _resolver_for(self, proposal) -> ActionResolver:
+        resolver = self._resolvers.get(proposal.action_type)
+        if resolver is None:
+            raise ValidationError(
+                f"no resolver registered for {proposal.action_type}"
+            )
+        return resolver
+
+    def validate(self, game, combat, proposal) -> ValidationResult:
+        return self._resolver_for(proposal).validate(game, combat, proposal)
+
+    def resolve(self, game, combat, proposal, collector) -> ValidationResult:
+        return self._resolver_for(proposal).resolve(game, combat, proposal, collector)
 
     def start(
         self,
@@ -115,145 +132,6 @@ class CombatEngine:
         )
         collector.record(TurnStarted(round_number=combat.round_number, actor_id=first))
         return combat
-
-    def validate(
-        self, game: Game, combat: Combat, proposal: AttackProposal
-    ) -> ValidationResult:
-        if combat.status is not CombatStatus.ACTIVE:
-            return ValidationResult.reject("combat is not active", "combat_not_active")
-        if proposal.actor_id != combat.active_actor():
-            return ValidationResult.reject(
-                f"it is not {proposal.actor_id}'s turn", "not_your_turn"
-            )
-        actor = game.characters.get(proposal.actor_id)
-        if actor is None or actor.is_defeated():
-            return ValidationResult.reject("actor cannot act", "not_your_turn")
-        if not combat.economy.can_take_action(ActionType.ATTACK):
-            return ValidationResult.reject(
-                "the action is no longer available this turn", "action_unavailable"
-            )
-        if actor.equipped_weapon is None:
-            return ValidationResult.reject("no weapon is equipped", "invalid_action")
-        weapon = actor.equipped_weapon
-        if proposal.weapon_id is not None and (
-            proposal.weapon_id != actor.equipped_weapon.weapon_id
-        ):
-            return ValidationResult.reject(
-                "requested weapon is not available", "invalid_action"
-            )
-        target = game.characters.get(proposal.target_id)
-        if target is None or target.id == actor.id or target.is_defeated():
-            return ValidationResult.reject("invalid target", "invalid_target")
-        if game.side_of(target.id) == game.side_of(actor.id):
-            return ValidationResult.reject(
-                "cannot attack a member of your own side", "invalid_target"
-            )
-        board = combat.board
-        if board is None:
-            return ValidationResult.ok()
-        if target.id not in combat.positions:
-            return ValidationResult.reject(
-                "target is not part of this encounter", "invalid_target"
-            )
-        actor_square = combat.positions[actor.id]
-        target_square = combat.positions[target.id]
-        if (
-            distance_ft(actor_square, target_square, diagonal_rule=self._diagonal_rule)
-            > weapon.range_ft
-        ):
-            return ValidationResult.reject("target is out of range", "out_of_range")
-        if not line_of_sight(board, actor_square, target_square):
-            return ValidationResult.reject(
-                "no line of sight to target", "no_line_of_sight"
-            )
-        if cover_between(board, actor_square, target_square) is CoverLevel.TOTAL:
-            return ValidationResult.reject("target has total cover", "total_cover")
-        return ValidationResult.ok()
-
-    def resolve(
-        self,
-        game: Game,
-        combat: Combat,
-        proposal: AttackProposal,
-        collector: EventCollector,
-    ) -> ValidationResult:
-        result = self.validate(game, combat, proposal)
-        if not result.valid:
-            collector.record(
-                ActionRejected(
-                    actor_id=proposal.actor_id,
-                    action_type=proposal.action_type.value,
-                    reason=result.reason,
-                )
-            )
-            return result
-
-        actor = game.characters[proposal.actor_id]
-        target = game.characters[proposal.target_id]
-        weapon = actor.equipped_weapon
-        if weapon is None:  # pragma: no cover - validate guarantees a weapon
-            return ValidationResult.reject("no weapon is equipped", "invalid_action")
-
-        collector.record(
-            AttackRequested(
-                attacker_id=actor.id, target_id=target.id, weapon_id=weapon.weapon_id
-            )
-        )
-        attack_bonus = (
-            actor.ability_scores.modifier(weapon.ability) + proficiency_bonus(actor.level)
-        )
-        target_ac = target.armor_class
-        if combat.board is not None:
-            cover = cover_between(
-                combat.board,
-                combat.positions[actor.id],
-                combat.positions[target.id],
-            )
-            if cover is CoverLevel.HALF:
-                target_ac += 2
-            elif cover is CoverLevel.THREE_QUARTERS:
-                target_ac += 5
-        roll = self._checks.attack_roll(attack_bonus, target_ac)
-        collector.record(
-            AttackResolved(
-                attacker_id=actor.id,
-                target_id=target.id,
-                roll=roll.roll,
-                attack_bonus=attack_bonus,
-                total=roll.total,
-                target_ac=roll.target_ac,
-                hit=roll.hit,
-                critical=roll.is_critical,
-            )
-        )
-        combat.economy.use(ActionType.ATTACK)
-        if not roll.hit:
-            return result
-
-        die_count = (
-            weapon.damage_die_count * 2 if roll.is_critical else weapon.damage_die_count
-        )
-        damage = max(
-            0,
-            self._dice.roll(
-                die_count,
-                weapon.damage_die_size,
-                modifier=actor.ability_scores.modifier(weapon.ability),
-            ).total,
-        )
-        hp_before = target.hit_points.current
-        target.apply_damage(damage)
-        collector.record(
-            DamageApplied(
-                character_id=target.id,
-                amount=damage,
-                hp_before=hp_before,
-                hp_after=target.hit_points.current,
-            )
-        )
-        if target.is_defeated():
-            collector.record(CharacterDefeated(character_id=target.id))
-        return result
 
     def advance_turn(
         self, game: Game, combat: Combat, collector: EventCollector

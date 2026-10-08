@@ -1,7 +1,14 @@
 import pytest
 
+from domain.character.abilities import AbilityScores
+from domain.character.character import Character, CharacterClass, CharacterType
+from domain.character.vitals import HitPoints
+from domain.character.weapon import Weapon
+from domain.combat.engine import CombatEngine
+from domain.combat.state import Combat, CombatStatus
 from domain.common.errors import ActionNotAvailableError, ValidationError
-from domain.common.ids import CharacterId
+from domain.common.ids import CampaignId, CharacterId, GameId
+from domain.events.collector import EventCollector
 from domain.rules.actions import (
     ACTION_CATEGORY,
     ActionCategory,
@@ -10,7 +17,10 @@ from domain.rules.actions import (
     AttackProposal,
     GenericActionProposal,
     ValidationResult,
+    validate_turn,
 )
+from domain.rules.dice import DiceRoller
+from domain.world.game import Game
 
 
 def test_action_type_has_the_twelve_initial_actions() -> None:
@@ -45,9 +55,7 @@ def test_attack_proposal_carries_only_intent() -> None:
 
 
 def test_generic_proposal() -> None:
-    proposal = GenericActionProposal(
-        actor_id=CharacterId.generate(), action_type=ActionType.DODGE
-    )
+    proposal = GenericActionProposal(actor_id=CharacterId.generate(), action_type=ActionType.DODGE)
     assert proposal.action_type is ActionType.DODGE
 
 
@@ -106,3 +114,154 @@ def test_actions_package_reexports_the_public_surface() -> None:
     assert pkg.GenericActionProposal is GenericActionProposal
     assert pkg.ValidationResult is ValidationResult
     assert pkg.ActionEconomy is ActionEconomy
+
+
+# --- Task 4: resolver protocol, validate_turn, engine registry ---
+
+
+def _weapon(weapon_id: str, name: str, die_size: int, range_ft: int = 5) -> Weapon:
+    return Weapon(
+        weapon_id=weapon_id,
+        name=name,
+        damage_die_count=1,
+        damage_die_size=die_size,
+        range_ft=range_ft,
+    )
+
+
+def _fighter(name: str = "Arin") -> Character:
+    return Character(
+        id=CharacterId.generate(),
+        name=name,
+        character_type=CharacterType.PLAYER_CHARACTER,
+        character_class=CharacterClass.FIGHTER,
+        level=1,
+        ability_scores=AbilityScores(
+            strength=16,
+            dexterity=13,
+            constitution=15,
+            intelligence=10,
+            wisdom=12,
+            charisma=9,
+        ),
+        armor_class=16,
+        speed_ft=30,
+        hit_points=HitPoints(current=12, maximum=12),
+        equipped_weapon=_weapon("longsword", "Longsword", 8),
+    )
+
+
+def _goblin(name: str = "Goblin", hp: int = 7) -> Character:
+    return Character(
+        id=CharacterId.generate(),
+        name=name,
+        character_type=CharacterType.MONSTER,
+        character_class=None,
+        level=1,
+        ability_scores=AbilityScores(
+            strength=8,
+            dexterity=14,
+            constitution=10,
+            intelligence=10,
+            wisdom=8,
+            charisma=8,
+        ),
+        armor_class=13,
+        speed_ft=30,
+        hit_points=HitPoints(current=hp, maximum=hp),
+        equipped_weapon=_weapon("scimitar", "Scimitar", 6),
+    )
+
+
+def _game(*members: Character) -> Game:
+    game = Game(
+        game_id=GameId.generate(),
+        campaign_id=CampaignId.generate(),
+        campaign_name="Test",
+        seed=1,
+    )
+    for member in members:
+        if member.character_type is CharacterType.MONSTER:
+            game.add_enemy(member)
+        else:
+            game.add_party_member(member)
+    return game
+
+
+def _start(
+    dice: DiceRoller,
+    game: Game,
+) -> tuple[CombatEngine, Combat, EventCollector]:
+    engine = CombatEngine(dice)
+    collector = EventCollector(game_id=game.game_id)
+    participants = (*game.party_ids, *game.enemy_ids)
+    combat = engine.start(game, participants, collector)
+    return engine, combat, collector
+
+
+def test_validate_turn_rejects_inactive_combat_and_wrong_actor() -> None:
+    game = _game(_fighter(), _goblin())
+    dice = DiceRoller(seed=0)
+    engine, combat, _collector = _start(dice, game)
+    combat.status = CombatStatus.ENDED
+    actor_id = game.party_ids[0]
+    result = validate_turn(
+        game, combat, GenericActionProposal(actor_id=actor_id, action_type=ActionType.DODGE)
+    )
+    assert (result.valid, result.error_code) == (False, "combat_not_active")
+
+    combat.status = CombatStatus.ACTIVE
+    other_id = (
+        game.enemy_ids[0] if combat.active_actor() == game.party_ids[0] else game.party_ids[0]
+    )
+    result = validate_turn(
+        game, combat, GenericActionProposal(actor_id=other_id, action_type=ActionType.DODGE)
+    )
+    assert (result.valid, result.error_code) == (False, "not_your_turn")
+
+
+def test_validate_turn_rejects_defeated_actor_and_spent_category() -> None:
+    game = _game(_fighter(), _goblin())
+    dice = DiceRoller(seed=0)
+    engine, combat, _collector = _start(dice, game)
+    actor_id = game.party_ids[0]
+
+    game.characters[actor_id].apply_damage(999)  # defeated
+    result = validate_turn(
+        game, combat, GenericActionProposal(actor_id=actor_id, action_type=ActionType.DODGE)
+    )
+    assert (result.valid, result.error_code) == (False, "not_your_turn")
+
+    fighter = _fighter()
+    game2 = _game(fighter, _goblin())
+    engine2, combat2, _c2 = _start(DiceRoller(seed=1), game2)
+    combat2.economy.action_taken = True
+    active_id = combat2.active_actor()
+    result = validate_turn(
+        game2,
+        combat2,
+        GenericActionProposal(actor_id=active_id, action_type=ActionType.DODGE),
+    )
+    assert (result.valid, result.error_code) == (False, "action_unavailable")
+
+
+def test_engine_registry_covers_attack_and_dispatches() -> None:
+    game = _game(_fighter(), _goblin())
+    dice = DiceRoller(seed=0)
+    engine, combat, collector = _start(dice, game)
+    actor_id = combat.active_actor()
+    target_id = game.opponents_of(actor_id)[0]
+    proposal = AttackProposal(actor_id=actor_id, target_id=target_id)
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    types = [e.event_type for e in collector.drain()]
+    assert "attack_requested" in types and "attack_resolved" in types
+
+
+def test_engine_rejects_unregistered_action_type() -> None:
+    game = _game(_fighter(), _goblin())
+    engine, combat, collector = _start(DiceRoller(seed=0), game)
+    actor_id = combat.active_actor()
+    proposal = GenericActionProposal(actor_id=actor_id, action_type=ActionType.DODGE)
+    with pytest.raises(ValidationError):
+        engine.resolve(game, combat, proposal, collector)
