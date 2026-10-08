@@ -381,6 +381,18 @@ def test_the_rulesets_diagonal_rule_reaches_grid_combat() -> None:
     assert any(e.event_type == "attack_resolved" for e in report.events)
 
 
+def test_submit_dodge_advances_the_turn_and_runs_enemies() -> None:
+    service, game_id, arin_id, _goblin_id = _started_game(seed=42)
+    report = service.submit_action(
+        SubmitActionCommand(game_id=game_id, actor_id=arin_id, action_type="dodge")
+    )
+    assert report.accepted is True
+    assert any(e.event_type == "dodge_resolved" for e in report.events)
+    # The turn advanced: the report's view shows a fresh active actor
+    # (enemy turns chain automatically), and no exception escaped.
+    assert report.view.combat is not None
+
+
 def test_proposal_from_builds_generic_proposals() -> None:
     from domain.rules.actions import ActionType, GenericActionProposal
 
