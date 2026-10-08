@@ -137,6 +137,70 @@ def test_describe_damage_and_defeat() -> None:
     assert defeat == "☠ Goblin is defeated!"
 
 
+def test_r3_events_render_one_line_each() -> None:
+    cases: list[tuple[str, dict[str, object]]] = [
+        ("dodge_resolved", {"character_id": "c1"}),
+        ("dash_resolved", {"character_id": "c1"}),
+        ("disengage_resolved", {"character_id": "c1"}),
+        ("help_resolved", {"actor_id": "c1", "target_id": "c2"}),
+        ("hide_attempted", {"character_id": "c1"}),
+        ("hide_resolved", {"character_id": "c1", "hidden": True}),
+        ("hide_resolved", {"character_id": "c1", "hidden": False}),
+        ("readied_action", {"actor_id": "c1", "trigger": "when it moves"}),
+        (
+            "ability_check_resolved",
+            {
+                "character_id": "c1",
+                "roll": 10,
+                "modifier": 2,
+                "total": 12,
+                "dc": 12,
+                "success": True,
+            },
+        ),
+        (
+            "ability_check_resolved",
+            {
+                "character_id": "c1",
+                "roll": 10,
+                "modifier": 2,
+                "total": 12,
+                "dc": None,
+                "success": None,
+            },
+        ),
+        (
+            "saving_throw_resolved",
+            {
+                "character_id": "c1",
+                "roll": 14,
+                "modifier": 1,
+                "total": 15,
+                "dc": 13,
+                "success": True,
+            },
+        ),
+        ("search_resolved", {"character_id": "c1", "roll": 7, "modifier": 3, "total": 10}),
+        ("item_used", {"actor_id": "c1", "item_id": "potion"}),
+    ]
+    names = {"c1": "Arin", "c2": "Goblin"}
+    for event_type, payload in cases:
+        line = describe_event(_envelope(event_type, payload), names)
+        assert line is not None, f"{event_type} must render one line"
+
+
+def test_describe_dodge_and_readied_action_lines() -> None:
+    dodge = describe_event(
+        _envelope("dodge_resolved", {"character_id": "c1"}), {"c1": "Arin"}
+    )
+    assert dodge == "🛡 Arin takes up a defensive stance."
+    readied = describe_event(
+        _envelope("readied_action", {"actor_id": "c1", "trigger": "when it moves"}),
+        {"c1": "Arin"},
+    )
+    assert readied == "⏳ Arin readies an action: when it moves"
+
+
 def test_describe_rejection_and_combat_end() -> None:
     rejected = describe_event(
         _envelope(

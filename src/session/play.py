@@ -28,8 +28,8 @@ class PendingTurn:
 class InputOutcome:
     """The effect of one human input line, for the caller to render."""
 
-    # "empty"|"command"|"unknown"|"attack"|"say"|"travel"|"no_target"
-    # "unknown_exit"|"error"
+    # "empty"|"command"|"unknown"|"attack"|"action"|"usage"|"say"|"travel"
+    # "no_target"|"unknown_exit"|"error"
     kind: str
     argument: str = ""
     turn_report: TurnReport | None = None
@@ -45,12 +45,34 @@ def parse_input(raw: str) -> tuple[str, str]:
     if stripped.startswith("/"):
         return ("command", stripped)
     parts = stripped.split(None, 1)
-    if parts[0].lower() == "attack" and len(parts) == 2:
-        return ("attack", parts[1].strip())
-    if parts[0].lower() == "say" and len(parts) == 2:
-        return ("say", parts[1].strip())
-    if parts[0].lower() == "go" and len(parts) == 2:
-        return ("travel", parts[1].strip())
+    verb = parts[0].lower()
+    rest = parts[1].strip() if len(parts) == 2 else ""
+    if verb == "attack" and len(parts) == 2:
+        return ("attack", rest)
+    if verb == "say" and len(parts) == 2:
+        return ("say", rest)
+    if verb == "go" and len(parts) == 2:
+        return ("travel", rest)
+    if verb in ("dash", "dodge", "disengage", "hide", "search"):
+        return ("action", verb)
+    if verb == "help":
+        return ("help", rest) if rest else ("usage", stripped)
+    if verb == "use":
+        return ("use", rest) if rest else ("usage", stripped)
+    if verb == "ready":
+        return ("ready", rest) if rest else ("usage", stripped)
+    if verb == "check":
+        tokens = rest.split()
+        if not tokens or len(tokens) > 2:
+            return ("usage", stripped)
+        if len(tokens) == 2 and not tokens[1].isdigit():
+            return ("usage", stripped)
+        return ("check", rest)
+    if verb == "save":
+        tokens = rest.split()
+        if len(tokens) != 2 or not tokens[1].isdigit():
+            return ("usage", stripped)
+        return ("save", rest)
     return ("unknown", stripped)
 
 
@@ -159,16 +181,49 @@ def apply_input(session: GameSession, raw: str) -> InputOutcome:
         return InputOutcome(
             kind="travel", argument=argument, turn_report=report, gm_result=gm_result
         )
-    target_id = _resolve_target(view, argument)
-    if target_id is None:
-        return InputOutcome(kind="no_target", argument=argument)
+    if kind == "usage":
+        return InputOutcome(kind="usage", argument=argument)
+    # R3 verb routing: every non-attack verb resolves into one shared
+    # submission through GameService.submit_action below. The attack path
+    # keeps its outcome kind ("attack") so the CLI and evaluation runner
+    # are unaffected.
+    action_type: str | None = None
+    target_id: str | None = None
+    ability: str | None = None
+    dc: int | None = None
+    item_id: str | None = None
+    trigger: str | None = None
+    if kind == "action":
+        action_type = argument  # dash | dodge | disengage | hide | search
+    elif kind == "help":
+        target_id = _resolve_target(view, argument)
+        if target_id is None:
+            return InputOutcome(kind="no_target", argument=argument)
+        action_type = "help"
+    elif kind == "use":
+        action_type = "use_item"
+        item_id = argument
+    elif kind == "ready":
+        action_type = "ready"
+        trigger = argument
+    elif kind in ("check", "save"):
+        tokens = argument.split()
+        ability = tokens[0]
+        if len(tokens) == 2:
+            dc = int(tokens[1])
+        action_type = "ability_check" if kind == "check" else "saving_throw"
+    else:  # "attack"
+        target_id = _resolve_target(view, argument)
+        if target_id is None:
+            return InputOutcome(kind="no_target", argument=argument)
+        action_type = "attack"
     combat = view.combat
     if combat is None or combat.active_actor_id is None:
         # Honest feedback instead of a silent no-op (CLAUDE.md §28).
         return InputOutcome(
             kind="error",
             argument=argument,
-            error="No combat is active — there is nothing to attack.",
+            error="No combat is active — there is nothing to do.",
         )
     actor_id = combat.active_actor_id
     try:
@@ -176,13 +231,20 @@ def apply_input(session: GameSession, raw: str) -> InputOutcome:
             SubmitActionCommand(
                 game_id=session.game_id,
                 actor_id=CharacterId(actor_id),
-                action_type="attack",
-                target_id=CharacterId(target_id),
+                action_type=action_type,
+                target_id=CharacterId(target_id) if target_id else None,
+                ability=ability,
+                dc=dc,
+                item_id=item_id,
+                trigger=trigger,
             )
         )
     except DomainError as error:
         return InputOutcome(kind="error", argument=argument, error=str(error))
     gm_result = _gm_react(session, report, correlation_id=new_correlation_id())
     return InputOutcome(
-        kind="attack", argument=argument, turn_report=report, gm_result=gm_result
+        kind="action" if kind != "attack" else "attack",
+        argument=argument,
+        turn_report=report,
+        gm_result=gm_result,
     )

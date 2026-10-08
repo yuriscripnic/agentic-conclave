@@ -130,6 +130,46 @@ def test_main_agent_off_has_no_agent_output(monkeypatch: pytest.MonkeyPatch) -> 
     assert "AI-controlled" not in buffer.getvalue()
 
 
+def test_main_usage_error_for_malformed_verb(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    console, buffer = _console()
+    code = main(
+        argv=[],
+        console=console,
+        input_fn=_scripted("save dexterity", "/quit"),
+    )
+    assert code == 0
+    assert "Usage: help <ally>" in buffer.getvalue()
+
+
+def test_main_help_text_lists_the_r3_verbs(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    console, buffer = _console()
+    code = main(argv=[], console=console, input_fn=_scripted("/help", "/quit"))
+    assert code == 0
+    output = buffer.getvalue()
+    for verb in ("dodge", "disengage", "hide", "search", "dash", "ready", "check"):
+        assert verb in output, verb
+
+
+def test_main_dodge_verb_reaches_the_engine(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    console, buffer = _console()
+    # Lines: one dodge (accepted — the seed-42 human acts first), then the
+    # proven seed-42 attack plan to finish the fight.
+    lines = (
+        ["dodge"]
+        + ["attack goblin scout"] * 30
+        + ["attack goblin skulker"] * 30
+        + ["attack orc brute"] * 60
+    )
+    code = main(argv=[], console=console, input_fn=_scripted(*lines))
+    assert code == 0
+    output = buffer.getvalue()
+    assert "wins the combat" in output
+    assert "defensive stance" in output  # the dodge really reached the engine
+
+
 def test_main_all_enemy_names_resolve(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("DATABASE_URL", raising=False)
     console, buffer = _console()

@@ -3,7 +3,14 @@
 
 from pathlib import Path
 
-from session import SessionConfig, advance, apply_input, build_session, open_session
+from session import (
+    SessionConfig,
+    advance,
+    apply_input,
+    build_session,
+    open_session,
+    parse_input,
+)
 
 
 def _drain(session) -> list:
@@ -83,6 +90,78 @@ def test_apply_input_say_with_gm_fake_returns_reaction() -> None:
     assert outcome.kind == "say"
     assert outcome.gm_result is not None
     assert outcome.gm_result.npc_reply == "Talk is for the weak. Say your last words!"
+
+
+def test_parse_input_r3_verbs() -> None:
+    assert parse_input("dodge") == ("action", "dodge")
+    assert parse_input("  DASH  ") == ("action", "dash")
+    assert parse_input("disengage") == ("action", "disengage")
+    assert parse_input("hide") == ("action", "hide")
+    assert parse_input("search") == ("action", "search")
+    assert parse_input("help mira") == ("help", "mira")
+    assert parse_input("use longsword") == ("use", "longsword")
+    assert parse_input("ready when it moves") == ("ready", "when it moves")
+    assert parse_input("check wisdom 12") == ("check", "wisdom 12")
+    assert parse_input("check strength") == ("check", "strength")
+    assert parse_input("save dexterity 13") == ("save", "dexterity 13")
+    assert parse_input("help") == ("usage", "help")  # missing argument
+    assert parse_input("save dexterity") == (
+        "usage",
+        "save dexterity",
+    )  # missing dc
+    assert parse_input("ready") == ("usage", "ready")
+    assert parse_input("check") == ("usage", "check")
+
+
+def test_apply_input_submits_a_dodge_through_the_service() -> None:
+    session = open_session(SessionConfig(seed=42))
+    _drain(session)
+
+    outcome = apply_input(session, "dodge")
+
+    assert outcome.kind == "action"
+    assert outcome.turn_report is not None
+    assert outcome.turn_report.accepted is True
+    assert any(
+        e.event_type == "dodge_resolved" for e in outcome.turn_report.events
+    )
+
+
+def test_apply_input_submits_a_saving_throw_with_dc() -> None:
+    session = open_session(SessionConfig(seed=42))
+    _drain(session)
+
+    outcome = apply_input(session, "save dexterity 13")
+
+    assert outcome.kind == "action"
+    assert outcome.turn_report is not None
+    assert outcome.turn_report.accepted is True
+    assert any(
+        e.event_type == "saving_throw_resolved" for e in outcome.turn_report.events
+    )
+
+
+def test_apply_input_help_unknown_ally_reports_no_target() -> None:
+    session = open_session(SessionConfig(seed=42))
+    _drain(session)
+
+    outcome = apply_input(session, "help balrog")
+
+    assert outcome.kind == "no_target"
+    assert outcome.turn_report is None
+
+
+def test_apply_input_malformed_ability_rejects_without_raising() -> None:
+    session = open_session(SessionConfig(seed=42))
+    _drain(session)
+
+    outcome = apply_input(session, "check pizzazz")
+
+    # The pin is "no exception" (spec §6): the domain rejects the unknown
+    # ability at submit time (InvalidActionError → kind "error") without
+    # propagating, and nothing mutates.
+    assert outcome.kind in ("action", "error")
+    assert outcome.turn_report is None or outcome.turn_report.accepted is False
 
 
 def test_apply_input_passthrough_kinds() -> None:

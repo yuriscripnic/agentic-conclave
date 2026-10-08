@@ -102,6 +102,13 @@ def _name_for(view: GameView, character_id: str) -> str:
     return character_id
 
 
+def _name(
+    payload: dict[str, object], name_by_id: dict[str, str], key: str
+) -> str:
+    raw = str(payload[key])
+    return name_by_id.get(raw, raw)
+
+
 def render_report(console: Console, report: TurnReport, view: GameView) -> None:
     name_by_id = {m.id: m.name for m in (*view.party, *view.enemies)}
     for envelope in report.events:
@@ -150,6 +157,49 @@ def describe_event(
             f"🏆 {payload['winner_side']} wins the combat"
             f" in round {payload['round_number']}!"
         )
+    # R3 action events: one line each; unknown events stay silent.
+    if envelope.event_type == "dodge_resolved":
+        return f"🛡 {_name(payload, name_by_id, 'character_id')} takes up a defensive stance."
+    if envelope.event_type == "dash_resolved":
+        return f"💨 {_name(payload, name_by_id, 'character_id')} dashes — movement doubles for this turn."
+    if envelope.event_type == "disengage_resolved":
+        return f"🚶 {_name(payload, name_by_id, 'character_id')} disengages."
+    if envelope.event_type == "help_resolved":
+        actor = name_by_id.get(str(payload["actor_id"]), str(payload["actor_id"]))
+        target = name_by_id.get(str(payload["target_id"]), str(payload["target_id"]))
+        return f"🤝 {actor} helps {target}."
+    if envelope.event_type == "hide_attempted":
+        return f"🙈 {_name(payload, name_by_id, 'character_id')} tries to hide..."
+    if envelope.event_type == "hide_resolved":
+        name = _name(payload, name_by_id, "character_id")
+        return (
+            f"🙈 {name} hides successfully."
+            if payload["hidden"]
+            else f"🙈 {name} fails to hide."
+        )
+    if envelope.event_type == "readied_action":
+        actor = name_by_id.get(str(payload["actor_id"]), str(payload["actor_id"]))
+        return f"⏳ {actor} readies an action: {payload['trigger']}"
+    if envelope.event_type == "ability_check_resolved":
+        detail = f" vs DC {payload['dc']}" if payload["dc"] is not None else ""
+        return (
+            f"🎲 {_name(payload, name_by_id, 'character_id')}"
+            f" ability check: {payload['total']}{detail}"
+        )
+    if envelope.event_type == "saving_throw_resolved":
+        outcome = "success" if payload["success"] else "failure"
+        return (
+            f"🎲 {_name(payload, name_by_id, 'character_id')}"
+            f" saving throw: {payload['total']} vs DC {payload['dc']} — {outcome}"
+        )
+    if envelope.event_type == "search_resolved":
+        return (
+            f"🔎 {_name(payload, name_by_id, 'character_id')}"
+            f" searches (total {payload['total']})."
+        )
+    if envelope.event_type == "item_used":
+        actor = name_by_id.get(str(payload["actor_id"]), str(payload["actor_id"]))
+        return f"🎒 {actor} uses {payload['item_id']}."
     # initiative_rolled / game_* / turn_* / attack_requested events stay silent
     return None
 

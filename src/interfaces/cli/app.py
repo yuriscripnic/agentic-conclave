@@ -186,7 +186,9 @@ def main(
                 continue
             if outcome.argument == "/help":
                 console.print(
-                    "Commands: attack <target>, go <exit>, say <text>,"
+                    "Commands: attack <target>, dodge, disengage, hide, search, dash,"
+                    " help <ally>, use <item>, ready <trigger>, check <ability> [dc],"
+                    " save <ability> <dc>, go <exit>, say <text>,"
                     " /status, /telemetry, /help, /quit"
                 )
             else:
@@ -223,6 +225,21 @@ def main(
                 render_report(console, outcome.turn_report, view)
             if outcome.gm_result is not None:
                 render_gm_result(console, outcome.gm_result, view)
+            continue
+        if outcome.kind == "action":
+            if outcome.error is not None:
+                console.print(f"[red]{outcome.error}[/red]")
+                continue
+            if outcome.turn_report is not None:
+                render_report(console, outcome.turn_report, view)
+            if outcome.gm_result is not None:
+                render_gm_result(console, outcome.gm_result, view)
+            continue
+        if outcome.kind == "usage":
+            console.print(
+                "Usage: help <ally> | use <item> | ready <trigger> |"
+                " check <ability> [dc] | save <ability> <dc>"
+            )
             continue
         console.print("Unknown input — try: attack <target>")
 

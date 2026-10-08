@@ -140,6 +140,36 @@ def test_action_idempotent_replay_returns_first_report(game_id: str, client: Tes
     assert second.json() == first.json()
 
 
+def test_dodge_action_via_actions_route(game_id: str, client: TestClient) -> None:
+    response = client.post(
+        f"/api/v1/games/{game_id}/actions",
+        json={"action_type": "dodge"},
+        headers=_idem(f"dodge-{game_id}"),
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["accepted"] is True
+    types = [event["event_type"] for event in body["events"]]
+    assert "dodge_resolved" in types
+
+
+def test_check_action_via_actions_route_passes_ability_and_dc(
+    game_id: str, client: TestClient
+) -> None:
+    response = client.post(
+        f"/api/v1/games/{game_id}/actions",
+        json={"action_type": "ability_check", "ability": "wisdom", "dc": 12},
+        headers=_idem(f"check-{game_id}"),
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["accepted"] is True
+    types = [event["event_type"] for event in body["events"]]
+    assert "ability_check_resolved" in types
+
+
 def test_action_on_unknown_target_maps_to_404(game_id: str, client: TestClient) -> None:
     response = client.post(
         f"/api/v1/games/{game_id}/actions", json={"action_type": "attack", "target": "Nobody"}

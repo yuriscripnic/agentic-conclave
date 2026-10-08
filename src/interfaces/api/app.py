@@ -49,6 +49,10 @@ class ActionRequest(BaseModel):
     action_type: str
     target: str | None = None  # id or case-insensitive name, CLI-style
     weapon_id: str | None = None
+    ability: str | None = None
+    dc: int | None = None
+    item_id: str | None = None
+    trigger: str | None = None
 
 
 class InputRequest(BaseModel):
@@ -152,6 +156,10 @@ def create_app(*, agent_mode: str = "llm", gm_mode: str = "off") -> FastAPI:
                         action_type=action.action_type,
                         target_id=CharacterId(target_id) if target_id else None,
                         weapon_id=action.weapon_id,
+                        ability=action.ability,
+                        dc=action.dc,
+                        item_id=action.item_id,
+                        trigger=action.trigger,
                     )
                 )
             return turn_report_response(report)
