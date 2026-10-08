@@ -1064,3 +1064,48 @@ def test_paralyzed_actor_s_dexterity_save_fails_even_with_a_passing_total() -> N
     assert payload["roll"] == 20
     assert payload["total"] == 21
     assert payload["success"] is False
+
+
+# --- Task 6: action economy effects (blocks_actions, speed zero) ---
+
+
+def test_stunned_actor_s_dodge_is_rejected_as_incapacitated() -> None:
+    seed = _seed_with_rolls([18, 10])
+    game, engine, combat, collector, actor_id, _enemy_id = _action_setup(seed)
+    assert engine.apply_condition(
+        game, combat, collector, actor_id, ActiveCondition(ConditionType.STUNNED)
+    ).valid
+    proposal = GenericActionProposal(actor_id=actor_id, action_type=ActionType.DODGE)
+    result = engine.resolve(game, combat, proposal, collector)
+    assert (result.valid, result.error_code) == (False, "action_unavailable")
+    assert "incapacitat" in result.reason
+    types = [e.event_type for e in collector.drain()]
+    assert "action_rejected" in types
+
+
+def test_restrained_actor_s_next_turn_movement_budget_is_zero() -> None:
+    seed = _seed_with_rolls([18, 10])
+    game, engine, combat, collector, actor_id, _enemy_id = _action_setup(seed)
+    assert engine.apply_condition(
+        game, combat, collector, actor_id, ActiveCondition(ConditionType.RESTRAINED)
+    ).valid
+    engine.advance_turn(game, combat, collector)  # ... turns pass ...
+    while combat.active_actor() != actor_id:
+        engine.advance_turn(game, combat, collector)
+    assert combat.economy.movement_budget_ft == 0
+
+
+def test_restrained_actor_s_dash_is_rejected() -> None:
+    seed = _seed_with_rolls([18, 10])
+    game, engine, combat, collector, actor_id, _enemy_id = _action_setup(seed)
+    assert engine.apply_condition(
+        game, combat, collector, actor_id, ActiveCondition(ConditionType.RESTRAINED)
+    ).valid
+    engine.advance_turn(game, combat, collector)  # ... turns pass ...
+    while combat.active_actor() != actor_id:
+        engine.advance_turn(game, combat, collector)
+    proposal = GenericActionProposal(actor_id=actor_id, action_type=ActionType.DASH)
+    result = engine.resolve(game, combat, proposal, collector)
+    assert (result.valid, result.error_code) == (False, "action_unavailable")
+    types = [e.event_type for e in collector.drain()]
+    assert "action_rejected" in types

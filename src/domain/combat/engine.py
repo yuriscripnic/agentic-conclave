@@ -34,7 +34,11 @@ from domain.rules.actions import (
     UseItemResolver,
     ValidationResult,
 )
-from domain.rules.conditions import ActiveCondition, ConditionType
+from domain.rules.conditions import (
+    ActiveCondition,
+    ConditionType,
+    effects_for,
+)
 from domain.rules.actions.checks_actions import (
     AbilityCheckResolver,
     SavingThrowResolver,
@@ -196,9 +200,9 @@ class CombatEngine:
             if index <= combat.turn_index:
                 combat.round_number += 1
             combat.turn_index = index
-            combat.economy = ActionEconomy(
-                movement_budget_ft=game.characters[candidate].speed_ft
-            )
+            economy = game.characters[candidate]
+            speed = 0 if effects_for(economy).speed_zero else economy.speed_ft
+            combat.economy = ActionEconomy(movement_budget_ft=speed)
             combat.clear_turn_effects(candidate)
             collector.record(
                 TurnStarted(round_number=combat.round_number, actor_id=candidate)

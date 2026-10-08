@@ -7,10 +7,13 @@ from typing import Protocol, runtime_checkable
 from domain.combat.state import Combat, CombatStatus
 from domain.events.collector import EventCollector
 from domain.rules.actions.base import (
+    ACTION_CATEGORY,
+    ActionCategory,
     ActionType,
     GenericActionProposal,
     ValidationResult,
 )
+from domain.rules.conditions import effects_for
 from domain.world.game import Game
 
 
@@ -44,6 +47,14 @@ def validate_turn(
     actor = game.characters.get(proposal.actor_id)
     if actor is None or actor.is_defeated():
         return ValidationResult.reject("actor cannot act", "not_your_turn")
+    if (
+        effects_for(actor).blocks_actions
+        and ACTION_CATEGORY[proposal.action_type] is not ActionCategory.FREE
+    ):
+        return ValidationResult.reject(
+            "you are incapacitated and cannot take actions",
+            "action_unavailable",
+        )
     if not combat.economy.can_take_action(proposal.action_type):
         return ValidationResult.reject(
             "the action is no longer available this turn", "action_unavailable"
