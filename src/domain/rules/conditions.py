@@ -1,0 +1,165 @@
+"""Typed SRD 5.2 conditions and their effects table (R4 spec §2-3)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import Iterable, Protocol
+
+from domain.character.abilities import AbilityType
+from domain.rules.dice import RollMode
+
+
+class ConditionType(StrEnum):
+    BLINDED = "blinded"
+    DEAFENED = "deafened"
+    FRIGHTENED = "frightened"
+    INCAPACITATED = "incapacitated"
+    INVISIBLE = "invisible"
+    PARALYZED = "paralyzed"
+    POISONED = "poisoned"
+    PRONE = "prone"
+    RESTRAINED = "restrained"
+    STUNNED = "stunned"
+
+
+@dataclass(frozen=True)
+class ActiveCondition:
+    type: ConditionType
+    source_id: object | None = None        # CharacterId; frightened's fear source
+    save_ability: AbilityType | None = None
+    save_dc: int | None = None
+
+
+@dataclass(frozen=True)
+class ConditionEffects:
+    attacks_against_you: RollMode = RollMode.NORMAL
+    your_attack_rolls: RollMode = RollMode.NORMAL
+    your_ability_checks: RollMode = RollMode.NORMAL
+    auto_fail_saves: frozenset[AbilityType] = field(default_factory=frozenset)
+    auto_fail_checks_sight: bool = False
+    auto_fail_checks_hearing: bool = False
+    speed_zero: bool = False
+    blocks_actions: bool = False
+    attacks_within_5ft_auto_crit: bool = False
+    attacks_within_5ft_advantage: bool = False
+
+
+_E: dict[ConditionType, ConditionEffects] = {
+    ConditionType.BLINDED: ConditionEffects(
+        attacks_against_you=RollMode.ADVANTAGE,
+        your_attack_rolls=RollMode.DISADVANTAGE,
+        auto_fail_checks_sight=True,
+    ),
+    ConditionType.DEAFENED: ConditionEffects(auto_fail_checks_hearing=True),
+    ConditionType.FRIGHTENED: ConditionEffects(
+        your_attack_rolls=RollMode.DISADVANTAGE,
+        your_ability_checks=RollMode.DISADVANTAGE,
+    ),
+    ConditionType.INCAPACITATED: ConditionEffects(blocks_actions=True),
+    ConditionType.INVISIBLE: ConditionEffects(
+        attacks_against_you=RollMode.DISADVANTAGE,
+        your_attack_rolls=RollMode.ADVANTAGE,
+    ),
+    ConditionType.PARALYZED: ConditionEffects(
+        attacks_against_you=RollMode.ADVANTAGE,
+        auto_fail_saves=frozenset(
+            {AbilityType.STRENGTH, AbilityType.DEXTERITY}
+        ),
+        speed_zero=True,
+        blocks_actions=True,
+        attacks_within_5ft_auto_crit=True,
+        attacks_within_5ft_advantage=True,
+    ),
+    ConditionType.POISONED: ConditionEffects(
+        your_attack_rolls=RollMode.DISADVANTAGE,
+        your_ability_checks=RollMode.DISADVANTAGE,
+    ),
+    ConditionType.PRONE: ConditionEffects(
+        attacks_against_you=RollMode.DISADVANTAGE,  # 5+ ft ranged case
+        your_attack_rolls=RollMode.DISADVANTAGE,
+        attacks_within_5ft_advantage=True,  # melee adjacency vs you
+    ),
+    ConditionType.RESTRAINED: ConditionEffects(
+        attacks_against_you=RollMode.ADVANTAGE,
+        your_attack_rolls=RollMode.DISADVANTAGE,
+        auto_fail_saves=frozenset({AbilityType.DEXTERITY}),
+        speed_zero=True,
+    ),
+    ConditionType.STUNNED: ConditionEffects(
+        attacks_against_you=RollMode.ADVANTAGE,
+        auto_fail_saves=frozenset(
+            {AbilityType.STRENGTH, AbilityType.DEXTERITY}
+        ),
+        blocks_actions=True,
+        attacks_within_5ft_advantage=True,
+    ),
+}
+EFFECTS: dict[ConditionType, ConditionEffects] = _E
+
+
+class _Conditioned(Protocol):
+    """Minimal structural view of a character carrying active conditions."""
+
+    conditions: Iterable[ActiveCondition]
+
+
+def _combine_modes(a: RollMode, b: RollMode) -> RollMode:
+    if a is b:
+        return a
+    if {a, b} == {RollMode.ADVANTAGE, RollMode.DISADVANTAGE}:
+        return RollMode.NORMAL
+    if a is RollMode.NORMAL:
+        return b
+    return a
+
+
+def _reduce_modes(modes: Iterable[RollMode]) -> RollMode:
+    result = RollMode.NORMAL
+    for mode in modes:
+        result = _combine_modes(result, mode)
+    return result
+
+
+def combine(rows: list[ConditionEffects]) -> ConditionEffects:
+    """Combine every active condition's row (R4 spec §3 stacking rule)."""
+    if not rows:
+        return ConditionEffects()
+    return ConditionEffects(
+        attacks_against_you=_reduce_modes(r.attacks_against_you for r in rows),
+        your_attack_rolls=_reduce_modes(r.your_attack_rolls for r in rows),
+        your_ability_checks=_reduce_modes(r.your_ability_checks for r in rows),
+        auto_fail_saves=frozenset().union(
+            *(r.auto_fail_saves for r in rows)
+        ),
+        auto_fail_checks_sight=any(r.auto_fail_checks_sight for r in rows),
+        auto_fail_checks_hearing=any(r.auto_fail_checks_hearing for r in rows),
+        speed_zero=any(r.speed_zero for r in rows),
+        blocks_actions=any(r.blocks_actions for r in rows),
+        attacks_within_5ft_auto_crit=any(
+            r.attacks_within_5ft_auto_crit for r in rows
+        ),
+        attacks_within_5ft_advantage=any(
+            r.attacks_within_5ft_advantage for r in rows
+        ),
+    )
+
+
+def has(character: _Conditioned, condition_type: ConditionType) -> bool:
+    """True if the character has the given condition active."""
+    return any(c.type is condition_type for c in character.conditions)
+
+
+def find(
+    character: _Conditioned, condition_type: ConditionType
+) -> ActiveCondition | None:
+    """The character's active condition of the given type, if any."""
+    for condition in character.conditions:
+        if condition.type is condition_type:
+            return condition
+    return None
+
+
+def effects_for(character: _Conditioned) -> ConditionEffects:
+    """Combined effects of all conditions the character has."""
+    return combine([EFFECTS[c.type] for c in character.conditions])
