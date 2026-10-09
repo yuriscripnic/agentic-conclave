@@ -29,9 +29,12 @@ from domain.world.game import Game
 
 
 def test_action_type_has_the_twelve_initial_actions() -> None:
-    assert len(ActionType) == 12
+    # Twelve R2/R3 actions + the R5 stabilize action.
+    assert len(ActionType) == 13
     assert ActionType.ATTACK.value == "attack"
     assert ActionType.USE_ITEM.value == "use_item"
+    assert ActionType.STABILIZE.value == "stabilize"
+    assert ACTION_CATEGORY[ActionType.STABILIZE] is ActionCategory.ACTION
 
 
 def test_action_category_mapping() -> None:
@@ -1309,3 +1312,183 @@ def test_third_accumulated_failure_kills_the_dying_target() -> None:
     assert combat.dying.get(enemy_id) is None  # the dead leave the map (Task 5)
     assert not target.has_condition(ConditionType.UNCONSCIOUS)
     assert target.is_dead()
+
+
+# --- R5 Task 6: the stabilize resolver ---
+
+
+def _rescue_setup(seed: int, *, ally_square: Square | None = None):
+    """Fighter acts first; their ally Brix is dropped: 0 hp, dying, unconscious.
+
+    `ally_square` places the fight on a board (fighter at (0, 0), the goblin
+    far away, Brix on the given square) for the reach checks.
+    """
+    fighter = _fighter()
+    ally = _fighter("Brix")
+    goblin = _goblin()
+    game = _game(fighter, ally, goblin)
+    if ally_square is None:
+        engine, combat, collector = _start(DiceRoller(seed=seed), game)
+    else:
+        board = Board(width=10, height=10)
+        spawns = Spawns(
+            party=(Square(x=0, y=0), ally_square),
+            enemies=(Square(x=9, y=9),),
+        )
+        engine, combat, collector = _start(
+            DiceRoller(seed=seed),
+            game,
+            board=board,
+            spawns=spawns,
+            participants=(*game.party_ids, *game.enemy_ids),
+        )
+    if combat.active_actor() != fighter.id:
+        combat.entries.reverse()
+        combat.turn_index = 0
+        combat.economy = ActionEconomy(movement_budget_ft=fighter.speed_ft)
+    ally.apply_damage(ally.hit_points.current)
+    ally.add_condition(ActiveCondition(type=ConditionType.UNCONSCIOUS))
+    combat.dying[ally.id] = DeathSaveTracker()
+    collector.drain()  # discard the setup events
+    return game, engine, combat, collector, fighter.id, ally.id, goblin.id
+
+
+def test_stabilize_rejects_a_missing_target() -> None:
+    game, engine, combat, collector, actor_id, _ally_id, _goblin_id = (
+        _rescue_setup(seed=3)
+    )
+    proposal = GenericActionProposal(
+        actor_id=actor_id, action_type=ActionType.STABILIZE
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert (result.valid, result.error_code) == (False, "invalid_target")
+    assert [e.event_type for e in collector.drain()] == ["action_rejected"]
+
+
+def test_stabilize_rejects_a_dead_target() -> None:
+    game, engine, combat, collector, actor_id, ally_id, _goblin_id = (
+        _rescue_setup(seed=3)
+    )
+    game.characters[ally_id].mark_dead()
+    proposal = GenericActionProposal(
+        actor_id=actor_id, action_type=ActionType.STABILIZE, target_id=ally_id
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert (result.valid, result.error_code) == (False, "invalid_target")
+
+
+def test_stabilize_rejects_a_stabilized_target() -> None:
+    # 0 hp, unconscious, but no tracker left: already stable, not dying.
+    game, engine, combat, collector, actor_id, ally_id, _goblin_id = (
+        _rescue_setup(seed=3)
+    )
+    del combat.dying[ally_id]
+    proposal = GenericActionProposal(
+        actor_id=actor_id, action_type=ActionType.STABILIZE, target_id=ally_id
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert (result.valid, result.error_code) == (False, "invalid_action")
+    assert "not dying" in result.reason
+    assert combat.economy.action_taken is False  # nothing was spent
+
+
+def test_stabilize_rejects_an_enemy_target() -> None:
+    game, engine, combat, collector, actor_id, _ally_id, goblin_id = (
+        _rescue_setup(seed=3)
+    )
+    goblin = game.characters[goblin_id]
+    goblin.apply_damage(goblin.hit_points.current)
+    goblin.add_condition(ActiveCondition(type=ConditionType.UNCONSCIOUS))
+    combat.dying[goblin_id] = DeathSaveTracker()
+    proposal = GenericActionProposal(
+        actor_id=actor_id, action_type=ActionType.STABILIZE, target_id=goblin_id
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert (result.valid, result.error_code) == (False, "invalid_target")
+
+
+def test_stabilize_rejects_an_out_of_reach_target() -> None:
+    game, engine, combat, collector, actor_id, ally_id, _goblin_id = (
+        _rescue_setup(seed=3, ally_square=Square(x=0, y=5))  # 25 ft away
+    )
+    proposal = GenericActionProposal(
+        actor_id=actor_id, action_type=ActionType.STABILIZE, target_id=ally_id
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert (result.valid, result.error_code) == (False, "out_of_range")
+    assert combat.economy.action_taken is False
+
+
+def test_stabilize_rejects_when_it_is_not_your_turn() -> None:
+    game, engine, combat, collector, actor_id, ally_id, goblin_id = (
+        _rescue_setup(seed=3)
+    )
+    proposal = GenericActionProposal(
+        actor_id=goblin_id, action_type=ActionType.STABILIZE, target_id=ally_id
+    )
+    assert actor_id == combat.active_actor()  # the fighter is seated
+    result = engine.resolve(game, combat, proposal, collector)
+    assert (result.valid, result.error_code) == (False, "not_your_turn")
+
+
+def test_stabilize_success_leaves_dying_and_stabilizes() -> None:
+    # Rolls: three initiative d20s, then the stabilize check. The 4th roll is
+    # pinned to 12: 12 + 1 (wis) = 13, a success against DC 10.
+    seed = _seed_where(lambda rolls: rolls[3] == 12)
+    game, engine, combat, collector, actor_id, ally_id, _goblin_id = (
+        _rescue_setup(seed)
+    )
+    proposal = GenericActionProposal(
+        actor_id=actor_id, action_type=ActionType.STABILIZE, target_id=ally_id
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    ally = game.characters[ally_id]
+    assert ally_id not in combat.dying  # the tracker leaves on stabilization
+    assert ally.hit_points.current == 0  # still down: no hit point change
+    assert ally.has_condition(ConditionType.UNCONSCIOUS)  # still unconscious
+    assert not ally.is_dead()
+    assert combat.economy.action_taken is True  # the action was spent
+    types = [e.event_type for e in collector.drain()]
+    assert types == [
+        "stabilize_requested",
+        "stabilize_resolved",
+        "stabilized",
+    ]
+
+
+def test_stabilize_failure_changes_nothing() -> None:
+    # Rolls: three initiative d20s, then the stabilize check. The 4th roll is
+    # pinned to 3: 3 + 1 (wis) = 4, a failure against DC 10.
+    seed = _seed_where(lambda rolls: rolls[3] == 3)
+    game, engine, combat, collector, actor_id, ally_id, _goblin_id = (
+        _rescue_setup(seed)
+    )
+    proposal = GenericActionProposal(
+        actor_id=actor_id, action_type=ActionType.STABILIZE, target_id=ally_id
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    assert ally_id in combat.dying  # still dying
+    assert combat.dying[ally_id].failures == 0  # a failed check is not a death save
+    assert combat.economy.action_taken is True  # the attempt was still spent
+    types = [e.event_type for e in collector.drain()]
+    assert types == ["stabilize_requested", "stabilize_resolved"]
+    for envelope in collector.events:
+        if envelope.event_type == "stabilize_resolved":
+            assert envelope.payload["success"] is False
+            assert envelope.payload["total"] == 4
+
+
+def test_stabilize_spends_the_turns_action() -> None:
+    seed = _seed_where(lambda rolls: rolls[3] == 12)
+    game, engine, combat, collector, actor_id, ally_id, _goblin_id = (
+        _rescue_setup(seed)
+    )
+    stabilize = GenericActionProposal(
+        actor_id=actor_id, action_type=ActionType.STABILIZE, target_id=ally_id
+    )
+    assert engine.resolve(game, combat, stabilize, collector).valid
+    dodge = GenericActionProposal(actor_id=actor_id, action_type=ActionType.DODGE)
+    result = engine.resolve(game, combat, dodge, collector)
+    assert (result.valid, result.error_code) == (False, "action_unavailable")

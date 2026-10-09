@@ -253,3 +253,27 @@ def test_advance_auto_passes_a_dying_human_actor() -> None:
     assert pending.turn_report is not None
     types = [e.event_type for e in pending.turn_report.events]
     assert "death_save_resolved" in types
+
+
+def test_parse_input_stabilize_verb() -> None:
+    assert parse_input("stabilize brix") == ("stabilize", "brix")
+    assert parse_input("STABILIZE mira") == ("stabilize", "mira")
+    assert parse_input("stabilize") == ("unknown", "stabilize")  # missing target
+
+
+def test_apply_input_stabilize_reaches_the_engine() -> None:
+    # The seeded fight has no dying combatant, so the engine rejects the
+    # action — but the rejection comes from the rules engine, which is the
+    # pin: the verb reached it.
+    session = open_session(SessionConfig(seed=42))
+    _drain(session)
+
+    outcome = apply_input(session, "stabilize goblin scout")
+
+    assert outcome.kind == "action"
+    assert outcome.turn_report is not None
+    assert outcome.turn_report.accepted is False
+    assert outcome.turn_report.error_code == "invalid_action"  # "not dying"
+    assert any(
+        e.event_type == "action_rejected" for e in outcome.turn_report.events
+    )

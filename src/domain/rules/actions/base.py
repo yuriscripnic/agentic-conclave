@@ -23,6 +23,7 @@ class ActionType(StrEnum):
     SEARCH = "search"
     USE_ITEM = "use_item"
     MOVE = "move"
+    STABILIZE = "stabilize"
 
 
 class ActionCategory(StrEnum):
@@ -46,6 +47,7 @@ ACTION_CATEGORY: dict[ActionType, ActionCategory] = {
     ActionType.SEARCH: ActionCategory.ACTION,
     ActionType.USE_ITEM: ActionCategory.ACTION,
     ActionType.MOVE: ActionCategory.MOVEMENT,
+    ActionType.STABILIZE: ActionCategory.ACTION,
 }
 
 

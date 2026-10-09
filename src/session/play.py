@@ -55,6 +55,8 @@ def parse_input(raw: str) -> tuple[str, str]:
         return ("travel", rest)
     if verb in ("dash", "dodge", "disengage", "hide", "search"):
         return ("action", verb)
+    if verb == "stabilize" and len(parts) == 2:
+        return ("stabilize", rest)
     if verb == "help":
         return ("help", rest) if rest else ("usage", stripped)
     if verb == "use":
@@ -211,6 +213,11 @@ def apply_input(session: GameSession, raw: str) -> InputOutcome:
     elif kind == "ready":
         action_type = "ready"
         trigger = argument
+    elif kind == "stabilize":
+        target_id = _resolve_target(view, argument)
+        if target_id is None:
+            return InputOutcome(kind="no_target", argument=argument)
+        action_type = "stabilize"
     elif kind in ("check", "save"):
         tokens = argument.split()
         ability = tokens[0]

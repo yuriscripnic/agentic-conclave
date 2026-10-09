@@ -493,3 +493,27 @@ def test_submit_action_on_a_dying_actor_gives_the_enemy_chain_their_turns() -> N
         e.payload["actor_id"] for e in report.events if e.event_type == "turn_started"
     ]
     assert str(goblin_id) in started
+
+
+def test_submit_action_accepts_stabilize_at_the_boundary() -> None:
+    # R5 Task 6: "stabilize" joins the generic action types, so the boundary
+    # routes it to the engine instead of raising InvalidActionError. The
+    # seeded fight has no dying combatant, so the engine rejects it — with a
+    # domain rejection, not an unsupported-action-type error.
+    service, game_id, arin_id, _ = _started_game()
+    view = service.get_view(game_id)
+    assert view.combat is not None
+    actor_id = (
+        str(arin_id)
+        if view.combat.active_actor_id == str(arin_id)
+        else view.combat.active_actor_id
+    )
+
+    report = service.submit_action(
+        SubmitActionCommand(
+            game_id=game_id, actor_id=actor_id, action_type="stabilize"
+        )
+    )
+
+    assert report.accepted is False
+    assert report.error_code in ("invalid_target", "not_your_turn")

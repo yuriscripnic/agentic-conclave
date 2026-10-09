@@ -188,7 +188,7 @@ def main(
                 console.print(
                     "Commands: attack <target>, dodge, disengage, hide, search, dash,"
                     " help <ally>, use <item>, ready <trigger>, check <ability> [dc],"
-                    " save <ability> <dc>, go <exit>, say <text>,"
+                    " save <ability> <dc>, stabilize <ally>, go <exit>, say <text>,"
                     " /status, /telemetry, /help, /quit"
                 )
             else:
@@ -229,7 +229,7 @@ def main(
         if outcome.kind == "usage":
             console.print(
                 "Usage: help <ally> | use <item> | ready <trigger> |"
-                " check <ability> [dc] | save <ability> <dc>"
+                " check <ability> [dc] | save <ability> <dc> | stabilize <ally>"
             )
             continue
         console.print("Unknown input — try: attack <target>")

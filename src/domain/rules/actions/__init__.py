@@ -29,6 +29,7 @@ _LAZY = (
     "ReadyResolver",
     "SavingThrowResolver",
     "SearchResolver",
+    "StabilizeResolver",
     "UseItemResolver",
     "validate_turn",
 )
@@ -51,6 +52,7 @@ __all__ = [
     "ReadyResolver",
     "SavingThrowResolver",
     "SearchResolver",
+    "StabilizeResolver",
     "UseItemResolver",
     "ValidationResult",
     "validate_turn",
@@ -82,6 +84,10 @@ def __getattr__(name: str):  # noqa: ANN202 - PEP 562 hook
         from domain.rules.actions.checks_actions import SearchResolver
 
         return SearchResolver
+    if name == "StabilizeResolver":
+        from domain.rules.actions.stabilize import StabilizeResolver
+
+        return StabilizeResolver
     if name == "DashResolver":
         from domain.rules.actions.generic import DashResolver
 

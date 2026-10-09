@@ -44,6 +44,7 @@ from domain.rules.actions.checks_actions import (
     SavingThrowResolver,
     SearchResolver,
 )
+from domain.rules.actions.stabilize import StabilizeResolver
 from domain.rules.checks import CheckResolver
 from domain.rules.conditions import (
     ActiveCondition,
@@ -122,6 +123,7 @@ class CombatEngine:
         self._register(AbilityCheckResolver(dice))
         self._register(SavingThrowResolver(dice))
         self._register(SearchResolver(dice))
+        self._register(StabilizeResolver(dice, diagonal_rule=diagonal_rule))
 
     def _register(self, resolver: ActionResolver) -> None:
         key = resolver.action_type
