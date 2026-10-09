@@ -38,7 +38,13 @@ from domain.common.errors import (
 )
 from domain.common.ids import CampaignId, CharacterId, GameId, LocationId
 from domain.events.collector import EventCollector, EventEnvelope
-from domain.events.events import GameCreated, GameStarted, HealingApplied, LongRestCompleted
+from domain.events.events import (
+    ConditionRemoved,
+    GameCreated,
+    GameStarted,
+    HealingApplied,
+    LongRestCompleted,
+)
 from domain.rules.conditions import ConditionType
 from domain.events.repository import EventRepository
 from domain.rules.actions import ActionType, AttackProposal, GenericActionProposal

@@ -571,14 +571,52 @@ def test_long_rest_with_a_fully_healed_party_lists_no_one() -> None:
     assert not [e for e in report.events if e.event_type == "healing_applied"]
 
 
-def test_long_rest_leaves_a_ended_combat_free_to_rest() -> None:
-    # A finished (ENDED) combat is not active: the party may rest.
+def test_long_rest_without_any_combat_succeeds() -> None:
+    # No combat was ever opened for this game: the party may rest.
     service = _service()
     game_id = service.create_game(CreateGameCommand(seed=1, campaign_name="Ruins"))
     service.add_character(game_id, _fighter_command())
-    combat = service._combats.get(game_id)
-    assert combat is None  # no combat was ever opened
+    assert service._combats.get(game_id) is None
 
     report = service.long_rest(game_id)
 
     assert report.accepted is True
+
+
+def test_long_rest_after_a_combat_has_ended_succeeds() -> None:
+    # A finished (ENDED) combat is not active: the party may rest.
+    # (Staged directly, like the other combat-state tests in this file.)
+    from domain.combat.state import CombatStatus
+
+    service, game_id, _arin, _goblin = _started_game()
+    service._combats[game_id].status = CombatStatus.ENDED
+
+    report = service.long_rest(game_id)
+
+    assert report.accepted is True
+
+
+def test_long_rest_stands_a_zero_hp_member_up() -> None:
+    # A member raised from 0 hp loses unconscious (spec §3: any path that
+    # raises hp above 0) with a condition_removed event, reason "removed".
+    from domain.rules.conditions import ActiveCondition, ConditionType
+
+    service = _service()
+    game_id = service.create_game(CreateGameCommand(seed=1, campaign_name="Ruins"))
+    arin_id = service.add_character(game_id, _fighter_command())
+    game = service._game(game_id)
+    member = game.characters[arin_id]
+    member.apply_damage(member.hit_points.current)
+    member.add_condition(ActiveCondition(type=ConditionType.UNCONSCIOUS))
+
+    report = service.long_rest(game_id)
+
+    assert report.accepted is True
+    assert member.hit_points.current == 12
+    assert not member.has_condition(ConditionType.UNCONSCIOUS)
+    removed = [
+        e for e in report.events if e.event_type == "condition_removed"
+    ]
+    assert len(removed) == 1
+    assert removed[0].payload["reason"] == "removed"
+    assert removed[0].payload["condition_type"] == "unconscious"
