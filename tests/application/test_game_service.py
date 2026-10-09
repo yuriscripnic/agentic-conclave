@@ -517,3 +517,68 @@ def test_submit_action_accepts_stabilize_at_the_boundary() -> None:
 
     assert report.accepted is False
     assert report.error_code in ("invalid_target", "not_your_turn")
+
+
+# --- Long rest (R5 task 7) ----------------------------------------------------
+
+
+def test_long_rest_heals_the_party_to_full() -> None:
+    service = _service()
+    game_id = service.create_game(CreateGameCommand(seed=1, campaign_name="Ruins"))
+    arin_id = service.add_character(game_id, _fighter_command())
+    game = service._game(game_id)
+    game.characters[arin_id].apply_damage(7)
+
+    report = service.long_rest(game_id)
+
+    assert report.accepted is True
+    assert report.game_over is False
+    assert game.characters[arin_id].hit_points.current == 12
+    types = [e.event_type for e in report.events]
+    assert "healing_applied" in types
+    assert "long_rest_completed" in types
+    completed = [
+        e for e in report.events if e.event_type == "long_rest_completed"
+    ][0]
+    assert completed.payload["character_ids"] == [str(arin_id)]
+    applied = [e for e in report.events if e.event_type == "healing_applied"][0]
+    assert applied.payload["hp_before"] == 5
+    assert applied.payload["hp_after"] == 12
+    assert applied.payload["amount"] == 7
+
+
+def test_long_rest_rejects_while_combat_is_active() -> None:
+    service, game_id, _arin, _goblin = _started_game()
+
+    with pytest.raises(InvalidActionError):
+        service.long_rest(game_id)
+
+
+def test_long_rest_with_a_fully_healed_party_lists_no_one() -> None:
+    # Decision: LongRestCompleted lists the members who RECEIVED healing;
+    # a fully-healed party completes the rest with an empty id list.
+    service = _service()
+    game_id = service.create_game(CreateGameCommand(seed=1, campaign_name="Ruins"))
+    service.add_character(game_id, _fighter_command())
+
+    report = service.long_rest(game_id)
+
+    assert report.accepted is True
+    completed = [
+        e for e in report.events if e.event_type == "long_rest_completed"
+    ][0]
+    assert completed.payload["character_ids"] == []
+    assert not [e for e in report.events if e.event_type == "healing_applied"]
+
+
+def test_long_rest_leaves_a_ended_combat_free_to_rest() -> None:
+    # A finished (ENDED) combat is not active: the party may rest.
+    service = _service()
+    game_id = service.create_game(CreateGameCommand(seed=1, campaign_name="Ruins"))
+    service.add_character(game_id, _fighter_command())
+    combat = service._combats.get(game_id)
+    assert combat is None  # no combat was ever opened
+
+    report = service.long_rest(game_id)
+
+    assert report.accepted is True

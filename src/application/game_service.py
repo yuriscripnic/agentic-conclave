@@ -38,7 +38,8 @@ from domain.common.errors import (
 )
 from domain.common.ids import CampaignId, CharacterId, GameId, LocationId
 from domain.events.collector import EventCollector, EventEnvelope
-from domain.events.events import GameCreated, GameStarted
+from domain.events.events import GameCreated, GameStarted, HealingApplied, LongRestCompleted
+from domain.rules.conditions import ConditionType
 from domain.events.repository import EventRepository
 from domain.rules.actions import ActionType, AttackProposal, GenericActionProposal
 from domain.rules.dice import DiceRoller
@@ -439,6 +440,61 @@ class GameService:
             events=events,
             view=self.get_view(game_id),
             game_over=game_over,
+        )
+
+    def long_rest(self, game_id: GameId) -> TurnReport:
+        """Rest out of combat: every living party member heals to full (R5).
+
+        ``LongRestCompleted`` lists the members who RECEIVED healing; a
+        fully-healed party completes the rest with an empty id list. A member
+        raised from 0 hp also loses ``unconscious`` (spec §3: any path that
+        raises hp above 0 stands them up).
+        """
+        game = self._game(game_id)
+        combat = self._combats.get(game_id)
+        if combat is not None and combat.status is CombatStatus.ACTIVE:
+            raise InvalidActionError("cannot long rest during combat")
+        collector = self._collector(game)
+        healed: list[CharacterId] = []
+        for character_id in game.party_ids:
+            character = game.characters[character_id]
+            if character.is_dead():
+                continue
+            hp_before = character.hit_points.current
+            amount = character.hit_points.maximum - hp_before
+            if amount <= 0:
+                continue  # already at full hp: no state change, no event
+            character.apply_healing(amount)
+            healed.append(character_id)
+            collector.record(
+                HealingApplied(
+                    character_id=character_id,
+                    amount=amount,
+                    hp_before=hp_before,
+                    hp_after=character.hit_points.current,
+                )
+            )
+            if hp_before == 0 and character.has_condition(
+                ConditionType.UNCONSCIOUS
+            ):
+                character.remove_condition(ConditionType.UNCONSCIOUS)
+                collector.record(
+                    ConditionRemoved(
+                        character_id=character_id,
+                        condition_type=ConditionType.UNCONSCIOUS.value,
+                        reason="removed",
+                    )
+                )
+        collector.record(LongRestCompleted(character_ids=tuple(healed)))
+        events = self._persist(game)
+        return TurnReport(
+            game_id=str(game_id),
+            accepted=True,
+            error_code="",
+            reason="",
+            events=events,
+            view=self.get_view(game_id),
+            game_over=False,
         )
 
     # -- travel / scenes ---------------------------------------------------

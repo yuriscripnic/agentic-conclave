@@ -1276,3 +1276,131 @@ def test_attacking_a_stabilized_target_is_legal_and_reenters_dying() -> None:
     assert enemy_id in combat.dying  # dying again, fresh tracker
     assert combat.dying[enemy_id].failures == 1
     assert not enemy.is_dead()
+
+
+# --- Healing (R5 task 7) ------------------------------------------------------
+
+
+def _healing_setup() -> tuple[
+    CombatEngine, Game, Combat, EventCollector, CharacterId, CharacterId
+]:
+    """A fight whose fighter is down: 0 hp, unconscious, dying tracker."""
+    game = _game(_fighter(), _goblin())
+    engine, combat, collector = _start(DiceRoller(seed=7), game)
+    party_id = game.party_ids[0]
+    fighter = game.characters[party_id]
+    fighter.apply_damage(fighter.hit_points.current)
+    fighter.add_condition(ActiveCondition(type=ConditionType.UNCONSCIOUS))
+    combat.dying[party_id] = DeathSaveTracker()
+    return engine, game, combat, collector, party_id, game.enemy_ids[0]
+
+
+def test_healing_a_dying_character_stands_them_up() -> None:
+    engine, game, combat, collector, party_id, _ = _healing_setup()
+
+    result = engine.apply_healing(
+        game, combat, collector, party_id, amount=5
+    )
+
+    assert result.valid is True
+    fighter = game.characters[party_id]
+    assert fighter.hit_points.current == 5
+    assert not fighter.has_condition(ConditionType.UNCONSCIOUS)
+    assert party_id not in combat.dying  # the stale tracker is gone
+    types = [e.event_type for e in collector.events]
+    assert "healing_applied" in types
+    removed = [
+        e
+        for e in collector.events
+        if e.event_type == "condition_removed"
+        and e.payload["reason"] == "removed"
+    ]
+    assert len(removed) == 1
+    applied = [e for e in collector.events if e.event_type == "healing_applied"][0]
+    assert applied.payload["hp_before"] == 0
+    assert applied.payload["hp_after"] == 5
+
+
+def test_healing_a_stabilized_character_stands_them_up() -> None:
+    # Stabilized: 0 hp, unconscious, no tracker left (R5 task 6).
+    engine, game, combat, collector, party_id, _ = _healing_setup()
+    fighter = game.characters[party_id]
+    del combat.dying[party_id]
+
+    result = engine.apply_healing(
+        game, combat, collector, party_id, amount=5
+    )
+
+    assert result.valid is True
+    assert fighter.hit_points.current == 5
+    assert not fighter.has_condition(ConditionType.UNCONSCIOUS)
+    assert party_id not in combat.dying
+
+
+def test_healing_a_dead_character_is_rejected() -> None:
+    engine, game, combat, collector, party_id, _ = _healing_setup()
+    fighter = game.characters[party_id]
+    fighter.mark_dead()
+
+    result = engine.apply_healing(
+        game, combat, collector, party_id, amount=5
+    )
+
+    assert result.valid is False
+    assert result.error_code == "invalid_target"
+    assert fighter.hit_points.current == 0  # no state change
+
+
+def test_healing_a_full_hp_character_records_the_clamped_event() -> None:
+    # Decision: the healing HAPPENED and was clamped by max hp, so
+    # HealingApplied is recorded with hp_before == hp_after.
+    engine, game, combat, collector, party_id, _ = _healing_setup()
+    fighter = game.characters[party_id]
+    fighter.apply_healing(12)  # back to full, still unconscious in this setup
+    del combat.dying[party_id]
+    before = len(collector.events)
+
+    result = engine.apply_healing(
+        game, combat, collector, party_id, amount=5
+    )
+
+    assert result.valid is True
+    assert fighter.hit_points.current == fighter.hit_points.maximum
+    applied = [e for e in collector.events if e.event_type == "healing_applied"]
+    assert len(applied) == 1
+    assert applied[0].payload["hp_before"] == applied[0].payload["hp_after"]
+    assert len(collector.events) == before + 1  # no condition removal
+
+
+def test_healing_requires_an_active_combat() -> None:
+    engine, game, combat, collector, party_id, _ = _healing_setup()
+    combat.status = CombatStatus.ENDED
+
+    result = engine.apply_healing(
+        game, combat, collector, party_id, amount=5
+    )
+
+    assert result.valid is False
+    assert result.error_code == "combat_not_active"
+
+
+def test_healing_rejects_non_positive_amounts() -> None:
+    engine, game, combat, collector, party_id, _ = _healing_setup()
+
+    for amount in (0, -3):
+        result = engine.apply_healing(
+            game, combat, collector, party_id, amount=amount
+        )
+        assert result.valid is False
+        assert result.error_code == "invalid_action"
+
+
+def test_healing_an_unknown_target_is_rejected() -> None:
+    engine, game, combat, collector, _party, _ = _healing_setup()
+
+    result = engine.apply_healing(
+        game, combat, collector, CharacterId.generate(), amount=5
+    )
+
+    assert result.valid is False
+    assert result.error_code == "invalid_target"

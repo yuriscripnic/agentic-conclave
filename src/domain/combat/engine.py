@@ -16,6 +16,7 @@ from domain.events.events import (
     ConditionApplied,
     ConditionRemoved,
     DeathSaveResolved,
+    HealingApplied,
     InitiativeRolled,
     RecoverySaveRequested,
     RecoverySaveResolved,
@@ -474,6 +475,56 @@ class CombatEngine:
                 reason=reason,
             )
         )
+        return ValidationResult.ok()
+
+    def apply_healing(
+        self,
+        game: Game,
+        combat: Combat,
+        collector: EventCollector,
+        target_id: CharacterId,
+        amount: int,
+    ) -> ValidationResult:
+        """Heal a combatant: hp restored; 0 hp -> above 0 stands them up (R5).
+
+        Any healing path that raises a character's hp above 0 leaves ``dying``
+        and removes ``unconscious`` with reason ``"removed"`` (spec §3).
+        """
+        if combat.status is not CombatStatus.ACTIVE:
+            return ValidationResult.reject(
+                "combat is not active", "combat_not_active"
+            )
+        target = game.characters.get(target_id)
+        if target is None or target.is_dead():
+            return ValidationResult.reject("invalid target", "invalid_target")
+        if amount <= 0:
+            return ValidationResult.reject(
+                "healing amount must be positive", "invalid_action"
+            )
+        hp_before = target.hit_points.current
+        target.apply_healing(amount)
+        hp_after = target.hit_points.current
+        collector.record(
+            HealingApplied(
+                character_id=target_id,
+                amount=amount,
+                hp_before=hp_before,
+                hp_after=hp_after,
+            )
+        )
+        if hp_before == 0 and hp_after > 0:
+            # Defensive: a dead character has no tracker, but a stale one must
+            # never survive the stand-up (R5 re-drop test covers fresh ones).
+            combat.dying.pop(target_id, None)
+            if target.has_condition(ConditionType.UNCONSCIOUS):
+                target.remove_condition(ConditionType.UNCONSCIOUS)
+                collector.record(
+                    ConditionRemoved(
+                        character_id=target_id,
+                        condition_type=ConditionType.UNCONSCIOUS.value,
+                        reason="removed",
+                    )
+                )
         return ValidationResult.ok()
 
     def _condition_target_check(
