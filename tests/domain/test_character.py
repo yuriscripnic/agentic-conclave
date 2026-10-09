@@ -7,6 +7,7 @@ from domain.character.weapon import Weapon
 from domain.common.errors import ValidationError
 from domain.common.ids import CharacterId
 from domain.rules.conditions import ActiveCondition, ConditionType
+from domain.rules.skills import SkillType
 
 
 def _longsword() -> Weapon:
@@ -128,6 +129,17 @@ def test_equipped_weapon_defaults_to_none() -> None:
 def test_ability_scores_are_usable_through_character() -> None:
     arin = _character()
     assert arin.ability_scores.modifier(AbilityType.STRENGTH) == 3
+
+
+def test_skill_proficiencies_default_empty_and_hold_a_frozenset() -> None:
+    arin = _character()
+    assert arin.skill_proficiencies == frozenset()
+    skilled = _character(
+        skill_proficiencies=frozenset({SkillType.ATHLETICS, SkillType.STEALTH})
+    )
+    assert skilled.skill_proficiencies == frozenset(
+        {SkillType.ATHLETICS, SkillType.STEALTH}
+    )
 
 
 def test_is_dead_requires_three_failures() -> None:

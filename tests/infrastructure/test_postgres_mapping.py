@@ -14,6 +14,7 @@ from domain.common.errors import ValidationError
 from domain.common.ids import CampaignId, CharacterId, EventId, GameId, LocationId
 from domain.events.collector import EventEnvelope
 from domain.rules.conditions import ActiveCondition, ConditionType
+from domain.rules.skills import SkillType
 from domain.world.game import Game, GameStatus
 from infrastructure.persistence.postgres.mapping import (
     event_to_row,
@@ -220,6 +221,45 @@ def test_unknown_condition_string_raises_corrupt_state() -> None:
     game = _full_game()
     row = game_to_row(game)
     row["state"]["characters"][0]["conditions"] = ["magnetic"]
+
+    with pytest.raises(ValidationError, match="corrupt persisted state"):
+        game_from_row(row)
+
+
+def test_skill_proficiencies_roundtrip_and_legacy_documents_default_empty() -> None:
+    game = _full_game()
+    skilled_id = game.party_ids[0]
+    game.characters[skilled_id].skill_proficiencies = frozenset(
+        {SkillType.ATHLETICS, SkillType.STEALTH}
+    )
+
+    row = game_to_row(game)
+    document = row["state"]["characters"][0]
+    assert document["skill_proficiencies"] == ["athletics", "stealth"]
+
+    rebuilt = game_from_row(row)
+    assert rebuilt.characters[skilled_id].skill_proficiencies == frozenset(
+        {SkillType.ATHLETICS, SkillType.STEALTH}
+    )
+    # Characters without proficiencies serialize to an empty list and load empty.
+    for character_document in row["state"]["characters"][1:]:
+        assert character_document["skill_proficiencies"] == []
+
+    # Legacy documents written before R6 carry no key at all: empty set.
+    legacy = game_to_row(game)
+    for character_document in legacy["state"]["characters"]:
+        del character_document["skill_proficiencies"]
+    rebuilt = game_from_row(legacy)
+    assert all(
+        character.skill_proficiencies == frozenset()
+        for character in rebuilt.characters.values()
+    )
+
+
+def test_unknown_skill_proficiency_string_raises_corrupt_state() -> None:
+    game = _full_game()
+    row = game_to_row(game)
+    row["state"]["characters"][0]["skill_proficiencies"] = ["baking"]
 
     with pytest.raises(ValidationError, match="corrupt persisted state"):
         game_from_row(row)

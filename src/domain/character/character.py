@@ -13,6 +13,7 @@ from domain.common.errors import ValidationError
 from domain.common.ids import CharacterId
 from domain.rules.conditions import ActiveCondition, ConditionType
 from domain.rules.progression import MAX_LEVEL, MIN_LEVEL
+from domain.rules.skills import SkillType
 
 MIN_AC = 1
 MAX_AC = 30
@@ -47,6 +48,7 @@ class Character:
     conditions: tuple[ActiveCondition, ...] = ()
     inventory: Inventory = field(default_factory=Inventory)
     equipped_weapon: Weapon | None = None
+    skill_proficiencies: frozenset[SkillType] = frozenset()
     _dead: bool = False
 
     def __post_init__(self) -> None:

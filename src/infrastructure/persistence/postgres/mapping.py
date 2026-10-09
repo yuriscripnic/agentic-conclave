@@ -23,6 +23,7 @@ from domain.common.errors import ValidationError
 from domain.common.ids import CampaignId, CharacterId, EventId, GameId, LocationId
 from domain.events.collector import EventEnvelope
 from domain.rules.conditions import ActiveCondition, ConditionType
+from domain.rules.skills import SkillType
 from domain.world.game import Game, GameStatus
 
 
@@ -114,6 +115,9 @@ def _character_document(character: Character) -> dict[str, object]:
             "maximum": character.hit_points.maximum,
         },
         "conditions": [_condition_document(c) for c in character.conditions],
+        "skill_proficiencies": sorted(
+            skill.value for skill in character.skill_proficiencies
+        ),
         "dead": character.is_dead(),
         "inventory": _inventory_document(character.inventory),
         "equipped_weapon": (
@@ -273,6 +277,24 @@ def _condition_from(value: object, label: str) -> ActiveCondition:
     )
 
 
+def _skill_proficiencies_from(document: Mapping[str, object]) -> frozenset[SkillType]:
+    """Optional key: legacy documents (pre-R6) deserialize to an empty set."""
+    raw = document.get("skill_proficiencies")
+    if raw is None:
+        return frozenset()
+    skills: set[SkillType] = set()
+    for value in _require_list(raw, "character.skill_proficiencies"):
+        skill_value = _as_str(value, "character.skill_proficiencies entry")
+        try:
+            skills.add(SkillType(skill_value))
+        except ValueError as error:
+            raise ValidationError(
+                "corrupt persisted state: unknown skill proficiency"
+                f" '{skill_value}'"
+            ) from error
+    return frozenset(skills)
+
+
 def _character_from(document: Mapping[str, object]) -> Character:
     class_value = _require(document, "character_class")
     try:
@@ -323,6 +345,7 @@ def _character_from(document: Mapping[str, object]) -> Character:
             if weapon_value is None
             else _weapon_from(_require_dict(weapon_value, "character.equipped_weapon"))
         ),
+        skill_proficiencies=_skill_proficiencies_from(document),
     )
     if dead_value:
         character.mark_dead()
