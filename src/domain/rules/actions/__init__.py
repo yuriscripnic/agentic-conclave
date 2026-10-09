@@ -34,6 +34,7 @@ _LAZY = (
     "ShoveResolver",
     "StabilizeResolver",
     "UseItemResolver",
+    "UnequipArmorResolver",
     "validate_turn",
 )
 
@@ -60,6 +61,7 @@ __all__ = [
     "ShoveResolver",
     "StabilizeResolver",
     "UseItemResolver",
+    "UnequipArmorResolver",
     "ValidationResult",
     "validate_turn",
 ]
@@ -122,6 +124,10 @@ def __getattr__(name: str):  # noqa: ANN202 - PEP 562 hook
         from domain.rules.actions.generic import UseItemResolver
 
         return UseItemResolver
+    if name == "UnequipArmorResolver":
+        from domain.rules.actions.generic import UnequipArmorResolver
+
+        return UnequipArmorResolver
     if name == "GrappleResolver":
         from domain.rules.actions.contests import GrappleResolver
 

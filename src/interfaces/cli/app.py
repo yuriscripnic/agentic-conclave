@@ -187,7 +187,7 @@ def main(
             if outcome.argument == "/help":
                 console.print(
                     "Commands: attack <target>, dodge, disengage, hide, search, dash,"
-                    " help <ally>, use <item>, ready <trigger>,"
+                    " help <ally>, use <item>, unequip [armor], ready <trigger>,"
                     " check <skill|ability> [dc],"
                     " save <ability> <dc>, stabilize <ally>, grapple <target>,"
                     " shove <target>, escape, go <exit>, say <text>,"
@@ -230,7 +230,7 @@ def main(
             continue
         if outcome.kind == "usage":
             console.print(
-                "Usage: help <ally> | use <item> | ready <trigger> |"
+                "Usage: help <ally> | use <item> | unequip [armor] | ready <trigger> |"
                 " check <skill|ability> [dc] | save <ability> <dc> | stabilize <ally> |"
                 " grapple <target> | shove <target> | escape"
             )

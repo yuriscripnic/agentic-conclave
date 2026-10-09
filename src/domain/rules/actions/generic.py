@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from domain.character.inventory import ItemCategory
+from domain.combat.healing import heal_and_wake
 from domain.combat.state import Combat
 from domain.events.collector import EventCollector
 from domain.events.events import (
     ActionRejected,
+    ArmorUnequipped,
     DashResolved,
     DisengageResolved,
     DodgeResolved,
@@ -206,15 +209,17 @@ class UseItemResolver(_TurnEffectResolver):
         if not result.valid:
             return result
         actor = game.characters[proposal.actor_id]
-        equipped = actor.equipped_weapon
-        if (
-            proposal.item_id is None
-            or equipped is None
-            or proposal.item_id != equipped.weapon_id
+        if proposal.item_id is None:
+            return ValidationResult.reject("use_item requires an item", "invalid_action")
+        if actor.equipped_weapon is not None and (
+            proposal.item_id == actor.equipped_weapon.weapon_id
         ):
+            # The equipped weapon keeps today's behavior (R3): "use" it.
+            return result
+        item = actor.inventory.get_item(proposal.item_id)
+        if item is None or item.category is ItemCategory.MISC:
             return ValidationResult.reject(
-                "unknown item (only the equipped weapon is usable until R7)",
-                "invalid_action",
+                f"item '{proposal.item_id}' is not usable", "invalid_action"
             )
         return result
 
@@ -227,4 +232,62 @@ class UseItemResolver(_TurnEffectResolver):
     ) -> None:
         item_id = proposal.item_id
         assert item_id is not None  # validate guarantees it
-        collector.record(ItemUsed(actor_id=proposal.actor_id, item_id=item_id))
+        actor = game.characters[proposal.actor_id]
+        equipped = actor.equipped_weapon
+        if equipped is not None and item_id == equipped.weapon_id:
+            collector.record(ItemUsed(actor_id=proposal.actor_id, item_id=item_id))
+            return
+        item = actor.inventory.get_item(item_id)
+        assert item is not None  # validate guarantees it
+        if item.category is ItemCategory.CONSUMABLE:
+            # R5 wake-up semantics are shared with the engine's healing path.
+            heal_and_wake(actor, combat, collector, item.healing)
+            actor.inventory.remove_item(item_id, 1)
+            collector.record(
+                ItemUsed(actor_id=proposal.actor_id, item_id=item_id, detail="consumed")
+            )
+        elif item.category is ItemCategory.WEAPON:
+            assert item.weapon is not None  # category coherence guarantees it
+            actor.equipped_weapon = item.weapon
+            collector.record(
+                ItemUsed(actor_id=proposal.actor_id, item_id=item_id, detail="equipped")
+            )
+        else:  # ARMOR — validate admits only consumable/weapon/armor here
+            actor.equipped_armor = item
+            collector.record(
+                ItemUsed(actor_id=proposal.actor_id, item_id=item_id, detail="equipped")
+            )
+
+
+class UnequipArmorResolver(_TurnEffectResolver):
+    """FREE action: doff the equipped armor (R7 spec §3).
+
+    Free, so it is usable even when the action (and by ``validate_turn``,
+    even when incapacitation) would block ordinary actions.
+    """
+
+    action_type = ActionType.UNEQUIP_ARMOR
+
+    def validate(
+        self, game: Game, combat: Combat, proposal: GenericActionProposal
+    ) -> ValidationResult:
+        result = validate_turn(game, combat, proposal)
+        if not result.valid:
+            return result
+        actor = game.characters[proposal.actor_id]
+        if actor.equipped_armor is None:
+            return ValidationResult.reject(
+                "no armor is equipped", "invalid_action"
+            )
+        return result
+
+    def _apply(
+        self,
+        game: Game,
+        combat: Combat,
+        proposal: GenericActionProposal,
+        collector: EventCollector,
+    ) -> None:
+        actor = game.characters[proposal.actor_id]
+        actor.equipped_armor = None
+        collector.record(ArmorUnequipped(character_id=proposal.actor_id))

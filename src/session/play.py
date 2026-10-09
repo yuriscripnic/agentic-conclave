@@ -70,6 +70,10 @@ def parse_input(raw: str) -> tuple[str, str]:
         return ("help", rest) if rest else ("usage", stripped)
     if verb == "use":
         return ("use", rest) if rest else ("usage", stripped)
+    if verb == "unequip":
+        # R7: bare `unequip` targets armor (the implied object); the argument
+        # is optional and currently only "armor" makes sense.
+        return ("unequip", rest)
     if verb == "ready":
         return ("ready", rest) if rest else ("usage", stripped)
     if verb == "check":
@@ -237,6 +241,10 @@ def apply_input(session: GameSession, raw: str) -> InputOutcome:
     elif kind == "use":
         action_type = "use_item"
         item_id = argument
+    elif kind == "unequip":
+        # R7: armor is the implied target; the argument ("armor") is accepted
+        # but ignored — the resolver acts on the equipped armor slot.
+        action_type = "unequip_armor"
     elif kind == "ready":
         action_type = "ready"
         trigger = argument

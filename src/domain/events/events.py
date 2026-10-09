@@ -178,6 +178,19 @@ class SearchResolved(BaseEvent):
 class ItemUsed(BaseEvent):
     actor_id: CharacterId
     item_id: str
+    detail: str = ""
+
+
+@dataclass(frozen=True)
+class ItemGained(BaseEvent):
+    character_id: CharacterId
+    item_id: str
+    quantity: int
+
+
+@dataclass(frozen=True)
+class ArmorUnequipped(BaseEvent):
+    character_id: CharacterId
 
 
 @dataclass(frozen=True)

@@ -362,3 +362,25 @@ def test_apply_input_escape_reaches_the_engine() -> None:
     assert any(
         e.event_type == "action_rejected" for e in outcome.turn_report.events
     )
+
+
+def test_parse_input_unequip_verb() -> None:
+    # R7: bare `unequip` targets armor (the implied object); the explicit
+    # "unequip armor" form parses to the same verb.
+    assert parse_input("unequip") == ("unequip", "")
+    assert parse_input("unequip armor") == ("unequip", "armor")
+    assert parse_input("UNEQUIP armor") == ("unequip", "armor")
+
+
+def test_apply_input_unequip_reaches_the_engine() -> None:
+    session = open_session(SessionConfig(seed=42))
+    _drain(session)
+
+    outcome = apply_input(session, "unequip")
+
+    assert outcome.kind == "action"
+    assert outcome.turn_report is not None
+    # No armor is equipped on the stock session, so the engine (not the CLI)
+    # rejects it — the pin is that the verb reached the engine at all.
+    assert outcome.turn_report.accepted is False
+    assert outcome.turn_report.error_code == "invalid_action"

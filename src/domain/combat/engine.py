@@ -6,6 +6,7 @@ from collections.abc import Sequence
 
 from domain.character.character import Character
 from domain.combat.death import confirm_death
+from domain.combat.healing import heal_and_wake
 from domain.combat.state import Combat, CombatStatus, roll_initiative
 from domain.common.errors import ValidationError
 from domain.common.ids import CharacterId
@@ -16,7 +17,6 @@ from domain.events.events import (
     ConditionApplied,
     ConditionRemoved,
     DeathSaveResolved,
-    HealingApplied,
     InitiativeRolled,
     RecoverySaveRequested,
     RecoverySaveResolved,
@@ -37,6 +37,7 @@ from domain.rules.actions import (
     HelpResolver,
     HideResolver,
     ReadyResolver,
+    UnequipArmorResolver,
     UseItemResolver,
     ValidationResult,
 )
@@ -127,6 +128,7 @@ class CombatEngine:
         self._register(HideResolver(dice))
         self._register(ReadyResolver())
         self._register(UseItemResolver())
+        self._register(UnequipArmorResolver())
         self._register(AbilityCheckResolver(dice))
         self._register(SavingThrowResolver(dice))
         self._register(SearchResolver(dice))
@@ -527,30 +529,7 @@ class CombatEngine:
             return ValidationResult.reject(
                 "healing amount must be positive", "invalid_action"
             )
-        hp_before = target.hit_points.current
-        target.apply_healing(amount)
-        hp_after = target.hit_points.current
-        collector.record(
-            HealingApplied(
-                character_id=target_id,
-                amount=amount,
-                hp_before=hp_before,
-                hp_after=hp_after,
-            )
-        )
-        if hp_before == 0 and hp_after > 0:
-            # Defensive: a dead character has no tracker, but a stale one must
-            # never survive the stand-up (R5 re-drop test covers fresh ones).
-            combat.dying.pop(target_id, None)
-            if target.has_condition(ConditionType.UNCONSCIOUS):
-                target.remove_condition(ConditionType.UNCONSCIOUS)
-                collector.record(
-                    ConditionRemoved(
-                        character_id=target_id,
-                        condition_type=ConditionType.UNCONSCIOUS.value,
-                        reason="removed",
-                    )
-                )
+        heal_and_wake(target, combat, collector, amount)
         return ValidationResult.ok()
 
     def _condition_target_check(

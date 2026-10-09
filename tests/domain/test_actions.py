@@ -4,9 +4,10 @@ import pytest
 
 from domain.character.abilities import AbilityScores, AbilityType
 from domain.character.character import Character, CharacterClass, CharacterType
+from domain.character.inventory import Item, ItemCategory
 from domain.character.vitals import HitPoints
 from domain.character.weapon import Weapon
-from domain.combat.engine import CombatEngine
+from domain.combat.engine import CombatEngine, heal_and_wake
 from domain.combat.state import Combat, CombatStatus, DeathSaveTracker
 from domain.common.errors import ActionNotAvailableError, ValidationError
 from domain.common.ids import CampaignId, CharacterId, GameId
@@ -31,8 +32,9 @@ from domain.world.game import Game
 
 
 def test_action_type_has_the_twelve_initial_actions() -> None:
-    # Twelve R2/R3 actions + the R5 stabilize action + the R6 contests.
-    assert len(ActionType) == 16
+    # Twelve R2/R3 actions + the R5 stabilize action + the R6 contests
+    # + the R7 unequip_armor free action.
+    assert len(ActionType) == 17
     assert ActionType.ATTACK.value == "attack"
     assert ActionType.USE_ITEM.value == "use_item"
     assert ActionType.STABILIZE.value == "stabilize"
@@ -2065,3 +2067,219 @@ def test_seeded_escape_failure_keeps_the_grapple() -> None:
     assert result.valid
     assert goblin.has_condition(ConditionType.GRAPPLED)
     assert combat.economy.action_taken is True
+
+
+# --- R7 Task 3: use_item widened (consume / equip) + unequip_armor ---
+
+
+def _potion(quantity: int = 1) -> Item:
+    return Item(
+        item_id="potion",
+        name="Healing Potion",
+        quantity=quantity,
+        category=ItemCategory.CONSUMABLE,
+        healing=6,
+        weight_lbs=0.5,
+    )
+
+
+def _chain_shirt() -> Item:
+    return Item(
+        item_id="chain",
+        name="Chain Shirt",
+        quantity=1,
+        category=ItemCategory.ARMOR,
+        armor_class=18,
+        weight_lbs=20.0,
+    )
+
+
+def _scimitar_item() -> Item:
+    return Item(
+        item_id="scimitar",
+        name="Scimitar",
+        quantity=1,
+        category=ItemCategory.WEAPON,
+        weight_lbs=3.0,
+        weapon=Weapon(
+            weapon_id="scimitar",
+            name="Scimitar",
+            damage_die_count=1,
+            damage_die_size=6,
+            ability=AbilityType.DEXTERITY,
+        ),
+    )
+
+
+def _trinket() -> Item:
+    return Item(item_id="trinket", name="Brass Trinket", quantity=1)
+
+
+def _item_setup(item: Item):
+    """Fighter (holding `item`) first; returns the usual resolver fixture."""
+    fighter = _fighter()
+    fighter.inventory.items[item.item_id] = item
+    goblin = _goblin()
+    game = _game(fighter, goblin)
+    engine, combat, collector = _start(DiceRoller(seed=3), game)
+    if combat.active_actor() != fighter.id:
+        combat.entries.reverse()
+        combat.turn_index = 0
+        combat.economy = ActionEconomy(movement_budget_ft=fighter.speed_ft)
+    collector.drain()
+    return game, engine, combat, collector, fighter, goblin
+
+
+def _use(fighter_id: str, item_id: str) -> GenericActionProposal:
+    return GenericActionProposal(
+        actor_id=fighter_id, action_type=ActionType.USE_ITEM, item_id=item_id
+    )
+
+
+def test_use_item_consumes_a_potion_and_heals() -> None:
+    game, engine, combat, collector, fighter, _goblin = _item_setup(_potion(quantity=2))
+    fighter.apply_damage(5)  # hp 7 of 12: 7 + 6 clamps at 12
+
+    result = engine.resolve(game, combat, _use(fighter.id, "potion"), collector)
+
+    assert result.valid
+    assert fighter.hit_points.current == 12
+    assert fighter.inventory.items["potion"].quantity == 1
+    types = [e.event_type for e in collector.drain()]
+    assert "item_used" in types and "healing_applied" in types
+
+    # Second use (next turn's action): the last dose is removed at 0.
+    combat.economy.action_taken = False
+    result = engine.resolve(game, combat, _use(fighter.id, "potion"), collector)
+    assert result.valid
+    assert "potion" not in fighter.inventory.items
+
+    # Third use: nothing left to consume.
+    combat.economy.action_taken = False
+    result = engine.resolve(game, combat, _use(fighter.id, "potion"), collector)
+    assert (result.valid, result.error_code) == (False, "invalid_action")
+
+
+def test_consumed_potion_records_detail_and_healing_amount() -> None:
+    game, engine, combat, collector, fighter, _goblin = _item_setup(_potion())
+    fighter.apply_damage(5)
+
+    engine.resolve(game, combat, _use(fighter.id, "potion"), collector)
+
+    used = [e for e in collector.events if e.event_type == "item_used"]
+    assert used and used[0].payload.get("detail") == "consumed"
+    healed = [e for e in collector.events if e.event_type == "healing_applied"]
+    assert healed
+    assert healed[0].payload["amount"] == 6
+    assert healed[0].payload["hp_before"] == 7
+    assert healed[0].payload["hp_after"] == 12
+
+
+def test_use_item_swaps_the_equipped_weapon() -> None:
+    game, engine, combat, collector, fighter, goblin = _item_setup(_scimitar_item())
+
+    result = engine.resolve(game, combat, _use(fighter.id, "scimitar"), collector)
+
+    assert result.valid
+    assert fighter.equipped_weapon is not None
+    assert fighter.equipped_weapon.weapon_id == "scimitar"
+    used = [e for e in collector.events if e.event_type == "item_used"]
+    assert used and used[0].payload.get("detail") == "equipped"
+
+    # The swap is live for subsequent attacks (seeded): the dexterity-based
+    # scimitar attacks with dex +1 +2 proficiency, not strength +3.
+    engine.advance_turn(game, combat, collector)
+    while combat.active_actor() != fighter.id:
+        engine.advance_turn(game, combat, collector)
+    attack = AttackProposal(actor_id=fighter.id, target_id=goblin.id)
+    engine.resolve(game, combat, attack, collector)
+    requested = [e for e in collector.events if e.event_type == "attack_requested"]
+    assert requested and requested[0].payload["weapon_id"] == "scimitar"
+    resolved = [e for e in collector.events if e.event_type == "attack_resolved"]
+    assert resolved and resolved[0].payload["attack_bonus"] == 3
+
+
+def test_use_item_equips_armor_and_changes_subsequent_attacks_ac() -> None:
+    game, engine, combat, collector, fighter, goblin = _item_setup(_chain_shirt())
+
+    result = engine.resolve(game, combat, _use(fighter.id, "chain"), collector)
+
+    assert result.valid
+    assert fighter.equipped_armor is not None
+    assert fighter.equipped_armor.item_id == "chain"
+    used = [e for e in collector.events if e.event_type == "item_used"]
+    assert used and used[0].payload.get("detail") == "equipped"
+
+    # Review Focus 5: the equipped armor changes only SUBSEQUENT attacks'
+    # AC — the roll reads effective_ac at resolve time (18 + dex 1 = 19).
+    engine.advance_turn(game, combat, collector)
+    while combat.active_actor() != goblin.id:
+        engine.advance_turn(game, combat, collector)
+    attack = AttackProposal(actor_id=goblin.id, target_id=fighter.id)
+    engine.resolve(game, combat, attack, collector)
+    resolved = [e for e in collector.events if e.event_type == "attack_resolved"]
+    assert resolved and resolved[0].payload["target_ac"] == 19
+
+
+def test_use_item_rejects_misc_and_unknown_items() -> None:
+    game, engine, combat, collector, fighter, _goblin = _item_setup(_trinket())
+    misc = engine.resolve(game, combat, _use(fighter.id, "trinket"), collector)
+    assert (misc.valid, misc.error_code) == (False, "invalid_action")
+    assert fighter.inventory.items["trinket"].quantity == 1
+
+    unknown = engine.resolve(game, combat, _use(fighter.id, "ghost-sword"), collector)
+    assert (unknown.valid, unknown.error_code) == (False, "invalid_action")
+
+
+def test_unequip_armor_clears_the_slot_then_rejects_when_bare() -> None:
+    game, engine, combat, collector, fighter, _goblin = _item_setup(_chain_shirt())
+    fighter.equipped_armor = fighter.inventory.items["chain"]
+
+    proposal = GenericActionProposal(
+        actor_id=fighter.id, action_type=ActionType.UNEQUIP_ARMOR
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    assert fighter.equipped_armor is None
+    assert [e.event_type for e in collector.drain()] == ["armor_unequipped"]
+
+    again = engine.resolve(game, combat, proposal, collector)
+    assert (again.valid, again.error_code) == (False, "invalid_action")
+
+
+def test_unequip_armor_is_free_after_the_action_is_spent() -> None:
+    game, engine, combat, collector, fighter, _goblin = _item_setup(_chain_shirt())
+    fighter.equipped_armor = fighter.inventory.items["chain"]
+    combat.economy.action_taken = True
+
+    proposal = GenericActionProposal(
+        actor_id=fighter.id, action_type=ActionType.UNEQUIP_ARMOR
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    assert fighter.equipped_armor is None
+
+
+def test_unequip_armor_joins_the_action_type_table() -> None:
+    assert ActionType.UNEQUIP_ARMOR.value == "unequip_armor"
+    assert ACTION_CATEGORY[ActionType.UNEQUIP_ARMOR] is ActionCategory.FREE
+
+
+def test_heal_and_wake_is_the_engine_wake_up_block() -> None:
+    # The shared helper: healing a 0-hp unconscious fighter pops the dying
+    # tracker and removes unconscious with reason "removed" (R5 semantics).
+    game, engine, combat, collector, fighter, _goblin = _item_setup(_potion())
+    fighter.apply_damage(fighter.hit_points.maximum)
+    fighter.add_condition(ActiveCondition(type=ConditionType.UNCONSCIOUS))
+    combat.dying[fighter.id] = DeathSaveTracker()
+
+    hp_before, hp_after = heal_and_wake(fighter, combat, collector, 6)
+
+    assert (hp_before, hp_after) == (0, 6)
+    assert fighter.id not in combat.dying
+    assert not fighter.has_condition(ConditionType.UNCONSCIOUS)
+    types = [e.event_type for e in collector.drain()]
+    assert "healing_applied" in types
+    removed = [e for e in collector.events if e.event_type == "condition_removed"]
+    assert removed
+    assert removed[0].payload["reason"] == "removed"

@@ -28,6 +28,7 @@ class ActionType(StrEnum):
     GRAPPLE = "grapple"
     SHOVE = "shove"
     ESCAPE = "escape"
+    UNEQUIP_ARMOR = "unequip_armor"
 
 
 class ActionCategory(StrEnum):
@@ -55,6 +56,7 @@ ACTION_CATEGORY: dict[ActionType, ActionCategory] = {
     ActionType.GRAPPLE: ActionCategory.ACTION,
     ActionType.SHOVE: ActionCategory.ACTION,
     ActionType.ESCAPE: ActionCategory.ACTION,
+    ActionType.UNEQUIP_ARMOR: ActionCategory.FREE,
 }
 
 
