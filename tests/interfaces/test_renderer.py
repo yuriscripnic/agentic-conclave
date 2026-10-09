@@ -231,6 +231,113 @@ def test_r5_events_render_one_line_each() -> None:
         assert line is not None, f"{event_type} must render one line"
 
 
+def test_r6_events_render_one_line_each() -> None:
+    cases: list[tuple[str, dict[str, object]]] = [
+        ("grapple_contested", {"actor_id": "c1", "target_id": "c2"}),
+        (
+            "grapple_resolved",
+            {
+                "actor_id": "c1",
+                "target_id": "c2",
+                "a_roll": 14,
+                "a_total": 16,
+                "b_roll": 8,
+                "b_total": 10,
+                "success": True,
+            },
+        ),
+        ("shove_contested", {"actor_id": "c1", "target_id": "c2"}),
+        (
+            "shove_resolved",
+            {
+                "actor_id": "c1",
+                "target_id": "c2",
+                "a_roll": 6,
+                "a_total": 7,
+                "b_roll": 11,
+                "b_total": 13,
+                "success": False,
+            },
+        ),
+        ("escape_contested", {"actor_id": "c1"}),
+        (
+            "escape_resolved",
+            {
+                "actor_id": "c1",
+                "a_roll": 12,
+                "a_total": 14,
+                "b_roll": 9,
+                "b_total": 11,
+                "success": True,
+            },
+        ),
+    ]
+    names = {"c1": "Arin", "c2": "Goblin"}
+    for event_type, payload in cases:
+        line = describe_event(_envelope(event_type, payload), names)
+        assert line is not None, f"{event_type} must render one line"
+
+
+def test_r6_contest_lines_name_both_sides_and_outcome() -> None:
+    contested = describe_event(
+        _envelope("grapple_contested", {"actor_id": "c1", "target_id": "c2"}),
+        {"c1": "Arin", "c2": "Goblin"},
+    )
+    assert contested == "🤼 Arin tries to grapple Goblin..."
+
+    won = describe_event(
+        _envelope(
+            "grapple_resolved",
+            {
+                "actor_id": "c1",
+                "target_id": "c2",
+                "a_roll": 14,
+                "a_total": 16,
+                "b_roll": 8,
+                "b_total": 10,
+                "success": True,
+            },
+        ),
+        {"c1": "Arin", "c2": "Goblin"},
+    )
+    assert won == (
+        "🤼 Arin grapples Goblin: 16 vs 10 — Goblin is grappled (speed 0)."
+    )
+
+    lost = describe_event(
+        _envelope(
+            "shove_resolved",
+            {
+                "actor_id": "c1",
+                "target_id": "c2",
+                "a_roll": 6,
+                "a_total": 7,
+                "b_roll": 11,
+                "b_total": 13,
+                "success": False,
+            },
+        ),
+        {"c1": "Arin", "c2": "Goblin"},
+    )
+    assert lost == "🤼 Arin fails to shove Goblin: 7 vs 13."
+
+    escape = describe_event(
+        _envelope(
+            "escape_resolved",
+            {
+                "actor_id": "c1",
+                "a_roll": 12,
+                "a_total": 14,
+                "b_roll": 9,
+                "b_total": 11,
+                "success": True,
+            },
+        ),
+        {"c1": "Arin"},
+    )
+    assert escape == "🤼 Arin breaks free of the grapple: 14 vs 11."
+
+
 def test_death_save_lines_do_not_claim_a_natural_one_for_automatic_failures() -> None:
     # Final review: `automatic` means damage-at-0, not a rolled natural 1.
     automatic = describe_event(

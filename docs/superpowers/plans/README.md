@@ -47,7 +47,7 @@ mandated by the Implementation Plan document.
 | 16 | `2026-10-08-rules-core-r3-actions.md` | R3 Actions - resolvers and events for the nine inert actions, bonus/reaction members | Complete |
 | 17 | `2026-10-08-rules-core-r4-conditions.md` | R4 Conditions - typed SRD conditions with mechanical effects | Complete |
 | 18 | `2026-10-08-rules-core-r5-life-death.md` | R5 Life & death - dying, death saves, stabilization, healing, rests | Complete |
-| 19 | `<date>-rules-core-r6-skills.md` | R6 Skills & contests - skills, passive scores, grapple/shove | Planned |
+| 19 | `2026-10-08-rules-core-r6-skills-contests.md` | R6 Skills & contests - skills, passive scores, grapple/shove | Complete |
 | 20 | `<date>-rules-core-r7-inventory.md` | R7 Inventory - items, equip, armor to AC, consumables, loot, gold | Planned |
 | 21 | `<date>-rules-core-r8-progression.md` | R8 Progression - XP, level-up, hit dice, ASI, class features | Planned |
 | 22 | `<date>-rules-core-r9-spells.md` | R9 Spellcasting - slots, casting, AoE templates, concentration | Planned |

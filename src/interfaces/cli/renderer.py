@@ -245,6 +245,41 @@ def describe_event(
             name_by_id.get(str(cid), str(cid)) for cid in payload["character_ids"]
         )
         return f"🌙 Long rest completed — recovered: {rested}."
+    # R6 contest events: one line each; unknown events stay silent.
+    if envelope.event_type == "grapple_contested":
+        actor = name_by_id.get(str(payload["actor_id"]), str(payload["actor_id"]))
+        target = name_by_id.get(str(payload["target_id"]), str(payload["target_id"]))
+        return f"🤼 {actor} tries to grapple {target}..."
+    if envelope.event_type == "shove_contested":
+        actor = name_by_id.get(str(payload["actor_id"]), str(payload["actor_id"]))
+        target = name_by_id.get(str(payload["target_id"]), str(payload["target_id"]))
+        return f"🤼 {actor} tries to shove {target}..."
+    if envelope.event_type == "escape_contested":
+        return f"🤼 {_name(payload, name_by_id, 'actor_id')} tries to break free..."
+    if envelope.event_type in ("grapple_resolved", "shove_resolved"):
+        actor = name_by_id.get(str(payload["actor_id"]), str(payload["actor_id"]))
+        target = name_by_id.get(str(payload["target_id"]), str(payload["target_id"]))
+        verb = "grapple" if envelope.event_type == "grapple_resolved" else "shove"
+        if payload["success"]:
+            outcome = (
+                f"{target} is grappled (speed 0)."
+                if verb == "grapple"
+                else f"{target} is knocked prone."
+            )
+            return (
+                f"🤼 {actor} {verb}s {target}:"
+                f" {payload['a_total']} vs {payload['b_total']} — {outcome}"
+            )
+        return (
+            f"🤼 {actor} fails to {verb} {target}:"
+            f" {payload['a_total']} vs {payload['b_total']}."
+        )
+    if envelope.event_type == "escape_resolved":
+        name = _name(payload, name_by_id, "actor_id")
+        detail = f": {payload['a_total']} vs {payload['b_total']}"
+        if payload["success"]:
+            return f"🤼 {name} breaks free of the grapple{detail}."
+        return f"🤼 {name} fails to break free{detail}."
     # initiative_rolled / game_* / turn_* / attack_requested events stay silent
     return None
 
