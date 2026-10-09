@@ -189,6 +189,48 @@ def test_r3_events_render_one_line_each() -> None:
         assert line is not None, f"{event_type} must render one line"
 
 
+def test_r5_events_render_one_line_each() -> None:
+    cases: list[tuple[str, dict[str, object]]] = [
+        ("dropped_unconscious", {"character_id": "c1"}),
+        ("death_save_failed", {"character_id": "c1", "automatic": False}),
+        ("death_save_failed", {"character_id": "c1", "automatic": True}),
+        (
+            "death_save_resolved",
+            {"character_id": "c1", "roll": 12, "success": True},
+        ),
+        (
+            "death_save_resolved",
+            {"character_id": "c1", "roll": 8, "success": False},
+        ),
+        (
+            "death_save_resolved",
+            {"character_id": "c1", "roll": 10, "success": None},
+        ),
+        ("stabilized", {"character_id": "c1"}),
+        ("stabilize_requested", {"actor_id": "c1", "target_id": "c2"}),
+        (
+            "stabilize_resolved",
+            {
+                "actor_id": "c1",
+                "target_id": "c2",
+                "roll": 9,
+                "modifier": 1,
+                "total": 10,
+                "success": True,
+            },
+        ),
+        ("healing_applied", {"character_id": "c1", "amount": 4, "hp_before": 0, "hp_after": 4}),
+        (
+            "long_rest_completed",
+            {"character_ids": ["c1", "c2"]},
+        ),
+    ]
+    names = {"c1": "Arin", "c2": "Goblin"}
+    for event_type, payload in cases:
+        line = describe_event(_envelope(event_type, payload), names)
+        assert line is not None, f"{event_type} must render one line"
+
+
 def test_describe_dodge_and_readied_action_lines() -> None:
     dodge = describe_event(
         _envelope("dodge_resolved", {"character_id": "c1"}), {"c1": "Arin"}

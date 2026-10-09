@@ -200,6 +200,52 @@ def describe_event(
     if envelope.event_type == "item_used":
         actor = name_by_id.get(str(payload["actor_id"]), str(payload["actor_id"]))
         return f"🎒 {actor} uses {payload['item_id']}."
+    # R5 life & death events: one line each; unknown events stay silent.
+    if envelope.event_type == "dropped_unconscious":
+        return (
+            f"💫 {_name(payload, name_by_id, 'character_id')}"
+            f" drops unconscious at 0 hp."
+        )
+    if envelope.event_type == "death_save_failed":
+        name = _name(payload, name_by_id, "character_id")
+        detail = " (rolled a natural 1)" if payload["automatic"] else ""
+        return f"☠ {name} fails a death saving throw{detail}."
+    if envelope.event_type == "death_save_resolved":
+        name = _name(payload, name_by_id, "character_id")
+        outcome = "success" if payload["success"] else "failure"
+        return (
+            f"💀 {name} death saving throw: {payload['roll']} — {outcome}."
+            if payload["success"] is not None
+            else f"💀 {name} death saving throw: {payload['roll']} — no change."
+        )
+    if envelope.event_type == "stabilized":
+        return (
+            f"🩹 {_name(payload, name_by_id, 'character_id')} is stabilized"
+            f" (still unconscious at 0 hp)."
+        )
+    if envelope.event_type == "stabilize_requested":
+        actor = name_by_id.get(str(payload["actor_id"]), str(payload["actor_id"]))
+        target = name_by_id.get(str(payload["target_id"]), str(payload["target_id"]))
+        return f"🩺 {actor} tries to stabilize {target}..."
+    if envelope.event_type == "stabilize_resolved":
+        actor = name_by_id.get(str(payload["actor_id"]), str(payload["actor_id"]))
+        target = name_by_id.get(str(payload["target_id"]), str(payload["target_id"]))
+        outcome = "succeeds" if payload["success"] else "fails"
+        return (
+            f"🩺 {actor} stabilize attempt on {target}: d20 {payload['roll']}"
+            f" +{payload['modifier']} = {payload['total']} — {outcome}."
+        )
+    if envelope.event_type == "healing_applied":
+        name = _name(payload, name_by_id, "character_id")
+        return (
+            f"✨ {name} regains {payload['amount']} hp"
+            f" ({payload['hp_before']} → {payload['hp_after']})"
+        )
+    if envelope.event_type == "long_rest_completed":
+        rested = ", ".join(
+            name_by_id.get(str(cid), str(cid)) for cid in payload["character_ids"]
+        )
+        return f"🌙 Long rest completed — recovered: {rested}."
     # initiative_rolled / game_* / turn_* / attack_requested events stay silent
     return None
 
