@@ -199,7 +199,17 @@ def describe_event(
         )
     if envelope.event_type == "item_used":
         actor = name_by_id.get(str(payload["actor_id"]), str(payload["actor_id"]))
+        detail = str(payload.get("detail", ""))
+        verb = {"consumed": "consumes", "equipped": "equips"}.get(detail)
+        if verb is not None:
+            return f"🎒 {actor} {verb} {payload['item_id']}."
         return f"🎒 {actor} uses {payload['item_id']}."
+    # R7 inventory events: one line each; unknown events stay silent.
+    if envelope.event_type == "item_gained":
+        name = _name(payload, name_by_id, "character_id")
+        return f"🎒 {name} gains {payload['item_id']} ×{payload['quantity']}."
+    if envelope.event_type == "armor_unequipped":
+        return f"🧥 {_name(payload, name_by_id, 'character_id')} doffs their armor."
     # R5 life & death events: one line each; unknown events stay silent.
     if envelope.event_type == "dropped_unconscious":
         return (

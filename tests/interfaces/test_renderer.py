@@ -485,3 +485,52 @@ def test_battle_map_renders_walls_and_occupants() -> None:
     assert "#" in out, "the wall must render"
     assert "@" in out, "the party member must render"
     assert "G" in out, "the enemy renders as the first letter of its name"
+
+
+def test_r7_events_render_one_line_each() -> None:
+    names = {"c1": "Arin", "c2": "Goblin"}
+    gained = describe_event(
+        _envelope(
+            "item_gained", {"character_id": "c1", "item_id": "potion", "quantity": 2}
+        ),
+        names,
+    )
+    assert gained == "🎒 Arin gains potion ×2."
+    consumed = describe_event(
+        _envelope(
+            "item_used",
+            {"actor_id": "c1", "item_id": "potion", "detail": "consumed"},
+        ),
+        names,
+    )
+    assert consumed == "🎒 Arin consumes potion."
+    equipped = describe_event(
+        _envelope(
+            "item_used",
+            {"actor_id": "c1", "item_id": "longsword", "detail": "equipped"},
+        ),
+        names,
+    )
+    assert equipped == "🎒 Arin equips longsword."
+    bare = describe_event(
+        _envelope("item_used", {"actor_id": "c1", "item_id": "longsword"}),
+        names,
+    )
+    assert bare == "🎒 Arin uses longsword."
+    doffed = describe_event(
+        _envelope("armor_unequipped", {"character_id": "c1"}), names
+    )
+    assert doffed == "🧥 Arin doffs their armor."
+
+
+def test_r7_events_render_one_line_each_non_none() -> None:
+    cases: list[tuple[str, dict[str, object]]] = [
+        ("item_gained", {"character_id": "c1", "item_id": "potion", "quantity": 1}),
+        ("item_used", {"actor_id": "c1", "item_id": "potion", "detail": "consumed"}),
+        ("item_used", {"actor_id": "c1", "item_id": "longsword"}),
+        ("armor_unequipped", {"character_id": "c1"}),
+    ]
+    names = {"c1": "Arin", "c2": "Goblin"}
+    for event_type, payload in cases:
+        line = describe_event(_envelope(event_type, payload), names)
+        assert line is not None, f"{event_type} must render one line"
