@@ -233,6 +233,28 @@ class GameService:
         if combat is None:
             raise CombatNotActiveError("no active combat for this game")
 
+        # R5: a dying (or stabilized — 0 hp, not dead) active actor proposes
+        # nothing; their turn auto-passes, rolling the death save at its end.
+        if self._active_actor_is_down(game, combat, command.actor_id):
+            collector = self._collector(game)
+            engine = self._engine(game)
+            if combat.status is CombatStatus.ACTIVE:
+                engine.advance_turn(game, combat, collector)
+                self._run_enemy_chain(game, combat, engine, collector)
+            game_over = combat.status is CombatStatus.ENDED
+            if game_over:
+                game.mark_ended()
+            events = self._persist(game)
+            return TurnReport(
+                game_id=str(command.game_id),
+                accepted=True,
+                error_code="",
+                reason="",
+                events=events,
+                view=self.get_view(command.game_id),
+                game_over=game_over,
+            )
+
         proposal = self._proposal_from(command)
         collector = self._collector(game)
         engine = self._engine(game)
@@ -296,6 +318,34 @@ class GameService:
             trigger=command.trigger,
         )
 
+    def active_actor_is_down(self, game_id: GameId) -> bool:
+        """True when the active actor is at 0 hp and not dead (R5).
+
+        Dying (tracker in ``combat.dying``) or stabilized (unconscious, no
+        tracker): neither can propose an action, so their turn auto-passes.
+        """
+        combat = self._combats.get(game_id)
+        if combat is None:
+            return False
+        return self._active_actor_is_down(
+            self._game(game_id), combat, combat.active_actor()
+        )
+
+    def _active_actor_is_down(
+        self, game: Game, combat: Combat, actor_id: CharacterId
+    ) -> bool:
+        """True when the SUBMITTED actor is the active one, at 0 hp, not dead.
+
+        Covers the dying (tracker in ``combat.dying``) and the stabilized
+        (unconscious, tracker gone) — neither can propose an action.
+        """
+        if combat.status is not CombatStatus.ACTIVE:
+            return False
+        if actor_id != combat.active_actor():
+            return False
+        actor = game.characters[actor_id]
+        return actor.hit_points.is_defeated and not actor.is_dead()
+
     def _run_enemy_chain(
         self,
         game: Game,
@@ -309,10 +359,23 @@ class GameService:
             and game.side_of(combat.active_actor()) == "enemies"
         ):
             actor_id = combat.active_actor()
-            proposal = SimpleMeleeEnemyPolicy().decide(game, actor_id)
-            engine.resolve(game, combat, proposal, collector)
-            if combat.status is CombatStatus.ACTIVE:
+            actor = game.characters[actor_id]
+            if actor.hit_points.is_defeated and not actor.is_dead():
+                # A downed (dying/stabilized) enemy proposes nothing; their
+                # turn auto-passes (the death save rolls at its end).
                 engine.advance_turn(game, combat, collector)
+            else:
+                if any(
+                    not game.characters[opponent].is_defeated()
+                    for opponent in game.opponents_of(actor_id)
+                ):
+                    proposal = SimpleMeleeEnemyPolicy().decide(game, actor_id)
+                    engine.resolve(game, combat, proposal, collector)
+                # else: nothing living to attack — the turn passes instead of
+                # raising, so a fight whose every party member is down ends
+                # through death saves instead of hanging the CLI (R5).
+                if combat.status is CombatStatus.ACTIVE:
+                    engine.advance_turn(game, combat, collector)
             guard += 1
             if guard > MAX_ENEMY_CHAIN_TURNS:
                 raise AgentDecisionFailedError("enemy turn chain did not terminate")
@@ -345,14 +408,15 @@ class GameService:
             game_over=game_over,
         )
 
-    def yield_turn(self, game_id: GameId) -> None:
+    def yield_turn(self, game_id: GameId) -> TurnReport:
         """End the active actor's turn without an action.
 
         A rejected proposal does not advance the turn (CLAUDE.md §28 keeps the
         game waiting for a legal action from the human), so the agent fallback
         — whose every attempt the engine rejected — ends the turn itself: with
         static positions an agent left waiting on its own rejected proposals
-        would deadlock the fight until R3 movement exists.
+        would deadlock the fight until R3 movement exists. R5 also routes the
+        dying human actor's auto-pass through here.
         """
         game = self._game(game_id)
         combat = self._combats.get(game_id)
@@ -366,7 +430,16 @@ class GameService:
         game_over = combat.status is CombatStatus.ENDED
         if game_over:
             game.mark_ended()
-        self._persist(game)
+        events = self._persist(game)
+        return TurnReport(
+            game_id=str(game_id),
+            accepted=True,
+            error_code="",
+            reason="",
+            events=events,
+            view=self.get_view(game_id),
+            game_over=game_over,
+        )
 
     # -- travel / scenes ---------------------------------------------------
 

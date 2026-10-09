@@ -41,19 +41,21 @@ def test_main_quit_leaves_a_created_game() -> None:
     assert "Party" in buffer.getvalue()
 
 
-def test_main_full_fight_massively_defeats_the_scout() -> None:
-    # R5 Task 4: a scout hit for damage >= its 7 hp maximum dies outright
-    # (massive damage), so the auto-crit-on-a-dropped-foe stall of Task 3 is
-    # gone: the scout is defeated before it can ever be merely dropped, and
-    # the fight goes on while the skulker and the orc still stand.
+def test_main_full_fight_reaches_a_winner() -> None:
+    # R5 Task 5: death saves resolve the Task 3 drop stall, so the scripted
+    # fight runs to a winner again (restored from before Task 3).
     console, buffer = _console()
-    lines = ["attack goblin scout"] * 6 + ["/quit"]
+    lines = (
+        ["attack goblin scout"] * 30
+        + ["attack goblin skulker"] * 30
+        + ["attack orc brute"] * 60
+    )
     code = main(argv=[], console=console, input_fn=_scripted(*lines))
     assert code == 0
     output = buffer.getvalue()
+    assert "wins the combat" in output
     assert "Goblin Scout is defeated!" in output
     assert "0/7" in output  # the dead scout renders at 0 hp
-    assert "wins the combat" not in output
 
 
 def test_build_service_postgres_requires_database_url(monkeypatch) -> None:
@@ -82,14 +84,15 @@ def test_build_service_rejects_unknown_backend() -> None:
 def test_main_agent_fake_plays_a_full_fight(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("DATABASE_URL", raising=False)
     console, buffer = _console()
-    # R5 interim (Task 3): the fight stalls once every foe is dropped (dying,
-    # not dead), so the script quits deliberately; a winner becomes reachable
-    # again in Task 4/5. The agents' chatter lines are the point here.
+    # R5 Task 5: death saves resolve the drop stall, so the fight reaches a
+    # winner again (win assertion restored from before Task 3).
     code = main(
         argv=["--agent", "fake"],
         console=console,
         input_fn=_scripted(
-            *(["attack goblin scout"] * 2 + ["attack orc brute"] * 4 + ["/quit"])
+            *(["attack goblin scout"] * 30
+              + ["attack goblin skulker"] * 30
+              + ["attack orc brute"] * 60)
         ),
     )
     assert code == 0
@@ -97,24 +100,24 @@ def test_main_agent_fake_plays_a_full_fight(monkeypatch: pytest.MonkeyPatch) -> 
     assert "Brix, Mira, Sera join the party" in output
     assert "AI-controlled" in output
     assert "says:" in output
+    assert "wins the combat" in output
 
 
 def test_main_agent_fake_agent_takes_a_turn(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("DATABASE_URL", raising=False)
     for seed in range(1, 60):
         console, buffer = _console()
-        # R5 interim (Task 3): the fight stalls once every foe is dropped, so
-        # the script quits deliberately; the agent-chatter assertion is the
-        # point (a winner becomes reachable again in Task 4/5).
+        # R5 Task 5: the win assertion is restored (death saves end fights).
         code = main(
             argv=["--agent", "fake", "--seed", str(seed)],
             console=console,
-            input_fn=_scripted(*(["attack orc brute"] * 4 + ["/quit"])),
+            input_fn=_scripted(*(["attack orc brute"] * 60)),
         )
         assert code == 0
         output = buffer.getvalue()
         if "says:" in output:
             assert "Brix, Mira, Sera join the party" in output
+            assert "wins the combat" in output
             assert "AI-controlled" in output
             return
     pytest.fail("no seed in 1..59 gave the agent a turn before the fight ended")
@@ -163,20 +166,20 @@ def test_main_help_text_lists_the_r3_verbs(monkeypatch: pytest.MonkeyPatch) -> N
 def test_main_dodge_verb_reaches_the_engine(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("DATABASE_URL", raising=False)
     console, buffer = _console()
-    # Lines: one dodge (accepted — the seed-42 human acts first), then a few
-    # attacks. R5 interim (Task 3): the fight stalls once every foe is
-    # dropped (dying, not dead), so the script quits deliberately; a winner
-    # becomes reachable again in Task 4/5.
+    # Lines: one dodge (accepted — the seed-42 human acts first), then the
+    # proven seed-42 attack plan to finish the fight (R5 Task 5 restored the
+    # winner path; the win assertion is back).
     lines = (
         ["dodge"]
-        + ["attack goblin scout"] * 5
-        + ["/quit"]
+        + ["attack goblin scout"] * 30
+        + ["attack goblin skulker"] * 30
+        + ["attack orc brute"] * 60
     )
     code = main(argv=[], console=console, input_fn=_scripted(*lines))
     assert code == 0
     output = buffer.getvalue()
+    assert "wins the combat" in output
     assert "defensive stance" in output  # the dodge really reached the engine
-    assert "0/7" in output  # the dropped scout renders at 0 hp
 
 
 def test_main_all_enemy_names_resolve(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -268,19 +271,18 @@ def test_main_end_of_session_summary_precedes_thanks(
 ) -> None:
     monkeypatch.delenv("DATABASE_URL", raising=False)
     console, buffer = _console()
-    # R5 interim (Task 3): the fight stalls once every foe is dropped, so the
-    # script quits deliberately; the /quit session summary is the point.
+    # R5 Task 5: the fight reaches a winner again, so the game-ended path
+    # prints "Thanks for playing!" after the /quit-style session summary
+    # (assertion restored from before Task 3).
     lines = (
-        ["attack goblin scout"] * 6
-        + ["/quit"]
+        ["attack goblin scout"] * 30
+        + ["attack goblin skulker"] * 30
+        + ["attack orc brute"] * 60
     )
     code = main(argv=["--gm", "fake"], console=console, input_fn=_scripted(*lines))
     assert code == 0
     output = buffer.getvalue()
-    # R5 interim (Task 3): the game cannot reach "ended" through attacks, so
-    # the thanks line never prints; the /quit session summary is the point
-    # until Task 4/5 restores the winner path.
-    assert "LLM telemetry" in output
+    assert output.index("LLM telemetry") < output.index("Thanks for playing!")
 
 
 def test_main_debug_emits_parseable_telemetry_lines(

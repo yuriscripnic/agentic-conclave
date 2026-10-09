@@ -1306,6 +1306,6 @@ def test_third_accumulated_failure_kills_the_dying_target() -> None:
     ]
     assert len(removals) == 1
     assert removals[0].payload["condition_type"] == "unconscious"
-    assert combat.dying[enemy_id].failures == 3  # the tracker stays (Task 5)
+    assert combat.dying.get(enemy_id) is None  # the dead leave the map (Task 5)
     assert not target.has_condition(ConditionType.UNCONSCIOUS)
     assert target.is_dead()

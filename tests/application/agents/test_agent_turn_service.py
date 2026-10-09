@@ -493,10 +493,15 @@ def test_full_four_agent_fight_completes() -> None:
 
     def _decision() -> dict[str, str]:
         view = game_service.get_view(game_id)
-        # A dropped (dying) foe is a legal target under R5; fall back to the
-        # first foe when every foe is already down.
+        # A down-but-unconscious foe (dying or stabilized) is a legal target
+        # under R5; fall back to the first foe when none is attackable (the
+        # rejected proposal makes the agent fallback yield the turn).
         target = next(
-            (enemy for enemy in view.enemies if not enemy.is_defeated),
+            (
+                enemy
+                for enemy in view.enemies
+                if enemy.hp_current > 0 or "unconscious" in enemy.conditions
+            ),
             view.enemies[0],
         )
         return {
@@ -519,24 +524,25 @@ def test_full_four_agent_fight_completes() -> None:
         active = view.combat.active_actor_id if view.combat else None
         if active is None:
             break
-        # R5 interim (Task 3): dropped foes are dying, not dead, so attacks
-        # alone cannot end the fight until death saves land (Task 4/5). Once
-        # every foe is down, seed the trackers so the next turn ends it.
-        if all(enemy.is_defeated for enemy in view.enemies):
-            combat = game_service._combats[game_id]
-            for tracker in combat.dying.values():
-                tracker.failures = 3
+        # R5 Task 5: foes die through death saves now (no tracker seeding).
+        # The human actor strikes the first attackable foe; when none is
+        # attackable (every foe dead but the fight somehow live) they yield.
         if active in agent_ids:
             service.take_turn(game_id, CharacterId(active))
         elif any(member.id == active for member in view.enemies):
             game_service.run_active_enemy_turns(game_id)
         else:
-            # A dropped (dying) foe is a legal target under R5; fall back to
-            # the first foe when every foe is already down.
             target = next(
-                (enemy for enemy in view.enemies if not enemy.is_defeated),
-                view.enemies[0],
+                (
+                    enemy
+                    for enemy in view.enemies
+                    if enemy.hp_current > 0 or "unconscious" in enemy.conditions
+                ),
+                None,
             )
+            if target is None:
+                game_service.yield_turn(game_id)
+                continue
             game_service.submit_action(
                 SubmitActionCommand(
                     game_id=game_id,

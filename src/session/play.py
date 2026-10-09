@@ -125,6 +125,11 @@ def advance(session: GameSession) -> PendingTurn | None:
         report = service.run_active_enemy_turns(session.game_id)
         gm_result = _gm_react(session, report, correlation_id=new_correlation_id())
         return PendingTurn(kind="enemy", turn_report=report, gm_result=gm_result)
+    if service.active_actor_is_down(session.game_id):
+        # R5: a downed (dying or stabilized) human actor proposes nothing —
+        # the turn auto-passes, rolling the death save at its end.
+        report = service.yield_turn(session.game_id)
+        return PendingTurn(kind="dying", turn_report=report)
     if session.turn_service is not None and session.turn_service.is_agent_controlled(
         CharacterId(actor)
     ):

@@ -117,7 +117,7 @@ def _run_once(
         view = session.game_service.get_view(session.game_id)
         if view.status == "ended":
             continue  # later steps are skipped once the fight is decided
-        outcome = apply_input(session, step)
+        outcome = apply_input(session, _resolve_step(session, step))
         if outcome.turn_report is not None:
             turn_reports.append(outcome.turn_report)
     _drain(session, turn_reports)
@@ -147,6 +147,23 @@ def _run_once(
         ),
         duration_ms=duration_ms,
     )
+
+
+def _resolve_step(session: GameSession, step: str) -> str:
+    """Resolve the adaptive ``attack any`` strike to a concrete foe (R5).
+
+    Under R5 foes die mid-fight, so a strike hardcoded at one name goes
+    stale: once that foe is dead the strike rejects and poisons the
+    no-rejections ground truth. ``attack any`` picks the first foe that is
+    still attackable — standing, or down but unconscious (dying/stable).
+    """
+    if step != "attack any":
+        return step
+    view = session.game_service.get_view(session.game_id)
+    for enemy in view.enemies:
+        if enemy.hp_current > 0 or "unconscious" in enemy.conditions:
+            return f"attack {enemy.name}"
+    return step  # nothing attackable: apply_input reports honestly
 
 
 def _drain(session: GameSession, turn_reports: list[TurnReport]) -> None:

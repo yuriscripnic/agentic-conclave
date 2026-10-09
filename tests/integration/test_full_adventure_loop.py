@@ -95,25 +95,23 @@ def test_full_adventure_talk_travel_combat_talk() -> None:
         combat = view.combat
         if combat is None or combat.status != "active":
             break
-        # R5 interim (Task 3): dropped foes are dying, not dead, so attacks
-        # alone cannot end the fight until death saves land (Task 4/5). Once
-        # every foe is down, seed their trackers so the next turn ends it.
-        if all(enemy.is_defeated for enemy in view.enemies):
-            game_combat = session.game_service._combats[session.game_id]
-            for tracker in game_combat.dying.values():
-                tracker.failures = 3
+        # R5 Task 5: foes die through death saves now (no tracker seeding).
+        # Target the nearest foe the hero can actually reach and attack: standing,
+        # or down but unconscious (dying/stabilized — both legal targets).
         if advance(session) is not None:
             continue
         hero_id = combat.active_actor_id
         assert hero_id is not None
         positions = combat.map.positions if combat.map else {}
         hero_square = positions.get(hero_id)
-        # A dropped (dying) foe stays a legal target under R5.
-        standing = [e for e in view.enemies if not e.is_defeated]
+        attackable = [
+            e for e in view.enemies
+            if e.hp_current > 0 or "unconscious" in e.conditions
+        ]
         target = next(
             (
                 e.id
-                for e in (standing or view.enemies)
+                for e in attackable
                 if hero_square is not None
                 and (sq := positions.get(e.id)) is not None
                 and distance_ft(Square(*hero_square), Square(*sq)) <= 5

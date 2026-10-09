@@ -221,3 +221,35 @@ def test_attack_outside_combat_reports_feedback(tmp_path) -> None:
 
     assert outcome.kind == "error"
     assert "combat" in (outcome.error or "").lower()
+
+
+def test_advance_auto_passes_a_dying_human_actor() -> None:
+    # R5 task 5: when the human's character is dying, advance() hands the
+    # turn over itself — the death save rolls at the turn's end — instead of
+    # waiting for input the unconscious human cannot give.
+    from domain.combat.state import DeathSaveTracker
+    from domain.common.ids import CharacterId
+    from domain.rules.conditions import ActiveCondition, ConditionType
+
+    session = open_session(SessionConfig(seed=42))
+    _drain(session)
+    service = session.game_service
+    game_id = session.game_id
+    view = service.get_view(game_id)
+    combat = service._combats[game_id]
+    actor_id = CharacterId(view.combat.active_actor_id)
+    actor = service._game(game_id).characters[actor_id]
+    actor.apply_damage(actor.hit_points.current)
+    actor.add_condition(ActiveCondition(type=ConditionType.UNCONSCIOUS))
+    combat.dying[actor_id] = DeathSaveTracker()
+    combat.turn_index = [
+        i for i, e in enumerate(combat.entries) if e.character_id == actor_id
+    ][0]
+
+    pending = advance(session)
+
+    assert pending is not None
+    assert pending.kind == "dying"
+    assert pending.turn_report is not None
+    types = [e.event_type for e in pending.turn_report.events]
+    assert "death_save_resolved" in types

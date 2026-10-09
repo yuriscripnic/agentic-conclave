@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from domain.character.character import Character
-from domain.combat.state import DeathSaveTracker
+from domain.combat.state import Combat, DeathSaveTracker
 from domain.events.collector import EventCollector
 from domain.events.events import (
     ActionRejected,
@@ -59,14 +59,21 @@ class AttackResolver:
             )
         target = game.characters.get(proposal.target_id)
         dying = target is not None and target.id in combat.dying
+        stable = (
+            target is not None
+            and target.has_condition(ConditionType.UNCONSCIOUS)
+        )
         if (
             target is None
             or target.id == actor.id
-            or (target.is_defeated() and not dying)
+            or target.is_dead()
+            or (target.is_defeated() and not dying and not stable)
         ):
-            # A dropped (dying) combatant is unconscious, not gone: it can
-            # still be attacked (R5). A 0-hp target outside combat.dying was
-            # defeated off the drop path and is out of the fight.
+            # A dropped (dying) combatant and a stabilized one (0 hp, still
+            # unconscious, tracker gone) are unconscious, not gone: both can
+            # still be attacked (R5). A 0-hp target without the unconscious
+            # condition was defeated off the drop path and is out of the
+            # fight, and so is a corpse (the death path empties its tracker).
             return ValidationResult.reject("invalid target", "invalid_target")
         if game.side_of(target.id) == game.side_of(actor.id):
             return ValidationResult.reject(
@@ -263,34 +270,49 @@ class AttackResolver:
         # and damage to an already-0-hp target is automatic death-save
         # failures (two on a critical).
         if damage >= target.hit_points.maximum:
-            self._confirm_death(target, collector)
+            self._confirm_death(target, combat, collector)
         elif target.hit_points.current == 0:
             if target.id in combat.dying:
                 tracker = combat.dying[target.id]
+                automatic = True
+            elif target.has_condition(ConditionType.UNCONSCIOUS):
+                # A stabilized creature damaged at 0 hp re-enters dying (R5):
+                # a fresh tracker, then the automatic failure below.
+                tracker = DeathSaveTracker()
+                combat.dying[target.id] = tracker
+                automatic = True
+            else:
+                target.add_condition(ActiveCondition(type=ConditionType.UNCONSCIOUS))
+                tracker = DeathSaveTracker()
+                combat.dying[target.id] = tracker
+                automatic = False
+                # The drop event records the condition's presence; no separate
+                # ConditionApplied, and no CharacterDefeated for a mere drop.
+                collector.record(DroppedUnconscious(character_id=target.id))
+            if automatic:
                 tracker.failures += 2 if is_critical else 1
                 collector.record(
                     DeathSaveFailed(character_id=target.id, automatic=True)
                 )
                 if tracker.failures >= 3:
-                    self._confirm_death(target, collector)
-            else:
-                target.add_condition(ActiveCondition(type=ConditionType.UNCONSCIOUS))
-                combat.dying[target.id] = DeathSaveTracker()
-                # The drop event records the condition's presence; no separate
-                # ConditionApplied, and no CharacterDefeated for a mere drop.
-                collector.record(DroppedUnconscious(character_id=target.id))
+                    self._confirm_death(target, combat, collector)
         return result
 
     def _confirm_death(
-        self, target: Character, collector: EventCollector
+        self,
+        target: Character,
+        combat: Combat,
+        collector: EventCollector,
     ) -> None:
         """Instant or accumulated death: mark dead, strip unconscious, record.
 
         The unconscious condition is removed with reason "defeated" (the R4
-        removal reason set); the dying tracker entry stays in ``combat.dying``
-        until Task 5 moves dead characters out of it.
+        removal reason set), and the dead character leaves ``combat.dying``:
+        a corpse is out of the fight, so later attacks on it are rejected as
+        ``invalid_target`` instead of re-recording death-save failures.
         """
         target.mark_dead()
+        combat.dying.pop(target.id, None)
         if target.has_condition(ConditionType.UNCONSCIOUS):
             target.remove_condition(ConditionType.UNCONSCIOUS)
             collector.record(

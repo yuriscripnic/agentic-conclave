@@ -12,12 +12,9 @@ def test_get_scenario_returns_goblin_skirmish() -> None:
 
     assert scenario.seed == 42
     assert scenario.repeat_runs == 2
-    # R1 grid: the strikes are range-bound; R2 retune re-searched the seeded
-    # strikes (two scout strikes, then the orc) after weapons became data.
-    assert scenario.steps == (
-        "attack goblin scout",
-        "attack goblin scout",
-    ) + ("attack orc brute",) * 10
+    # R5 retune: foes die mid-fight now, so the strikes are adaptive —
+    # "attack any" resolves to the first still-attackable foe each turn.
+    assert scenario.steps == ("attack any",) * 12
     assert {check.name for check in scenario.checks} == {
         "no-rejections",
         "skirmish-enemies-out",

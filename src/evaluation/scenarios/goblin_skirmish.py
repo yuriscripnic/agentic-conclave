@@ -53,10 +53,11 @@ GOBLIN_SKIRMISH = Scenario(
         "every proposed action must pass rules validation and both goblins fall."
     ),
     seed=42,
-    # R2 retune (seeded dice order changed with ruleset-resolved weapons):
-    # two scout strikes, then orc strikes until the engine ends the combat.
-    steps=("attack goblin scout", "attack goblin scout")
-    + ("attack orc brute",) * 10,
+    # R5 retune: foes now die mid-fight (massive damage, death saves), so a
+    # strike hardcoded at one name goes stale and rejects on the corpse.
+    # The human strikes the first still-attackable foe each turn instead;
+    # the fight runs to a winner through the AI party and the death saves.
+    steps=("attack any",) * 12,
     repeat_runs=2,
     checks=(
         ScenarioCheck(
@@ -68,7 +69,7 @@ GOBLIN_SKIRMISH = Scenario(
             name="skirmish-enemies-out",
             description=(
                 "Goblin Scout and Goblin Skulker are out of the fight in "
-                "every run (dropped or defeated: R5 massive damage kills)"
+                "every run (dropped or defeated: R5 death saves resolve)"
             ),
             evaluate=_skirmish_enemies_out,
         ),

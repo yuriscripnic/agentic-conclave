@@ -89,13 +89,8 @@ def _play(seed: int) -> tuple[GameService, GameId, GameView]:
         assert view.combat is not None
         if view.combat.status == "ended":
             break
-        # R5 interim (Task 3): a dropped foe is dying, not dead, so attacks
-        # alone cannot end the fight until death saves land (Task 4/5). Seed
-        # the tracker's failures so the next turn ends the combat.
-        if next(c for c in view.enemies if c.id == str(goblin_id)).is_defeated:
-            combat = service._combats[game_id]
-            if goblin_id in combat.dying:
-                combat.dying[goblin_id].failures = 3
+        # R5 Task 5: death saves resolve on the dropped foe's own turns, so
+        # attacks plus the passing turns end the fight without any seeding.
         active = view.combat.active_actor_id
         assert active is not None
         if active == str(arin_id):

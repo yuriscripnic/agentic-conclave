@@ -212,8 +212,10 @@ class AgentTurnService:
         if target_id is None:
             # R5: every opponent is dropped (dying, not dead) — no legal attack
             # exists for the fallback. Yield the turn or the fight spins on
-            # this actor (§28); death saves resolve the stall in Task 5.
-            self._game_service.yield_turn(game_id)
+            # this actor (§28); death saves resolve the stall in Task 5. The
+            # yield's own report carries the drained events (a combat_ended
+            # the yield triggered must still reach the renderer).
+            yielded = self._game_service.yield_turn(game_id)
             detail = (
                 "; ".join(rejection_reasons) if rejection_reasons else "no model decision"
             )
@@ -232,9 +234,9 @@ class AgentTurnService:
                     accepted=False,
                     error_code="action_unavailable",
                     reason="no living opponent to attack",
-                    events=[],
-                    view=self._game_service.get_view(game_id),
-                    game_over=False,
+                    events=yielded.events,
+                    view=yielded.view,
+                    game_over=yielded.game_over,
                 ),
                 party_message=None,
                 memory_retrieved=len(memories),
@@ -251,7 +253,18 @@ class AgentTurnService:
         if not turn_report.accepted:
             # The fallback's only action was rejected too (e.g. out of reach on
             # the grid): yield the turn or the fight spins on this actor (§28).
-            self._game_service.yield_turn(game_id)
+            # The yield's events (a combat_ended it triggered) must still reach
+            # the renderer, so they merge into the returned report.
+            yielded = self._game_service.yield_turn(game_id)
+            turn_report = TurnReport(
+                game_id=turn_report.game_id,
+                accepted=False,
+                error_code=turn_report.error_code,
+                reason=turn_report.reason,
+                events=(*turn_report.events, *yielded.events),
+                view=yielded.view,
+                game_over=yielded.game_over,
+            )
         self._record_memories(
             game_id, perception, turn_report, None, invocations, correlation_id
         )

@@ -4,19 +4,22 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from domain.combat.state import Combat, CombatStatus, roll_initiative
 from domain.character.character import Character
+from domain.combat.state import Combat, CombatStatus, roll_initiative
 from domain.common.errors import ValidationError
 from domain.common.ids import CharacterId
 from domain.events.collector import EventCollector
 from domain.events.events import (
+    CharacterDefeated,
     CombatEnded,
     CombatStarted,
     ConditionApplied,
     ConditionRemoved,
+    DeathSaveResolved,
     InitiativeRolled,
     RecoverySaveRequested,
     RecoverySaveResolved,
+    Stabilized,
     TurnEnded,
     TurnStarted,
 )
@@ -36,17 +39,17 @@ from domain.rules.actions import (
     UseItemResolver,
     ValidationResult,
 )
-from domain.rules.conditions import (
-    ActiveCondition,
-    ConditionType,
-    effects_for,
-)
 from domain.rules.actions.checks_actions import (
     AbilityCheckResolver,
     SavingThrowResolver,
     SearchResolver,
 )
 from domain.rules.checks import CheckResolver
+from domain.rules.conditions import (
+    ActiveCondition,
+    ConditionType,
+    effects_for,
+)
 from domain.rules.dice import DiceRoller
 from domain.space.board import Board, Spawns
 from domain.space.square import Square
@@ -183,30 +186,49 @@ class CombatEngine:
         collector.record(TurnStarted(round_number=combat.round_number, actor_id=first))
         return combat
 
-    def _dead_ids(self, combat: Combat) -> set[CharacterId]:
-        """CharacterIds confirmed dead by failed death saves (R5).
+    def _dead_ids(self, game: Game, combat: Combat) -> set[CharacterId]:
+        """CharacterIds confirmed dead in this fight (R5).
 
-        Dead characters leave ``combat.dying`` in Task 5; until then, the
-        dead set is derived from the trackers that already have 3 failures.
+        Dead characters leave ``combat.dying`` when they die, so the set is
+        both the trackers that already have 3 failures and every character the
+        rules engine marked dead (e.g. killed outright by massive damage).
         """
-        return {
+        dead = {
             cid
             for cid, tracker in combat.dying.items()
             if tracker.failures >= 3
         }
+        for cid, character in game.characters.items():
+            if character.is_dead():
+                dead.add(cid)
+            elif (
+                character.is_defeated()
+                and cid not in combat.dying
+                and not character.has_condition(ConditionType.UNCONSCIOUS)
+            ):
+                # Defeated off the drop path: out of the fight (R5 drop rule).
+                dead.add(cid)
+        return dead
 
     def _side_wiped(
         self, game: Game, combat: Combat, side_ids: Sequence[CharacterId]
     ) -> bool:
         """True when every member of the side is out of the fight (R5).
 
-        A member is out when they are at 0 hp and not dying with failures
-        left: a dropped-but-not-dead member keeps their side alive (Task 3),
-        and a tracker with 3 failures is a confirmed death.
+        A member is out when they are confirmed dead (or defeated off the
+        drop path). A dropped-but-dying member keeps their side alive, and so
+        does a stabilized member: 0 hp, still unconscious, no tracker left —
+        the fight goes on until they die or stand back up.
         """
+        dead = self._dead_ids(game, combat)
         for character_id in side_ids:
-            if not game.characters[character_id].is_defeated():
+            if character_id in dead:
+                continue
+            character = game.characters[character_id]
+            if not character.is_defeated():
                 return False
+            if character.has_condition(ConditionType.UNCONSCIOUS):
+                return False  # dying or stable: still in the fight
             tracker = combat.dying.get(character_id)
             if tracker is not None and tracker.failures < 3:
                 return False
@@ -218,12 +240,18 @@ class CombatEngine:
         if combat.status is not CombatStatus.ACTIVE:
             return
         actor_id = combat.active_actor()
-        self._roll_recovery_saves(game, collector, actor_id)
+        actor = game.characters[actor_id]
+        if actor_id in combat.dying and not actor.is_dead():
+            # A dying actor's turn is their death save (R5): recovery saves
+            # are skipped — dying characters roll death saves only.
+            self._roll_death_save(game, combat, collector, actor_id)
+        else:
+            self._roll_recovery_saves(game, collector, actor_id)
         collector.record(
             TurnEnded(round_number=combat.round_number, actor_id=actor_id)
         )
         # R5: a dropped (0 hp, dying) combatant keeps their side in the fight;
-        # only confirmed deaths (3 failed saves) count toward a wipe.
+        # only confirmed deaths count toward a wipe.
         if self._side_wiped(game, combat, game.enemy_ids):
             self._end(combat, collector, winner_side="party")
             return
@@ -231,12 +259,13 @@ class CombatEngine:
             self._end(combat, collector, winner_side="enemies")
             return
 
+        dead = self._dead_ids(game, combat)
         count = len(combat.entries)
         for step in range(1, count + 1):
             index = (combat.turn_index + step) % count
             candidate = combat.entries[index].character_id
-            if game.characters[candidate].is_defeated():
-                continue
+            if candidate in dead:
+                continue  # the dead are never seated again
             if index <= combat.turn_index:
                 combat.round_number += 1
             combat.turn_index = index
@@ -248,6 +277,86 @@ class CombatEngine:
                 TurnStarted(round_number=combat.round_number, actor_id=candidate)
             )
             return
+
+    def _roll_death_save(
+        self,
+        game: Game,
+        combat: Combat,
+        collector: EventCollector,
+        actor_id: CharacterId,
+    ) -> None:
+        """The dying actor's end-of-turn death saving throw (R5).
+
+        A bare d20, no modifier: nat 20 stands the character up (1 hp, out of
+        dying, unconscious removed), nat 1 counts as two failures, 10+ is a
+        success (three stabilize), 9- is a failure (three kill). ``DeathSaveFailed``
+        is not used here — that event records damage-at-0 automatic failures.
+        """
+        tracker = combat.dying[actor_id]
+        if tracker.failures >= 3:
+            # Already dead on paper (e.g. failures staged by a test): confirm
+            # the death without spending a roll.
+            self._confirm_death(game, combat, collector, actor_id)
+            return
+        natural = self._dice.roll_d20().natural
+        assert natural is not None  # a single-die d20 always yields a natural
+        if natural == 20:
+            collector.record(
+                DeathSaveResolved(
+                    character_id=actor_id, roll=natural, success=None
+                )
+            )
+            actor = game.characters[actor_id]
+            actor.apply_healing(1)
+            del combat.dying[actor_id]
+            actor.remove_condition(ConditionType.UNCONSCIOUS)
+            collector.record(
+                ConditionRemoved(
+                    character_id=actor_id,
+                    condition_type=ConditionType.UNCONSCIOUS.value,
+                    reason="removed",
+                )
+            )
+            return
+        if natural >= 10:
+            tracker.successes += 1
+            collector.record(
+                DeathSaveResolved(
+                    character_id=actor_id, roll=natural, success=True
+                )
+            )
+            if tracker.successes >= 3:
+                del combat.dying[actor_id]
+                collector.record(Stabilized(character_id=actor_id))
+            return
+        tracker.failures += 2 if natural == 1 else 1
+        collector.record(
+            DeathSaveResolved(character_id=actor_id, roll=natural, success=False)
+        )
+        if tracker.failures >= 3:
+            self._confirm_death(game, combat, collector, actor_id)
+
+    def _confirm_death(
+        self,
+        game: Game,
+        combat: Combat,
+        collector: EventCollector,
+        character_id: CharacterId,
+    ) -> None:
+        """Accumulated death: mark dead, leave dying, strip unconscious."""
+        character = game.characters[character_id]
+        character.mark_dead()
+        combat.dying.pop(character_id, None)
+        if character.has_condition(ConditionType.UNCONSCIOUS):
+            character.remove_condition(ConditionType.UNCONSCIOUS)
+            collector.record(
+                ConditionRemoved(
+                    character_id=character_id,
+                    condition_type=ConditionType.UNCONSCIOUS.value,
+                    reason="defeated",
+                )
+            )
+        collector.record(CharacterDefeated(character_id=character_id))
 
     def _roll_recovery_saves(
         self, game: Game, collector: EventCollector, actor_id: CharacterId

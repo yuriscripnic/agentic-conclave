@@ -954,3 +954,325 @@ def test_living_ids_exclude_only_the_dead_set() -> None:
 def test_combat_has_a_dying_map_defaulting_empty() -> None:
     combat = Combat(entries=[], economy=ActionEconomy(movement_budget_ft=30))
     assert combat.dying == {}
+
+
+# --- Death saving throws and the dying turn (R5 task 5) ---------------------
+
+
+def _dying_setup(
+    rolls: list[int],
+) -> tuple[CombatEngine, Game, Combat, EventCollector, CharacterId, CharacterId]:
+    """A fight whose goblin is already dying: 0 hp, unconscious, fresh tracker.
+
+    Rolls: the two initiative d20s, then one d20 per death save (the goblin's
+    turn ends after two advance_turn calls: fighter's turn, then its own).
+    """
+    seed = _seed_with_rolls(rolls)
+    game = _game(_fighter(), _goblin())
+    engine, combat, collector = _start(DiceRoller(seed=seed), game)
+    enemy_id = game.enemy_ids[0]
+    enemy = game.characters[enemy_id]
+    enemy.apply_damage(enemy.hit_points.current)
+    enemy.add_condition(ActiveCondition(type=ConditionType.UNCONSCIOUS))
+    combat.dying[enemy_id] = DeathSaveTracker()
+    # Put the dying goblin in the active seat so the next advance_turn ends
+    # its turn and rolls its death save.
+    combat.turn_index = [
+        i for i, entry in enumerate(combat.entries) if entry.character_id == enemy_id
+    ][0]
+    return engine, game, combat, collector, game.party_ids[0], enemy_id
+
+
+def test_death_save_success_counts_and_keeps_the_character_dying() -> None:
+    engine, game, combat, collector, _party, enemy_id = _dying_setup([16, 10, 14])
+
+    engine.advance_turn(game, combat, collector)
+
+    tracker = combat.dying[enemy_id]
+    assert tracker.successes == 1
+    assert tracker.failures == 0
+    enemy = game.characters[enemy_id]
+    assert enemy.hit_points.current == 0
+    assert enemy.has_condition(ConditionType.UNCONSCIOUS)
+    assert not enemy.is_dead()
+    resolved = [e for e in collector.events if e.event_type == "death_save_resolved"]
+    assert len(resolved) == 1
+    assert resolved[0].payload == {
+        "character_id": str(enemy_id),
+        "roll": 14,
+        "success": True,
+    }
+
+
+def test_three_death_save_successes_stabilize_and_leave_dying() -> None:
+    engine, game, combat, collector, _party, enemy_id = _dying_setup(
+        [16, 10, 14, 12, 13]
+    )
+    combat.dying[enemy_id].successes = 2  # two successes already banked
+
+    engine.advance_turn(game, combat, collector)
+
+    enemy = game.characters[enemy_id]
+    assert enemy_id not in combat.dying  # the tracker leaves on stabilization
+    assert enemy.hit_points.current == 0
+    assert enemy.has_condition(ConditionType.UNCONSCIOUS)  # still unconscious
+    assert not enemy.is_dead()
+    types = [e.event_type for e in collector.events]
+    assert "stabilized" in types
+    resolved = [e for e in collector.events if e.event_type == "death_save_resolved"]
+    assert resolved[0].payload["success"] is True
+
+
+def test_nat_20_heals_a_hit_point_and_stands_the_dying_character() -> None:
+    engine, game, combat, collector, _party, enemy_id = _dying_setup([16, 10, 20])
+    enemy = game.characters[enemy_id]
+
+    engine.advance_turn(game, combat, collector)
+
+    assert enemy.hit_points.current == 1  # healed back up
+    assert enemy_id not in combat.dying  # the stale tracker is gone (concern b)
+    assert not enemy.has_condition(ConditionType.UNCONSCIOUS)
+    assert not enemy.is_dead()
+    resolved = [e for e in collector.events if e.event_type == "death_save_resolved"]
+    assert resolved[0].payload == {
+        "character_id": str(enemy_id),
+        "roll": 20,
+        "success": None,
+    }
+    removals = [
+        e for e in collector.events
+        if e.event_type == "condition_removed"
+        and e.payload["reason"] == "removed"
+        and e.payload["condition_type"] == "unconscious"
+    ]
+    assert len(removals) == 1
+
+
+def test_nat_1_counts_as_two_failures() -> None:
+    engine, game, combat, collector, _party, enemy_id = _dying_setup([16, 10, 1])
+
+    engine.advance_turn(game, combat, collector)
+
+    assert combat.dying[enemy_id].failures == 2
+    resolved = [e for e in collector.events if e.event_type == "death_save_resolved"]
+    assert resolved[0].payload == {
+        "character_id": str(enemy_id),
+        "roll": 1,
+        "success": False,
+    }
+    assert not game.characters[enemy_id].is_dead()
+    assert "character_defeated" not in [e.event_type for e in collector.events]
+
+
+def test_death_saves_are_unmodified_d20s() -> None:
+    # A dying goblin with a poisoned condition's save spec still rolls a bare
+    # d20: the resolved event carries modifier-free evidence (roll == the
+    # natural, and the goblin's DEX +2 never appears in a total).
+    engine, game, combat, collector, _party, enemy_id = _dying_setup([16, 10, 14])
+    game.characters[enemy_id].add_condition(
+        ActiveCondition(
+            ConditionType.POISONED,
+            save_ability=AbilityType.DEXTERITY,
+            save_dc=2,
+        )
+    )
+
+    engine.advance_turn(game, combat, collector)
+
+    resolved = [e for e in collector.events if e.event_type == "death_save_resolved"]
+    assert resolved[0].payload["roll"] == 14
+    assert "recovery_save_resolved" not in [
+        e.event_type for e in collector.events
+    ]
+
+
+def test_third_death_save_failure_kills_the_character() -> None:
+    engine, game, combat, collector, _party, enemy_id = _dying_setup([16, 10, 3])
+    combat.dying[enemy_id].failures = 2  # two failures already banked
+    enemy = game.characters[enemy_id]
+
+    engine.advance_turn(game, combat, collector)
+
+    assert enemy.is_dead()
+    assert enemy_id not in combat.dying  # dead characters leave the map (concern c)
+    assert not enemy.has_condition(ConditionType.UNCONSCIOUS)
+    types = [e.event_type for e in collector.events]
+    resolved = [e for e in collector.events if e.event_type == "death_save_resolved"]
+    assert resolved[0].payload["success"] is False
+    removals = [
+        e for e in collector.events
+        if e.event_type == "condition_removed"
+        and e.payload["reason"] == "defeated"
+    ]
+    assert len(removals) == 1
+    assert "character_defeated" in types
+
+
+def test_death_save_failure_accumulates_across_rounds() -> None:
+    # Review Focus 1: the tracker survives the round wrap. Two goblin turns,
+    # one failure each, still dying after round 2.
+    engine, game, combat, collector, _party, enemy_id = _dying_setup(
+        [16, 10, 5, 5]
+    )
+
+    engine.advance_turn(game, combat, collector)  # goblin: failure 1
+    engine.advance_turn(game, combat, collector)  # fighter's turn
+    engine.advance_turn(game, combat, collector)  # goblin: failure 2
+
+    assert combat.dying[enemy_id].failures == 2
+    assert not game.characters[enemy_id].is_dead()
+    assert combat.round_number == 3  # one fighter turn between the two saves
+    assert combat.status is CombatStatus.ACTIVE
+
+
+def test_combat_ends_when_a_side_is_dead() -> None:
+    # Review Focus 5: the last standing member of a side dying ends the fight.
+    engine, game, combat, collector, _party, enemy_id = _dying_setup([16, 10, 3])
+    combat.dying[enemy_id].failures = 2
+
+    engine.advance_turn(game, combat, collector)
+
+    assert combat.status is CombatStatus.ENDED
+    ended = [e for e in collector.events if e.event_type == "combat_ended"]
+    assert len(ended) == 1
+    assert ended[0].payload["winner_side"] == "party"
+
+
+def test_combat_continues_while_a_side_has_a_stable_member() -> None:
+    # Carried concern (a): a stabilized member (0 hp, unconscious, no tracker)
+    # must NOT read as side-wiped.
+    engine, game, combat, collector, _party, enemy_id = _dying_setup([16, 10, 12])
+    combat.dying[enemy_id].successes = 2
+
+    engine.advance_turn(game, combat, collector)  # the goblin stabilizes
+
+    assert enemy_id not in combat.dying
+    assert combat.status is CombatStatus.ACTIVE
+    assert "combat_ended" not in [e.event_type for e in collector.events]
+
+
+def test_advance_turn_skips_dead_characters() -> None:
+    # A dead roster member is never seated: with the dead goblin's turn
+    # ending, the next advance must seat the second goblin, not the corpse.
+    game = _game(_fighter(), _goblin(), _goblin("Second"))
+    engine, combat, collector = _start(DiceRoller(seed=1), game)
+    goblin_id = game.enemy_ids[0]
+    game.characters[goblin_id].mark_dead()
+    combat.turn_index = [
+        i for i, e in enumerate(combat.entries) if e.character_id == goblin_id
+    ][0]
+
+    engine.advance_turn(game, combat, collector)
+
+    survivors = [game.party_ids[0], game.enemy_ids[1]]
+    assert combat.active_actor() in survivors
+    started = [
+        e.payload["actor_id"]
+        for e in collector.events
+        if e.event_type == "turn_started"
+    ]
+    assert started[-1] == str(combat.active_actor())
+
+
+def test_a_healed_up_character_who_drops_again_gets_a_fresh_tracker() -> None:
+    # Carried concern (b): after the nat-20 stand-up, a later hit that drops
+    # the character again must record a NEW DroppedUnconscious with a fresh
+    # tracker, not an automatic failure against the stale one. Rolls: the two
+    # initiative d20s, the nat-20 death save, then a 15 (total 20, a hit on
+    # AC 13); the d20s are contiguous because no other dice roll in between.
+    engine, game, combat, collector, party_id, enemy_id = _dying_setup(
+        [16, 10, 20, 15]
+    )
+    enemy = game.characters[enemy_id]
+
+    engine.advance_turn(game, combat, collector)  # nat 20: stands at 1 hp
+    assert enemy_id not in combat.dying
+    assert enemy.hit_points.current == 1
+    # A larger maximum so the follow-up hit drops without being massive.
+    from domain.character.vitals import HitPoints
+
+    enemy.hit_points = HitPoints(current=1, maximum=12)
+
+    engine.resolve(
+        game,
+        combat,
+        AttackProposal(actor_id=party_id, target_id=enemy_id),
+        collector,
+    )
+
+    types = [e.event_type for e in collector.events]
+    assert "dropped_unconscious" in types
+    assert enemy_id in combat.dying  # a fresh tracker exists again
+    assert combat.dying[enemy_id].failures == 0
+    assert "death_save_failed" not in types
+
+
+def test_attacking_a_dead_target_is_rejected() -> None:
+    # Carried concern (c): a corpse is out of the fight — the death path
+    # removes the dead character from combat.dying, so the 0-hp target check
+    # rejects the attack instead of re-recording death-save failures.
+    # Rolls: three initiative d20s, then the dying goblin's death save.
+    seed = _seed_with_rolls([16, 10, 10, 3])
+    game = _game(_fighter(), _goblin(), _goblin("Second"))
+    engine, combat, collector = _start(DiceRoller(seed=seed), game)
+    dying_id = game.enemy_ids[0]
+    dying = game.characters[dying_id]
+    dying.apply_damage(dying.hit_points.current)
+    dying.add_condition(ActiveCondition(type=ConditionType.UNCONSCIOUS))
+    combat.dying[dying_id] = DeathSaveTracker()
+    combat.dying[dying_id].failures = 2
+    combat.turn_index = [
+        i for i, e in enumerate(combat.entries) if e.character_id == dying_id
+    ][0]
+
+    engine.advance_turn(game, combat, collector)  # the goblin dies
+    assert game.characters[dying_id].is_dead()
+    assert combat.status is CombatStatus.ACTIVE  # the second goblin stands
+    engine.advance_turn(game, combat, collector)  # seat the fighter again
+
+    result = engine.resolve(
+        game,
+        combat,
+        AttackProposal(actor_id=game.party_ids[0], target_id=dying_id),
+        collector,
+    )
+
+    assert result.valid is False
+    assert result.error_code == "invalid_target"
+    assert "death_save_failed" not in [e.event_type for e in collector.events]
+
+
+def test_attacking_a_stabilized_target_is_legal_and_reenters_dying() -> None:
+    # A stabilized member (0 hp, unconscious, no tracker) is unconscious, not
+    # gone: a hit on it is legal, records an automatic death-save failure and
+    # re-enters it into dying with a fresh tracker.
+    engine, game, combat, collector, party_id, enemy_id = _dying_setup(
+        [16, 10, 10, 16, 14, 17, 7]
+    )
+    enemy = game.characters[enemy_id]
+
+    engine.advance_turn(game, combat, collector)  # success 1 (14)
+    engine.advance_turn(game, combat, collector)  # fighter's turn
+    engine.advance_turn(game, combat, collector)  # success 2 (12)
+    engine.advance_turn(game, combat, collector)  # fighter's turn
+    engine.advance_turn(game, combat, collector)  # success 3 (13): stabilize
+    assert enemy_id not in combat.dying
+    assert enemy.hit_points.current == 0
+    # A larger maximum so the follow-up hit is not massive damage.
+    from domain.character.vitals import HitPoints
+
+    enemy.hit_points = HitPoints(current=0, maximum=12)
+
+    result = engine.resolve(
+        game,
+        combat,
+        AttackProposal(actor_id=party_id, target_id=enemy_id),
+        collector,
+    )
+
+    assert result.valid is True
+    types = [e.event_type for e in collector.events]
+    assert "death_save_failed" in types
+    assert enemy_id in combat.dying  # dying again, fresh tracker
+    assert combat.dying[enemy_id].failures == 1
+    assert not enemy.is_dead()

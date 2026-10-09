@@ -426,3 +426,70 @@ def test_proposal_from_rejects_unknown_ability_string() -> None:
     )
     with pytest.raises(InvalidActionError):
         service._proposal_from(command)
+
+
+# --- Dying turns (R5 task 5) -------------------------------------------------
+
+
+def _seat_dying_actor(service, game_id, actor_id) -> None:
+    """Force the actor to 0 hp/unconscious/dying and seat them as active."""
+    from domain.combat.state import DeathSaveTracker
+    from domain.rules.conditions import ActiveCondition, ConditionType
+
+    game = service._game(game_id)
+    combat = service._combats[game_id]
+    actor = game.characters[actor_id]
+    actor.apply_damage(actor.hit_points.current)
+    actor.add_condition(ActiveCondition(type=ConditionType.UNCONSCIOUS))
+    combat.dying[actor_id] = DeathSaveTracker()
+    combat.turn_index = [
+        i for i, e in enumerate(combat.entries) if e.character_id == actor_id
+    ][0]
+
+
+def test_submit_action_on_a_dying_actor_auto_passes_the_turn() -> None:
+    # Review Focus 3: a dying actor submits no proposal; the turn runs (the
+    # death save rolls at its end) and the enemy chain follows.
+    service, game_id, arin_id, goblin_id = _started_game(seed=42)
+    _seat_dying_actor(service, game_id, arin_id)
+
+    report = service.submit_action(
+        SubmitActionCommand(
+            game_id=game_id,
+            actor_id=arin_id,
+            action_type="attack",
+            target_id=goblin_id,
+        )
+    )
+
+    assert report.accepted is True
+    types = [e.event_type for e in report.events]
+    assert "death_save_resolved" in types
+    assert "attack_resolved" not in types  # no proposal was resolved
+    view = service.get_view(game_id)
+    assert view.combat is not None
+    # Two combatants: after the dying actor's auto-pass and the goblin's
+    # passed turn, the wrap seats Arin again in round 2.
+    assert view.combat.round_number == 2
+
+
+def test_submit_action_on_a_dying_actor_gives_the_enemy_chain_their_turns() -> None:
+    service, game_id, arin_id, goblin_id = _started_game(seed=42)
+    _seat_dying_actor(service, game_id, arin_id)
+
+    report = service.submit_action(
+        SubmitActionCommand(
+            game_id=game_id,
+            actor_id=arin_id,
+            action_type="dodge",
+            target_id=None,
+        )
+    )
+
+    types = [e.event_type for e in report.events]
+    assert "dodge_resolved" not in types
+    # The goblin's turn ran after the dying actor's auto-pass.
+    started = [
+        e.payload["actor_id"] for e in report.events if e.event_type == "turn_started"
+    ]
+    assert str(goblin_id) in started
