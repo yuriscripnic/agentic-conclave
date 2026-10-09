@@ -72,6 +72,15 @@ class _CheckResolverBase:
             mode = combine_modes(mode, candidate)
         return mode
 
+    def _claim_helped(self, combat: Combat, actor) -> RollMode:
+        """Help's benefit (R6 spec §3): a character someone helped rolls
+        their next ability check with ADVANTAGE, claimed once — the mapping
+        entry is removed here, so a second check rolls NORMAL."""
+        if actor.id in combat.helped:
+            del combat.helped[actor.id]
+            return RollMode.ADVANTAGE
+        return RollMode.NORMAL
+
 
 class AbilityCheckResolver(_CheckResolverBase):
     action_type = ActionType.ABILITY_CHECK
@@ -128,7 +137,9 @@ class AbilityCheckResolver(_CheckResolverBase):
         auto_fail = ("sight" in tags and effects.auto_fail_checks_sight) or (
             "hearing" in tags and effects.auto_fail_checks_hearing
         )
-        mode = self._check_mode(game, combat, actor)
+        mode = combine_modes(
+            self._check_mode(game, combat, actor), self._claim_helped(combat, actor)
+        )
         check = self._checks.ability_check(modifier, dc=proposal.dc, mode=mode)
         success: bool | None = None if check.dc is None else check.success
         if auto_fail and success is not None:
@@ -221,7 +232,9 @@ class SearchResolver(_CheckResolverBase):
         actor = game.characters[proposal.actor_id]
         modifier = actor.ability_scores.modifier(AbilityType.WISDOM)
         collector.record(SearchRequested(character_id=actor.id))
-        mode = self._check_mode(game, combat, actor)
+        mode = combine_modes(
+            self._check_mode(game, combat, actor), self._claim_helped(combat, actor)
+        )
         check = self._checks.ability_check(modifier, dc=None, mode=mode)
         combat.economy.use(self.action_type)
         collector.record(

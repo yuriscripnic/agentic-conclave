@@ -568,15 +568,20 @@ def test_search_rolls_wisdom() -> None:
 # --- Task 9: the hide resolver + the no-dead-enum registry test ---
 
 
-def _board_setup():
-    """Fighter and goblin on a 10x10 board, far apart, no walls between."""
-    fighter = _fighter()
-    goblin = _goblin()
+def _board_setup(
+    seed: int = 3,
+    party: Character | None = None,
+    enemy: Character | None = None,
+    walls: frozenset[Square] = frozenset(),
+):
+    """Fighter and goblin on a 10x10 board, far apart; the fighter acts first."""
+    fighter = party if party is not None else _fighter()
+    goblin = enemy if enemy is not None else _goblin()
     game = _game(fighter, goblin)
-    board = Board(width=10, height=10)
+    board = Board(width=10, height=10, walls=walls)
     spawns = Spawns(party=(Square(x=0, y=0),), enemies=(Square(x=9, y=9),))
     engine, combat, collector = _start(
-        DiceRoller(seed=3),
+        DiceRoller(seed=seed),
         game,
         board=board,
         spawns=spawns,
@@ -586,7 +591,25 @@ def _board_setup():
         combat.entries.reverse()
         combat.turn_index = 0
         combat.economy = ActionEconomy(movement_budget_ft=fighter.speed_ft)
+    collector.drain()  # discard the combat_started/initiative_rolled events
     return game, engine, combat, collector, fighter.id
+
+
+_WALL_COLUMN = frozenset(Square(x=5, y=y) for y in range(10))
+
+
+def _observer_goblin(name: str = "Watcher") -> Character:
+    """A goblin with wisdom 14 (+2 Perception modifier)."""
+    goblin = _goblin(name=name)
+    goblin.ability_scores = AbilityScores(
+        strength=8,
+        dexterity=14,
+        constitution=10,
+        intelligence=10,
+        wisdom=14,
+        charisma=8,
+    )
+    return goblin
 
 
 def test_hide_rejects_on_an_ungridded_encounter() -> None:
@@ -596,11 +619,118 @@ def test_hide_rejects_on_an_ungridded_encounter() -> None:
     assert (result.valid, result.error_code) == (False, "action_unavailable")
 
 
-def test_hide_rejects_when_an_enemy_sees_the_actor() -> None:
-    game, engine, combat, collector, actor_id = _board_setup()
+# --- R6 Task 4: helped advantage + the perception-gated hide DC ---
+# (R3's hard "an enemy can see you" hide rejection is superseded: the
+# observing enemies now set the DC instead of blocking the attempt.)
+
+
+def test_hide_dc_rises_with_an_observing_enemy() -> None:
+    # The watcher (wis 14, +2) observes the fighter: DC 12. The hide roll is
+    # a natural 10 (+1 dex = total 11): it would beat DC 10 but not DC 12.
+    seed = _seed_with_rolls([18, 10, 10])
+    game, engine, combat, collector, actor_id = _board_setup(
+        seed, enemy=_observer_goblin()
+    )
     proposal = GenericActionProposal(actor_id=actor_id, action_type=ActionType.HIDE)
     result = engine.resolve(game, combat, proposal, collector)
-    assert (result.valid, result.error_code) == (False, "action_unavailable")
+    assert result.valid
+    types = [e.event_type for e in collector.drain()]
+    assert types == ["hide_attempted", "hide_resolved"]
+    assert actor_id not in combat.hidden
+
+
+def test_hide_ignores_an_enemy_without_line_of_sight() -> None:
+    # A wall column blocks the watcher's sight: nobody observes the fighter,
+    # so the DC stays 10 and the natural 10 (+1 dex = 11) hides successfully
+    # — it would fail against the watcher's DC 12.
+    seed = _seed_with_rolls([18, 10, 10])
+    game, engine, combat, collector, actor_id = _board_setup(
+        seed, enemy=_observer_goblin(), walls=_WALL_COLUMN
+    )
+    proposal = GenericActionProposal(actor_id=actor_id, action_type=ActionType.HIDE)
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    assert actor_id in combat.hidden
+
+
+def test_stealth_proficient_hider_adds_proficiency_to_the_check() -> None:
+    # Hide is a DEX (Stealth) check: the proficient fighter's modifier is
+    # +1 dex +2 prof = +3. A natural 8 totals 11 and hides (DC 10, the
+    # watcher is walled off); without the proficiency 8 + 1 = 9 would fail.
+    fighter = _fighter()
+    fighter.skill_proficiencies = frozenset({SkillType.STEALTH})
+    seed = _seed_with_rolls([18, 10, 8])
+    game, engine, combat, collector, actor_id = _board_setup(
+        seed, party=fighter, walls=_WALL_COLUMN
+    )
+    proposal = GenericActionProposal(actor_id=actor_id, action_type=ActionType.HIDE)
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    assert actor_id in combat.hidden
+
+
+def _helped_setup(seed: int):
+    """The fighter acts first and someone has helped them (R3's mapping)."""
+    game, engine, combat, collector, actor_id, _enemy_id = _action_setup(seed)
+    combat.helped[actor_id] = CharacterId.generate()
+    return game, engine, combat, collector, actor_id
+
+
+def _rolls_at(seed: int, count: int) -> list[int]:
+    roller = DiceRoller(seed=seed)
+    return [roller.roll_d20().natural for _ in range(count)]
+
+
+def test_helped_actor_check_rolls_with_advantage_and_claims_the_mapping() -> None:
+    # Initiative d20s, then the helped check with ADVANTAGE rolls two d20s
+    # and keeps the higher one (a NORMAL roll of the lower would total less);
+    # the mapping is claimed, so the second check rolls a single d20.
+    seed = _seed_where(
+        lambda r: r[2] <= 7 and r[3] >= 14 and r[4] not in (r[2], r[3]), count=5
+    )
+    rolls = _rolls_at(seed, 5)
+    game, engine, combat, collector, actor_id = _helped_setup(seed)
+    fighter = game.characters[actor_id]
+    proposal = GenericActionProposal(
+        actor_id=actor_id,
+        action_type=ActionType.ABILITY_CHECK,
+        ability=AbilityType.STRENGTH,
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    resolved = [
+        e.payload for e in collector.drain() if e.event_type == "ability_check_resolved"
+    ]
+    assert resolved[0]["roll"] == max(rolls[2], rolls[3])
+    assert resolved[0]["total"] == max(rolls[2], rolls[3]) + 3
+    assert combat.helped == {}
+
+    # A new turn (the mapping was already claimed, so no advantage now).
+    combat.economy = ActionEconomy(movement_budget_ft=fighter.speed_ft)
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    resolved = [
+        e.payload for e in collector.drain() if e.event_type == "ability_check_resolved"
+    ]
+    assert resolved[0]["roll"] == rolls[4]
+    assert resolved[0]["total"] == rolls[4] + 3
+
+
+def test_helped_search_also_claims_the_mapping() -> None:
+    # Search shares the ability-check machinery: the helped actor's search
+    # rolls with ADVANTAGE and consumes the mapping in the same way.
+    seed = _seed_where(lambda r: r[2] <= 7 and r[3] >= 14, count=4)
+    rolls = _rolls_at(seed, 4)
+    game, engine, combat, collector, actor_id = _helped_setup(seed)
+    proposal = GenericActionProposal(actor_id=actor_id, action_type=ActionType.SEARCH)
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    resolved = [
+        e.payload for e in collector.drain() if e.event_type == "search_resolved"
+    ]
+    assert resolved[0]["roll"] == max(rolls[2], rolls[3])
+    assert resolved[0]["total"] == max(rolls[2], rolls[3]) + 1  # wis 12 -> +1
+    assert combat.helped == {}
 
 
 def test_hide_succeeds_out_of_sight_and_marks_hidden() -> None:
