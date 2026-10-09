@@ -1667,3 +1667,186 @@ def test_zero_xp_value_awards_nothing_and_records_no_event() -> None:
     assert fighter.xp == 0
     assert _payloads(collector, "xp_awarded") == []
     assert _payloads(collector, "level_gained") == []
+
+
+# --- Extra Attack and Sneak Attack (R8 task 4) -----------------------------
+
+
+def _hero(character_class: CharacterClass, level: int) -> Character:
+    """A fighter-shaped PC of an arbitrary class and level (R8 task 4)."""
+    return Character(
+        id=CharacterId.generate(),
+        name="Hero",
+        character_type=CharacterType.PLAYER_CHARACTER,
+        character_class=character_class,
+        level=level,
+        ability_scores=AbilityScores(
+            strength=16,
+            dexterity=13,
+            constitution=15,
+            intelligence=10,
+            wisdom=12,
+            charisma=9,
+        ),
+        armor_class=16,
+        speed_ft=30,
+        hit_points=HitPoints(current=12, maximum=12),
+        equipped_weapon=_weapon("longsword", "Longsword", 8),
+    )
+
+
+def _attack_setup(hero: Character, seed: int, goblin_hp: int = 100):
+    """The hero acts first against a tough goblin; setup events are drained."""
+    goblin = _goblin(hp=goblin_hp)
+    game = _game(hero, goblin)
+    engine, combat, collector = _start(DiceRoller(seed=seed), game)
+    if combat.active_actor() != hero.id:
+        combat.entries.reverse()
+        combat.turn_index = 0
+        combat.economy = ActionEconomy(movement_budget_ft=hero.speed_ft)
+    collector.drain()
+    return game, engine, combat, collector, goblin.id
+
+
+def test_level5_fighter_makes_two_attacks() -> None:
+    # Seed 5: initiative d20s 20/9 put the fighter first, then the attack
+    # rolls 12 and 15 both hit AC 13 with the level-5 fighter's +6 (str +3,
+    # prof +3). Both hit, so a third attack would also appear — exactly two
+    # pins Review Focus 2.
+    seed = 5
+    hero = _hero(CharacterClass.FIGHTER, level=5)
+    game, engine, combat, collector, enemy_id = _attack_setup(hero, seed)
+
+    result = engine.resolve(
+        game, combat, AttackProposal(actor_id=hero.id, target_id=enemy_id), collector
+    )
+
+    assert result.valid is True
+    resolved = _payloads(collector, "attack_resolved")
+    assert len(resolved) == 2
+    assert all(p["hit"] for p in resolved)
+    assert len(_payloads(collector, "damage_applied")) == 2
+    assert combat.economy.action_taken is True  # one Attack, two attacks
+
+
+def test_level4_fighter_makes_one_attack() -> None:
+    # Extra Attack starts at level 5: a level-4 fighter's 15 still hits.
+    seed = _seed_with_rolls([16, 10, 15])
+    hero = _hero(CharacterClass.FIGHTER, level=4)
+    game, engine, combat, collector, enemy_id = _attack_setup(hero, seed)
+
+    result = engine.resolve(
+        game, combat, AttackProposal(actor_id=hero.id, target_id=enemy_id), collector
+    )
+
+    assert result.valid is True
+    resolved = _payloads(collector, "attack_resolved")
+    assert len(resolved) == 1
+    assert resolved[0]["hit"] is True
+
+
+def test_rogue_advantage_hit_adds_sneak_attack_dice() -> None:
+    # The same seed twice: a fighter's advantage hit and a rogue's advantage
+    # hit consume identical d20s and weapon dice, so the rogue's extra damage
+    # is exactly the sneak dice (level 1 -> one d6).
+    seed = _seed_where(lambda r: 8 <= max(r[2], r[3]) <= 19, count=4)
+    fighter = _hero(CharacterClass.FIGHTER, level=1)
+    rogue = _hero(CharacterClass.ROGUE, level=1)
+    game_f, engine_f, combat_f, collector_f, enemy_f = _attack_setup(fighter, seed)
+    game_r, engine_r, combat_r, collector_r, enemy_r = _attack_setup(rogue, seed)
+
+    for engine, combat, collector, _enemy in (
+        (engine_f, combat_f, collector_f, enemy_f),
+        (engine_r, combat_r, collector_r, enemy_r),
+    ):
+        assert engine.apply_condition(
+            game_f if engine is engine_f else game_r,
+            combat,
+            collector,
+            rogue.id if engine is engine_r else fighter.id,
+            ActiveCondition(ConditionType.INVISIBLE),
+        ).valid
+        collector.drain()
+
+    engine_f.resolve(
+        game_f,
+        combat_f,
+        AttackProposal(actor_id=fighter.id, target_id=enemy_f),
+        collector_f,
+    )
+    engine_r.resolve(
+        game_r,
+        combat_r,
+        AttackProposal(actor_id=rogue.id, target_id=enemy_r),
+        collector_r,
+    )
+
+    assert _payloads(collector_f, "sneak_attack_applied") == []
+    sneak = _payloads(collector_r, "sneak_attack_applied")
+    assert len(sneak) == 1
+    assert sneak[0]["dice"] == 1
+    damage_f = _payloads(collector_f, "damage_applied")[0]["amount"]
+    damage_r = _payloads(collector_r, "damage_applied")[0]["amount"]
+    assert sneak[0]["amount"] == damage_r - damage_f
+    assert 1 <= sneak[0]["amount"] <= 6
+    # SneakAttackApplied is recorded before DamageApplied, whose amount
+    # includes the sneak damage.
+    types = [e.event_type for e in collector_r.events]
+    assert types.index("sneak_attack_applied") < types.index("damage_applied")
+
+
+def test_rogue_normal_mode_hit_has_no_sneak_attack() -> None:
+    seed = _seed_with_rolls([16, 10, 15])
+    rogue = _hero(CharacterClass.ROGUE, level=1)
+    game, engine, combat, collector, enemy_id = _attack_setup(rogue, seed)
+
+    result = engine.resolve(
+        game, combat, AttackProposal(actor_id=rogue.id, target_id=enemy_id), collector
+    )
+
+    assert result.valid is True
+    assert _payloads(collector, "attack_resolved")[0]["hit"] is True
+    assert _payloads(collector, "sneak_attack_applied") == []
+    assert len(_payloads(collector, "damage_applied")) == 1
+
+
+def test_fighter_advantage_hit_has_no_sneak_attack() -> None:
+    seed = _seed_where(lambda r: 8 <= max(r[2], r[3]) <= 19, count=4)
+    fighter = _hero(CharacterClass.FIGHTER, level=1)
+    game, engine, combat, collector, enemy_id = _attack_setup(fighter, seed)
+    assert engine.apply_condition(
+        game, combat, collector, fighter.id,
+        ActiveCondition(ConditionType.INVISIBLE),
+    ).valid
+    collector.drain()
+
+    result = engine.resolve(
+        game, combat, AttackProposal(actor_id=fighter.id, target_id=enemy_id), collector
+    )
+
+    assert result.valid is True
+    resolved = _payloads(collector, "attack_resolved")
+    assert len(resolved) == 1 and resolved[0]["hit"] is True
+    assert _payloads(collector, "sneak_attack_applied") == []
+
+
+def test_sneak_attack_dice_are_ceil_level_over_two() -> None:
+    # Levels 1/2/3 -> 1/1/2 d6. One seed: every level's +5 hits on a natural
+    # 8+, and the advantage pair's higher die stays below a crit.
+    seed = _seed_where(lambda r: 8 <= max(r[2], r[3]) <= 19, count=4)
+    dice_counts = []
+    for level in (1, 2, 3):
+        rogue = _hero(CharacterClass.ROGUE, level=level)
+        game, engine, combat, collector, enemy_id = _attack_setup(rogue, seed)
+        assert engine.apply_condition(
+            game, combat, collector, rogue.id,
+            ActiveCondition(ConditionType.INVISIBLE),
+        ).valid
+        collector.drain()
+        engine.resolve(
+            game, combat, AttackProposal(actor_id=rogue.id, target_id=enemy_id), collector
+        )
+        sneak = _payloads(collector, "sneak_attack_applied")
+        assert len(sneak) == 1
+        dice_counts.append(sneak[0]["dice"])
+    assert dice_counts == [1, 1, 2]

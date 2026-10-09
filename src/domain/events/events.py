@@ -72,6 +72,13 @@ class DamageApplied(BaseEvent):
 
 
 @dataclass(frozen=True)
+class SneakAttackApplied(BaseEvent):
+    character_id: CharacterId
+    dice: int
+    amount: int
+
+
+@dataclass(frozen=True)
 class CharacterDefeated(BaseEvent):
     character_id: CharacterId
 

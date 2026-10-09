@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from domain.character.character import Character, CharacterClass
+from domain.character.weapon import Weapon
 from domain.combat.death import confirm_death
-from domain.combat.state import DeathSaveTracker
+from domain.combat.state import Combat, DeathSaveTracker
+from domain.events.collector import EventCollector
 from domain.events.events import (
     ActionRejected,
     AttackRequested,
@@ -11,6 +14,7 @@ from domain.events.events import (
     DamageApplied,
     DeathSaveFailed,
     DroppedUnconscious,
+    SneakAttackApplied,
 )
 from domain.rules.actions.base import (
     ActionType,
@@ -31,6 +35,7 @@ from domain.rules.dice import DiceRoller, RollMode
 from domain.rules.progression import proficiency_bonus
 from domain.space.board import CoverLevel
 from domain.space.geometry import cover_between, distance_ft, line_of_sight
+from domain.world.game import Game
 
 
 class AttackResolver:
@@ -218,6 +223,86 @@ class AttackResolver:
             elif cover is CoverLevel.THREE_QUARTERS:
                 target_ac += 5
         mode = self._attack_mode(game, combat, proposal)
+        # The mode is computed once and reused for the second (Extra Attack)
+        # roll: the attacker's and target's conditions persist across the two
+        # attacks within one action, and reusing it keeps the pair simple.
+        self._resolve_single_attack(
+            game,
+            combat,
+            collector,
+            actor,
+            target,
+            weapon,
+            attack_bonus=attack_bonus,
+            target_ac=target_ac,
+            mode=mode,
+            consume_action=True,
+        )
+        if self._extra_attack(actor, target):
+            # Fighter Extra Attack (R8): one repeat, never chained — the
+            # second resolution cannot trigger a third.
+            self._resolve_single_attack(
+                game,
+                combat,
+                collector,
+                actor,
+                target,
+                weapon,
+                attack_bonus=attack_bonus,
+                target_ac=target_ac,
+                mode=mode,
+                consume_action=False,
+            )
+        return result
+
+    def _extra_attack(self, actor: Character, target: Character) -> bool:
+        """Fighter level 5+ attacks twice; the target must still be attackable.
+
+        A dead target is out; a dying or stabilized one (0 hp, unconscious)
+        can still be attacked (pre-ruled, R8 spec §3).
+        """
+        return (
+            actor.character_class is CharacterClass.FIGHTER
+            and actor.level >= 5
+            and not target.is_dead()
+        )
+
+    def _sneak_attack(
+        self, actor: Character, collector: EventCollector, mode: RollMode
+    ) -> int:
+        """Rogue sneak attack dice on an advantage-mode hit (R8 spec §3).
+
+        The ruling pins the mode at roll time: only a hit whose roll mode was
+        ADVANTAGE earns the dice, and they are not doubled on a critical (the
+        crit doubling covers the weapon's dice only). The caller must add the
+        returned amount into its DamageApplied.
+        """
+        if (
+            actor.character_class is not CharacterClass.ROGUE
+            or mode is not RollMode.ADVANTAGE
+        ):
+            return 0
+        dice = -(-actor.level // 2)  # ceil(level / 2)
+        amount = self._dice.roll(dice, 6).total
+        collector.record(
+            SneakAttackApplied(character_id=actor.id, dice=dice, amount=amount)
+        )
+        return amount
+
+    def _resolve_single_attack(
+        self,
+        game: Game,
+        combat: Combat,
+        collector: EventCollector,
+        actor: Character,
+        target: Character,
+        weapon: Weapon,
+        attack_bonus: int,
+        target_ac: int,
+        mode: RollMode,
+        consume_action: bool,
+    ) -> None:
+        """One attack roll plus its damage and drop/death paths."""
         if self._auto_crit(combat, actor, target, weapon):
             # No d20 is consumed: the auto-crit is deterministic (R4 spec).
             natural, total, hit, is_critical = 0, 0, True, True
@@ -239,20 +324,23 @@ class AttackResolver:
                 critical=is_critical,
             )
         )
-        combat.economy.use(ActionType.ATTACK)
+        if consume_action:
+            combat.economy.use(ActionType.ATTACK)
         if not hit:
-            return result
+            return
 
         die_count = (
             weapon.damage_die_count * 2 if is_critical else weapon.damage_die_count
         )
+        sneak = self._sneak_attack(actor, collector, mode)
         damage = max(
             0,
             self._dice.roll(
                 die_count,
                 weapon.damage_die_size,
                 modifier=actor.ability_scores.modifier(weapon.ability),
-            ).total,
+            ).total
+            + sneak,
         )
         hp_before = target.hit_points.current
         target.apply_damage(damage)
@@ -295,4 +383,3 @@ class AttackResolver:
                 )
                 if tracker.failures >= 3:
                     confirm_death(game, combat, collector, target.id)
-        return result
