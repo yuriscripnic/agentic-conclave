@@ -52,6 +52,8 @@ def _validate_coherence(item: Item) -> None:
             raise ValidationError("an armor item must have armor_class > 0")
         if item.dex_cap is not None and item.dex_cap < 0:
             raise ValidationError("armor dex_cap must be >= 0 or None")
+        if item.weapon is not None:
+            raise ValidationError("armor items must not carry a weapon")
     if item.category is ItemCategory.WEAPON and item.weapon is None:
         raise ValidationError("a weapon item must carry a weapon")
     if item.category in (ItemCategory.MISC, ItemCategory.WEAPON):

@@ -26,6 +26,7 @@ from domain.rules.conditions import (
     effects_for,
 )
 from domain.rules.conditions_sight import fear_source_in_sight
+from domain.rules.defense import effective_ac
 from domain.rules.dice import DiceRoller, RollMode
 from domain.rules.progression import proficiency_bonus
 from domain.space.board import CoverLevel
@@ -204,7 +205,8 @@ class AttackResolver:
         attack_bonus = (
             actor.ability_scores.modifier(weapon.ability) + proficiency_bonus(actor.level)
         )
-        target_ac = target.armor_class
+        # Cover bumps add to the effective AC (the armor-adjusted base).
+        target_ac = effective_ac(target)
         if combat.board is not None:
             cover = cover_between(
                 combat.board,

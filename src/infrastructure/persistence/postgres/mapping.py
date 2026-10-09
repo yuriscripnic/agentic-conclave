@@ -16,7 +16,7 @@ from datetime import datetime
 
 from domain.character.abilities import AbilityScores, AbilityType
 from domain.character.character import Character, CharacterClass, CharacterType
-from domain.character.inventory import Inventory, Item
+from domain.character.inventory import Inventory, Item, ItemCategory
 from domain.character.vitals import HitPoints
 from domain.character.weapon import Weapon
 from domain.common.errors import ValidationError
@@ -77,13 +77,36 @@ def _ability_scores_document(scores: AbilityScores) -> dict[str, int]:
     }
 
 
+def _as_float(value: object, label: str) -> float:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        raise ValidationError(f"corrupt persisted state: {label} must be a number")
+    return float(value)
+
+
 def _inventory_document(inventory: Inventory) -> dict[str, object]:
     return {
         "gold": inventory.gold,
         "items": {
-            item.item_id: {"name": item.name, "quantity": item.quantity}
+            item.item_id: _item_document(item)
             for item in inventory.items.values()
         },
+    }
+
+
+def _item_document(item: Item) -> dict[str, object]:
+    """The full Item document (R7): category, stats, weight, armor fields."""
+    return {
+        "item_id": item.item_id,
+        "name": item.name,
+        "quantity": item.quantity,
+        "category": item.category.value,
+        "weight_lbs": item.weight_lbs,
+        "healing": item.healing,
+        "armor_class": item.armor_class,
+        "dex_cap": item.dex_cap,
+        "weapon": (
+            None if item.weapon is None else _weapon_document(item.weapon)
+        ),
     }
 
 
@@ -123,6 +146,10 @@ def _character_document(character: Character) -> dict[str, object]:
         "equipped_weapon": (
             None if character.equipped_weapon is None
             else _weapon_document(character.equipped_weapon)
+        ),
+        "equipped_armor": (
+            None if character.equipped_armor is None
+            else _item_document(character.equipped_armor)
         ),
     }
 
@@ -201,13 +228,54 @@ def _inventory_from(document: Mapping[str, object]) -> Inventory:
     items: dict[str, Item] = {}
     for item_id, entry in items_document.items():
         item_document = _require_dict(entry, f"inventory.items[{item_id}]")
-        items[item_id] = Item(
-            item_id=item_id,
-            name=_as_str(_require(item_document, "name"), "item.name"),
-            quantity=_as_int(_require(item_document, "quantity"), "item.quantity"),
-        )
+        # The item id is the document key; legacy entries carry only
+        # name/quantity and default to a plain MISC item (R7 spec §8).
+        items[item_id] = _item_from(item_document, f"inventory.items[{item_id}]",
+                                   item_id=item_id)
     return Inventory(
         items=items, gold=_as_int(_require(document, "gold"), "inventory.gold")
+    )
+
+
+def _item_from(
+    document: Mapping[str, object],
+    label: str,
+    item_id: str | None = None,
+) -> Item:
+    """Rebuild an Item; optional fields default for legacy entries."""
+    resolved_id = (
+        item_id if item_id is not None
+        else _as_str(_require(document, "item_id"), f"{label}.item_id")
+    )
+    category_value = document.get("category", "misc")
+    try:
+        category = ItemCategory(
+            _as_str(category_value, f"{label}.category")
+        )
+    except ValueError as error:
+        raise ValidationError(
+            f"corrupt persisted state: unknown item category '{category_value}'"
+        ) from error
+    dex_cap_value = document.get("dex_cap")
+    weapon_value = document.get("weapon")
+    return Item(
+        item_id=resolved_id,
+        name=_as_str(_require(document, "name"), f"{label}.name"),
+        quantity=_as_int(_require(document, "quantity"), f"{label}.quantity"),
+        category=category,
+        weight_lbs=_as_float(document.get("weight_lbs", 1.0), f"{label}.weight_lbs"),
+        healing=_as_int(document.get("healing", 0), f"{label}.healing"),
+        armor_class=_as_int(
+            document.get("armor_class", 0), f"{label}.armor_class"
+        ),
+        dex_cap=(
+            None if dex_cap_value is None
+            else _as_int(dex_cap_value, f"{label}.dex_cap")
+        ),
+        weapon=(
+            None if weapon_value is None
+            else _weapon_from(_require_dict(weapon_value, f"{label}.weapon"))
+        ),
     )
 
 
@@ -317,6 +385,7 @@ def _character_from(document: Mapping[str, object]) -> Character:
         )
     ]
     weapon_value = _require(document, "equipped_weapon")
+    armor_value = document.get("equipped_armor")
     dead_value = document.get("dead", False)
     if not isinstance(dead_value, bool):
         raise ValidationError("corrupt persisted state: character.dead must be a bool")
@@ -346,6 +415,13 @@ def _character_from(document: Mapping[str, object]) -> Character:
             else _weapon_from(_require_dict(weapon_value, "character.equipped_weapon"))
         ),
         skill_proficiencies=_skill_proficiencies_from(document),
+        equipped_armor=(
+            None if armor_value is None
+            else _item_from(
+                _require_dict(armor_value, "character.equipped_armor"),
+                "character.equipped_armor",
+            )
+        ),
     )
     if dead_value:
         character.mark_dead()

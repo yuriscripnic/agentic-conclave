@@ -7,7 +7,7 @@ import pytest
 
 from domain.character.abilities import AbilityScores, AbilityType
 from domain.character.character import Character, CharacterClass, CharacterType
-from domain.character.inventory import Inventory
+from domain.character.inventory import Inventory, Item, ItemCategory
 from domain.character.vitals import HitPoints
 from domain.character.weapon import Weapon
 from domain.common.errors import ValidationError
@@ -343,4 +343,73 @@ def test_dead_marker_roundtrips_and_legacy_documents_default_to_alive() -> None:
     rebuilt = game_from_row(legacy)
     assert all(
         not character.is_dead() for character in rebuilt.characters.values()
+    )
+
+
+def test_armor_item_and_equipped_armor_roundtrip() -> None:
+    game = _full_game()
+    fighter = game.characters[game.party_ids[0]]
+    armor = Item(
+        item_id="chain-shirt",
+        name="Chain shirt",
+        quantity=1,
+        category=ItemCategory.ARMOR,
+        weight_lbs=20.0,
+        armor_class=13,
+        dex_cap=2,
+    )
+    fighter.inventory.items[armor.item_id] = armor
+    fighter.equipped_armor = armor
+
+    row = game_to_row(game)
+    document = row["state"]["characters"][0]
+    assert document["equipped_armor"] == {
+        "item_id": "chain-shirt",
+        "name": "Chain shirt",
+        "quantity": 1,
+        "category": "armor",
+        "weight_lbs": 20.0,
+        "healing": 0,
+        "armor_class": 13,
+        "dex_cap": 2,
+        "weapon": None,
+    }
+    assert document["inventory"]["items"]["chain-shirt"] == (
+        document["equipped_armor"]
+    )
+
+    rebuilt = game_from_row(row)
+    clone = rebuilt.characters[fighter.id]
+    assert clone.equipped_armor == armor
+    assert clone.inventory.items["chain-shirt"] == armor
+
+
+def test_legacy_character_document_defaults_to_no_equipped_armor() -> None:
+    game = _full_game()
+    fighter = game.characters[game.party_ids[0]]
+    armor = Item(
+        item_id="chain-shirt",
+        name="Chain shirt",
+        quantity=1,
+        category=ItemCategory.ARMOR,
+        armor_class=13,
+        dex_cap=2,
+    )
+    fighter.inventory.items[armor.item_id] = armor
+    fighter.equipped_armor = armor
+
+    legacy = game_to_row(game)
+    document = legacy["state"]["characters"][0]
+    del document["equipped_armor"]
+    # Legacy inventory item entries carry only name/quantity.
+    document["inventory"]["items"]["chain-shirt"] = {
+        "name": "Chain shirt",
+        "quantity": 1,
+    }
+
+    rebuilt = game_from_row(legacy)
+    clone = rebuilt.characters[fighter.id]
+    assert clone.equipped_armor is None
+    assert clone.inventory.items["chain-shirt"] == Item(
+        item_id="chain-shirt", name="Chain shirt", quantity=1
     )

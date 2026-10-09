@@ -48,6 +48,7 @@ class Character:
     conditions: tuple[ActiveCondition, ...] = ()
     inventory: Inventory = field(default_factory=Inventory)
     equipped_weapon: Weapon | None = None
+    equipped_armor: Item | None = None
     skill_proficiencies: frozenset[SkillType] = frozenset()
     _dead: bool = False
 
