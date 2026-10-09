@@ -49,7 +49,7 @@ mandated by the Implementation Plan document.
 | 18 | `2026-10-08-rules-core-r5-life-death.md` | R5 Life & death - dying, death saves, stabilization, healing, rests | Complete |
 | 19 | `2026-10-08-rules-core-r6-skills-contests.md` | R6 Skills & contests - skills, passive scores, grapple/shove | Complete |
 | 20 | `2026-10-09-rules-core-r7-inventory.md` | R7 Inventory - items, equip, armor to AC, consumables, loot, gold | Complete |
-| 21 | `<date>-rules-core-r8-progression.md` | R8 Progression - XP, level-up, hit dice, ASI, class features | Planned |
+| 21 | `2026-10-09-rules-core-r8-progression.md` | R8 Progression - XP, level-up, hit dice, ASI, class features | Complete |
 | 22 | `<date>-rules-core-r9-spells.md` | R9 Spellcasting - slots, casting, AoE templates, concentration | Planned |
 | 23 | `<date>-rules-core-r10-conformance.md` | R10 Conformance - seeded SRD conformance and coverage report | Planned |
 | 24 | `<date>-rules-core-bridge.md` | Bridge - re-integrate agents onto the new interfaces; unpause Part III | Planned |

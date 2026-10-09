@@ -290,6 +290,36 @@ def describe_event(
         if payload["success"]:
             return f"🤼 {name} breaks free of the grapple{detail}."
         return f"🤼 {name} fails to break free{detail}."
+    # R8 progression events: one line each; unknown events stay silent.
+    if envelope.event_type == "xp_awarded":
+        name = _name(payload, name_by_id, "character_id")
+        source = _name(payload, name_by_id, "source_id")
+        return f"⭐ {name} gains {payload['amount']} xp (from {source})."
+    if envelope.event_type == "level_gained":
+        name = _name(payload, name_by_id, "character_id")
+        return (
+            f"🌟 {name} reaches level {payload['level']}"
+            f" (+{payload['hp_gained']} hp)."
+        )
+    if envelope.event_type == "sneak_attack_applied":
+        name = _name(payload, name_by_id, "character_id")
+        return (
+            f"🗡 {name} sneak attack: +{payload['amount']} damage"
+            f" ({payload['dice']}d6)."
+        )
+    if envelope.event_type == "hit_dice_spent":
+        name = _name(payload, name_by_id, "character_id")
+        dice = int(payload["dice"])  # type: ignore[call-overload]
+        die_word = "hit die" if dice == 1 else "hit dice"
+        return (
+            f"🩸 {name} spends {dice} {die_word},"
+            f" regaining {payload['healing']} hp."
+        )
+    if envelope.event_type == "short_rest_completed":
+        rested = ", ".join(
+            name_by_id.get(str(cid), str(cid)) for cid in payload["character_ids"]
+        )
+        return f"☕ Short rest completed — recovered: {rested}."
     # initiative_rolled / game_* / turn_* / attack_requested events stay silent
     return None
 

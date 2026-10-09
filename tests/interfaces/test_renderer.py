@@ -534,3 +534,52 @@ def test_r7_events_render_one_line_each_non_none() -> None:
     for event_type, payload in cases:
         line = describe_event(_envelope(event_type, payload), names)
         assert line is not None, f"{event_type} must render one line"
+
+
+def test_r8_events_render_one_line_each() -> None:
+    cases: list[tuple[str, dict[str, object]]] = [
+        ("xp_awarded", {"character_id": "c1", "amount": 200, "source_id": "c2"}),
+        ("level_gained", {"character_id": "c1", "level": 5, "hp_gained": 8}),
+        ("sneak_attack_applied", {"character_id": "c1", "dice": 2, "amount": 7}),
+        ("hit_dice_spent", {"character_id": "c1", "dice": 1, "healing": 7}),
+        ("hit_dice_spent", {"character_id": "c1", "dice": 3, "healing": 19}),
+        ("short_rest_completed", {"character_ids": ["c1", "c2"]}),
+    ]
+    names = {"c1": "Arin", "c2": "Goblin"}
+    for event_type, payload in cases:
+        line = describe_event(_envelope(event_type, payload), names)
+        assert line is not None, f"{event_type} must render one line"
+
+
+def test_r8_event_lines_exact_text() -> None:
+    names = {"c1": "Arin", "c2": "Goblin"}
+    xp = describe_event(
+        _envelope("xp_awarded", {"character_id": "c1", "amount": 200, "source_id": "c2"}),
+        names,
+    )
+    assert xp == "⭐ Arin gains 200 xp (from Goblin)."
+    level = describe_event(
+        _envelope("level_gained", {"character_id": "c1", "level": 5, "hp_gained": 8}),
+        names,
+    )
+    assert level == "🌟 Arin reaches level 5 (+8 hp)."
+    sneak = describe_event(
+        _envelope("sneak_attack_applied", {"character_id": "c1", "dice": 2, "amount": 7}),
+        names,
+    )
+    assert sneak == "🗡 Arin sneak attack: +7 damage (2d6)."
+    one_die = describe_event(
+        _envelope("hit_dice_spent", {"character_id": "c1", "dice": 1, "healing": 7}),
+        names,
+    )
+    assert one_die == "🩸 Arin spends 1 hit die, regaining 7 hp."
+    many_dice = describe_event(
+        _envelope("hit_dice_spent", {"character_id": "c1", "dice": 3, "healing": 19}),
+        names,
+    )
+    assert many_dice == "🩸 Arin spends 3 hit dice, regaining 19 hp."
+    rest = describe_event(
+        _envelope("short_rest_completed", {"character_ids": ["c1", "c2"]}),
+        names,
+    )
+    assert rest == "☕ Short rest completed — recovered: Arin, Goblin."
