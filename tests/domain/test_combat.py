@@ -7,6 +7,7 @@ from domain.character.abilities import AbilityScores, AbilityType
 from domain.character.character import Character, CharacterClass, CharacterType
 from domain.character.vitals import HitPoints
 from domain.character.weapon import Weapon
+from domain.combat.death import confirm_death
 from domain.combat.engine import CombatEngine
 from domain.combat.policy import SimpleMeleeEnemyPolicy
 from domain.combat.state import (
@@ -1540,3 +1541,129 @@ def test_grapple_survives_a_live_grappler_s_turn_start() -> None:
     assert game.characters[goblin_id].has_condition(ConditionType.GRAPPLED)
     # Speed zero applies through R4 while the grapple holds.
     assert combat.economy.movement_budget_ft == 0
+
+
+# -- R8 Task 3: defeat awards XP with deterministic auto-level ----------------
+
+
+def _xp_combat(*members: Character) -> tuple[Game, Combat, EventCollector]:
+    game = _game(*members)
+    combat = Combat(
+        entries=[], economy=ActionEconomy(movement_budget_ft=30)
+    )
+    collector = EventCollector(game_id=game.game_id)
+    return game, combat, collector
+
+
+def _payloads(collector: EventCollector, event_type: str) -> list[dict]:
+    return [
+        e.payload for e in collector.events if e.event_type == event_type
+    ]
+
+
+def test_defeat_splits_xp_evenly_with_remainder_to_earlier_roster_order() -> None:
+    # Review Focus 1: 100 xp over 3 living party members is 34/33/33, and the
+    # extra units go to the EARLIER members of the opposing side's roster.
+    fighters = [_fighter("A"), _fighter("B"), _fighter("C")]
+    goblin = _goblin()
+    goblin.xp_value = 100
+    game, combat, collector = _xp_combat(*fighters, goblin)
+
+    confirm_death(game, combat, collector, goblin.id)
+
+    assert [f.xp for f in fighters] == [34, 33, 33]
+    awarded = _payloads(collector, "xp_awarded")
+    assert [(p["character_id"], p["amount"], p["source_id"]) for p in awarded] == [
+        (str(fighters[0].id), 34, str(goblin.id)),
+        (str(fighters[1].id), 33, str(goblin.id)),
+        (str(fighters[2].id), 33, str(goblin.id)),
+    ]
+
+
+def test_defeat_awards_the_opposing_side_not_the_dead_side() -> None:
+    # A party death pays the ENEMIES, and a dead enemy recipient is skipped.
+    fighter = _fighter()
+    goblins = [_goblin("One"), _goblin("Two")]
+    goblins[1].mark_dead()
+    game, combat, collector = _xp_combat(fighter, *goblins)
+    fighter.xp_value = 90
+
+    confirm_death(game, combat, collector, fighter.id)
+
+    assert goblins[0].xp == 90  # the dead goblin gets nothing
+    assert goblins[1].xp == 0
+    assert _payloads(collector, "xp_awarded") == [
+        {
+            "character_id": str(goblins[0].id),
+            "amount": 90,
+            "source_id": str(fighter.id),
+        }
+    ]
+
+
+def test_defeat_awards_monsters_xp_but_never_auto_levels_them() -> None:
+    # Monsters have no class: their xp accumulates but level and hp stay put.
+    fighter = _fighter()
+    fighter.xp_value = 500
+    goblin = _goblin()
+    game, combat, collector = _xp_combat(fighter, goblin)
+
+    confirm_death(game, combat, collector, fighter.id)
+
+    assert goblin.xp == 500
+    assert goblin.level == 1
+    assert goblin.hit_points.maximum == 7
+    assert _payloads(collector, "level_gained") == []
+
+
+def test_threshold_crossing_auto_levels_with_average_hit_die_plus_con() -> None:
+    # 300 xp crosses the level-2 threshold: the fighter (d10, con 15 -> +2)
+    # gains the 6 average + 2 con = 8 hp and one LevelGained event.
+    fighter = _fighter()
+    goblin = _goblin()
+    goblin.xp_value = 300
+    game, combat, collector = _xp_combat(fighter, goblin)
+
+    confirm_death(game, combat, collector, goblin.id)
+
+    assert fighter.xp == 300
+    assert fighter.level == 2
+    assert fighter.hit_points.maximum == 20  # 12 + 8
+    assert fighter.hit_points.current == 20
+    assert _payloads(collector, "level_gained") == [
+        {
+            "character_id": str(fighter.id),
+            "level": 2,
+            "hp_gained": 8,
+        }
+    ]
+
+
+def test_one_award_crossing_two_levels_emits_two_level_gained_events() -> None:
+    # 900 xp from level 1 crosses the 300 and 900 thresholds exactly, ending
+    # at level 3: two level-ups, each granting the fighter's average + con
+    # hp, and two hit dice into the pool.
+    fighter = _fighter()
+    goblin = _goblin()
+    goblin.xp_value = 900
+    game, combat, collector = _xp_combat(fighter, goblin)
+
+    confirm_death(game, combat, collector, goblin.id)
+
+    assert fighter.level == 3
+    assert fighter.hit_points.maximum == 12 + 8 + 8
+    levels = [p["level"] for p in _payloads(collector, "level_gained")]
+    assert levels == [2, 3]
+    assert fighter.hit_dice_total == 2  # one die gained per level-up
+
+
+def test_zero_xp_value_awards_nothing_and_records_no_event() -> None:
+    fighter = _fighter()
+    goblin = _goblin()
+    game, combat, collector = _xp_combat(fighter, goblin)
+
+    confirm_death(game, combat, collector, goblin.id)
+
+    assert fighter.xp == 0
+    assert _payloads(collector, "xp_awarded") == []
+    assert _payloads(collector, "level_gained") == []

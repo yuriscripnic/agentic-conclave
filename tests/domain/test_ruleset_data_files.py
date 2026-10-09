@@ -58,7 +58,10 @@ def test_statblocks_toml_matches_todays_encounter() -> None:
     assert goblin["speed_ft"] == 30
     assert goblin["max_hp"] == 7
     assert goblin["weapon_id"] == "scimitar"
+    assert goblin["xp"] == 50
+    assert rows["goblin_skulker"]["xp"] == 50
     orc = rows["orc_brute"]
+    assert orc["xp"] == 100
     assert orc["strength"] == 16
     assert orc["armor_class"] == 15
     assert orc["max_hp"] == 15

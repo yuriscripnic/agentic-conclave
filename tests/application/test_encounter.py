@@ -51,6 +51,10 @@ def test_statblock_numbers_survive_the_migration() -> None:
     assert orc.weapon is not None
     assert orc.weapon.weapon_id == "greataxe"
     assert orc.weapon.damage_die_size == 12
+    # R8 Task 3: the statblock's xp maps into the command's xp_value.
+    assert scout.xp_value == 50
+    assert skulker.xp_value == 50
+    assert orc.xp_value == 100
 
 
 def test_unknown_statblock_id_is_rejected(

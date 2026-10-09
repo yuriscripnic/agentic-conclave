@@ -104,6 +104,14 @@ class Character:
         """
         return self.hit_points.is_defeated and self._dead
 
+    def is_marked_dead(self) -> bool:
+        """True once :meth:`mark_dead` ran, regardless of current hp.
+
+        XP-award eligibility (R8) reads this, not :meth:`is_dead`: a corpse
+        marked dead earlier must not later earn XP even if hp was restored.
+        """
+        return self._dead
+
     def mark_dead(self) -> None:
         """Confirm the character's death (engine-called; a domain operation)."""
         self._dead = True

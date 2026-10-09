@@ -56,6 +56,9 @@ class AddCharacterCommand:
     speed_ft: int = 30
     max_hp: int = 1
     weapon: WeaponSpec | None = None
+    # XP the character is worth when defeated (R8); statblock enemies map it
+    # from their statblock, everything else defaults to 0.
+    xp_value: int = 0
 
 
 @dataclass(frozen=True)

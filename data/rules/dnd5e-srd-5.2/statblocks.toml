@@ -14,6 +14,7 @@ armor_class = 13
 speed_ft = 30
 max_hp = 7
 weapon_id = "scimitar"
+xp = 50
 
 [[statblock]]
 statblock_id = "goblin_skulker"
@@ -29,6 +30,7 @@ armor_class = 13
 speed_ft = 30
 max_hp = 7
 weapon_id = "scimitar"
+xp = 50
 
 [[statblock]]
 statblock_id = "orc_brute"
@@ -44,3 +46,4 @@ armor_class = 15
 speed_ft = 30
 max_hp = 15
 weapon_id = "greataxe"
+xp = 100

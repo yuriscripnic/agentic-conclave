@@ -23,6 +23,9 @@ class Statblock:
     speed_ft: int
     max_hp: int
     weapon_id: str
+    # XP the statblock is worth when defeated (SRD 5.2; R8 Task 3). Zero is
+    # a legal value: a data file may declare a worthless or unknown creature.
+    xp: int = 0
 
     def __post_init__(self) -> None:
         if not self.statblock_id.strip():
@@ -52,3 +55,7 @@ class Statblock:
                 raise ValidationError(
                     f"statblock {field} must be at least 1, got {value}"
                 )
+        if self.xp < 0:
+            raise ValidationError(
+                f"statblock xp must be non-negative, got {self.xp}"
+            )

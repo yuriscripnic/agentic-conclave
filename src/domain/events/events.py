@@ -77,6 +77,20 @@ class CharacterDefeated(BaseEvent):
 
 
 @dataclass(frozen=True)
+class XpAwarded(BaseEvent):
+    character_id: CharacterId
+    amount: int
+    source_id: CharacterId
+
+
+@dataclass(frozen=True)
+class LevelGained(BaseEvent):
+    character_id: CharacterId
+    level: int
+    hp_gained: int
+
+
+@dataclass(frozen=True)
 class ActionRejected(BaseEvent):
     actor_id: CharacterId
     action_type: str

@@ -200,6 +200,7 @@ class GameService:
             speed_ft=command.speed_ft,
             hit_points=HitPoints(current=command.max_hp, maximum=command.max_hp),
             equipped_weapon=weapon,
+            xp_value=command.xp_value,
         )
 
     def start_combat(self, game_id: GameId) -> GameView:

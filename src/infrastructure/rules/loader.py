@@ -92,6 +92,15 @@ def _positive(row: dict[str, Any], key: str, where: str) -> int:
     return value
 
 
+def _non_negative(row: dict[str, Any], key: str, where: str, default: int) -> int:
+    value = row.get(key, default)
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise RulesetError(f"{where} {key} must be an int")
+    if value < 0:
+        raise RulesetError(f"{where} {key} must be >= 0, got {value}")
+    return value
+
+
 def _weapons(directory: Path) -> dict[str, Weapon]:
     weapons: dict[str, Weapon] = {}
     for row in _rows(_read_table(directory, "weapons.toml"), "weapons.toml"):
@@ -149,6 +158,7 @@ def _statblocks(directory: Path, weapons: dict[str, Weapon]) -> dict[str, Statbl
             speed_ft=_positive(row, "speed_ft", where),
             max_hp=_positive(row, "max_hp", where),
             weapon_id=weapon_id,
+            xp=_non_negative(row, "xp", where, default=0),
         )
     return statblocks
 

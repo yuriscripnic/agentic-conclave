@@ -47,6 +47,7 @@ def _statblock_command(entry: dict[str, Any], index: int, ruleset: Ruleset) -> A
             # is Finesse→DEX in data. Switching becomes a re-tuned-eval change.
             range_ft=weapon.range_ft,
         ),
+        xp_value=statblock.xp,
     )
 
 
