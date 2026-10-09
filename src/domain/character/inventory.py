@@ -3,8 +3,17 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from enum import StrEnum
 
+from domain.character.weapon import Weapon
 from domain.common.errors import InsufficientResourceError, ValidationError
+
+
+class ItemCategory(StrEnum):
+    WEAPON = "weapon"
+    ARMOR = "armor"
+    CONSUMABLE = "consumable"
+    MISC = "misc"
 
 
 @dataclass
@@ -12,6 +21,12 @@ class Item:
     item_id: str
     name: str
     quantity: int
+    category: ItemCategory = ItemCategory.MISC
+    weight_lbs: float = 1.0
+    healing: int = 0
+    armor_class: int = 0
+    dex_cap: int | None = None
+    weapon: Weapon | None = None
 
     def __post_init__(self) -> None:
         if not self.item_id.strip():
@@ -20,6 +35,40 @@ class Item:
             raise ValidationError("item name must be a non-empty string")
         if self.quantity < 1:
             raise ValidationError("item quantity must be at least 1")
+        if self.weight_lbs < 0:
+            raise ValidationError("item weight must be non-negative")
+        if self.healing < 0:
+            raise ValidationError("item healing must be non-negative")
+        _validate_coherence(self)
+
+
+def _validate_coherence(item: Item) -> None:
+    """Category/field coherence (R7 spec §2)."""
+    if item.category is ItemCategory.CONSUMABLE:
+        if item.healing <= 0:
+            raise ValidationError("a consumable must have healing > 0")
+    if item.category is ItemCategory.ARMOR:
+        if item.armor_class <= 0:
+            raise ValidationError("an armor item must have armor_class > 0")
+        if item.dex_cap is not None and item.dex_cap < 0:
+            raise ValidationError("armor dex_cap must be >= 0 or None")
+    if item.category is ItemCategory.WEAPON and item.weapon is None:
+        raise ValidationError("a weapon item must carry a weapon")
+    if item.category in (ItemCategory.MISC, ItemCategory.WEAPON):
+        if item.healing != 0:
+            raise ValidationError(
+                f"{item.category.value} items must have healing == 0"
+            )
+        if item.armor_class != 0:
+            raise ValidationError(
+                f"{item.category.value} items must have armor_class == 0"
+            )
+        if item.dex_cap is not None:
+            raise ValidationError(
+                f"{item.category.value} items must have dex_cap == None"
+            )
+        if item.weapon is not None and item.category is ItemCategory.MISC:
+            raise ValidationError("misc items must not carry a weapon")
 
 
 @dataclass
@@ -33,6 +82,13 @@ class Inventory:
 
     def get_item(self, item_id: str) -> Item | None:
         return self.items.get(item_id)
+
+    def weight_lbs(self) -> float:
+        """Total carried weight: sum of quantity * item weight."""
+        return sum(
+            (item.quantity * item.weight_lbs for item in self.items.values()),
+            start=0.0,
+        )
 
     def add_item(self, item_id: str, name: str, quantity: int) -> None:
         if quantity < 1:

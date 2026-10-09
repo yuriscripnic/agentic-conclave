@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 
 from domain.character.abilities import AbilityScores
-from domain.character.inventory import Inventory
+from domain.character.inventory import Inventory, Item
 from domain.character.vitals import HitPoints
 from domain.character.weapon import Weapon
 from domain.common.errors import ValidationError
@@ -75,6 +75,16 @@ class Character:
 
     def is_defeated(self) -> bool:
         return self.hit_points.is_defeated
+
+    def can_carry(self, item: Item, quantity: int) -> bool:
+        """True if adding quantity*item weight stays within strength capacity.
+
+        Capacity is the strength SCORE * 15 lbs (R7 spec §2).
+        """
+        capacity_lbs = self.ability_scores.strength * 15
+        current_lbs = self.inventory.weight_lbs()
+        added_lbs = quantity * item.weight_lbs
+        return current_lbs + added_lbs <= capacity_lbs
 
     def is_dead(self) -> bool:
         """True only once death is confirmed (3 failed death saves, etc.).
