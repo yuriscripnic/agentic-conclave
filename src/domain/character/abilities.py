@@ -65,3 +65,15 @@ class AbilityScores:
 
     def modifier(self, ability_type: AbilityType) -> int:
         return ability_modifier(self.score(ability_type))
+
+    def bumped(self, ability_type: AbilityType, amount: int) -> AbilityScores:
+        """A new AbilityScores with the given ability raised by ``amount``.
+
+        AbilityScores are frozen, so an increase (e.g. an ASI, R8) rebuilds
+        the object through this domain method instead of mutating in place.
+        """
+        values = {
+            ability: self.score(ability) + (amount if ability is ability_type else 0)
+            for ability in AbilityType
+        }
+        return AbilityScores(**values)

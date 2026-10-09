@@ -413,3 +413,57 @@ def test_legacy_character_document_defaults_to_no_equipped_armor() -> None:
     assert clone.inventory.items["chain-shirt"] == Item(
         item_id="chain-shirt", name="Chain shirt", quantity=1
     )
+
+
+def test_progression_fields_roundtrip() -> None:
+    game = _full_game()
+    fighter = game.characters[game.party_ids[0]]
+    fighter.xp = 2700
+    fighter.xp_value = 50
+    fighter.hit_dice_total = 3
+    fighter.hit_dice_spent = 1
+    fighter.pending_asi = 2
+
+    row = game_to_row(game)
+    document = row["state"]["characters"][0]
+    assert document["xp"] == 2700
+    assert document["xp_value"] == 50
+    assert document["hit_dice_total"] == 3
+    assert document["hit_dice_spent"] == 1
+    assert document["pending_asi"] == 2
+
+    rebuilt = game_from_row(row)
+    clone = rebuilt.characters[fighter.id]
+    assert clone.xp == 2700
+    assert clone.xp_value == 50
+    assert clone.hit_dice_total == 3
+    assert clone.hit_dice_spent == 1
+    assert clone.pending_asi == 2
+    assert clone.available_hit_dice() == 2
+
+
+def test_legacy_character_document_defaults_progression_fields_to_zero() -> None:
+    game = _full_game()
+    fighter = game.characters[game.party_ids[0]]
+    fighter.xp = 900
+    fighter.pending_asi = 2
+
+    legacy = game_to_row(game)
+    for character_document in legacy["state"]["characters"]:
+        for key in (
+            "xp",
+            "xp_value",
+            "hit_dice_total",
+            "hit_dice_spent",
+            "pending_asi",
+        ):
+            del character_document[key]
+            assert key not in character_document
+
+    rebuilt = game_from_row(legacy)
+    clone = rebuilt.characters[fighter.id]
+    assert clone.xp == 0
+    assert clone.xp_value == 0
+    assert clone.hit_dice_total == 0
+    assert clone.hit_dice_spent == 0
+    assert clone.pending_asi == 0

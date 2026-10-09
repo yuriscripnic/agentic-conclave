@@ -156,3 +156,160 @@ def test_mark_dead_confirms_death_only_at_zero_hp() -> None:
     arin.mark_dead()                   # the engine confirms death (R5)
     assert arin.is_dead()              # hp == 0 AND marked
     assert arin.is_defeated()          # still "down" as well
+
+
+# -- progression state (R8 Task 2) --------------------------------------------
+
+
+def test_progression_fields_default_to_zero() -> None:
+    arin = _character()
+    assert arin.xp == 0
+    assert arin.xp_value == 0
+    assert arin.hit_dice_total == 0
+    assert arin.hit_dice_spent == 0
+    assert arin.pending_asi == 0
+
+
+def test_gain_xp_accumulates_and_rejects_negative() -> None:
+    arin = _character()
+    arin.gain_xp(300)
+    assert arin.xp == 300
+    arin.gain_xp(50)
+    assert arin.xp == 350
+    with pytest.raises(ValidationError):
+        arin.gain_xp(-1)
+
+
+def test_apply_level_up_raises_level_and_hp_and_returns_amount() -> None:
+    arin = _character()
+    assert arin.apply_level_up(6) == 6
+    assert arin.level == 2
+    assert arin.hit_points.maximum == 18
+    assert arin.hit_points.current == 18
+
+
+def test_apply_level_up_rejects_non_positive_hp_gained() -> None:
+    arin = _character()
+    with pytest.raises(ValidationError):
+        arin.apply_level_up(0)
+    with pytest.raises(ValidationError):
+        arin.apply_level_up(-3)
+
+
+def test_apply_level_up_past_max_level_raises() -> None:
+    arin = _character(level=20)
+    with pytest.raises(ValidationError):
+        arin.apply_level_up(1)
+
+
+def test_apply_level_up_queues_asi_at_asi_levels() -> None:
+    arin = _character(level=3)
+    arin.apply_level_up(1)             # level 4: ASI level
+    assert arin.pending_asi == 2
+    arin.apply_level_up(1)             # level 5: not an ASI level
+    assert arin.pending_asi == 2
+    arin.apply_level_up(1)
+    arin.apply_level_up(1)
+    arin.apply_level_up(1)             # level 8: ASI level again
+    assert arin.pending_asi == 4
+
+
+def test_apply_level_up_adds_one_hit_die() -> None:
+    arin = _character()
+    arin.apply_level_up(2)
+    assert arin.hit_dice_total == 1
+    assert arin.available_hit_dice() == 1
+
+
+def test_hit_dice_spend_available_restore_arithmetic() -> None:
+    arin = _character(level=4)
+    arin.hit_dice_total = 4
+    arin.spend_hit_dice(2)
+    assert arin.hit_dice_spent == 2
+    assert arin.available_hit_dice() == 2
+    arin.restore_hit_dice(1)
+    assert arin.hit_dice_spent == 1
+    assert arin.available_hit_dice() == 3
+    arin.restore_hit_dice(5)           # floored at 0 spent
+    assert arin.hit_dice_spent == 0
+    assert arin.available_hit_dice() == 4
+
+
+def test_spend_hit_dice_rejects_invalid_amounts() -> None:
+    arin = _character(level=2)
+    arin.hit_dice_total = 2
+    with pytest.raises(ValidationError):
+        arin.spend_hit_dice(-1)
+    with pytest.raises(ValidationError):
+        arin.spend_hit_dice(3)         # more than available
+    arin.spend_hit_dice(2)
+    assert arin.available_hit_dice() == 0
+
+
+def test_restore_hit_dice_rejects_negative() -> None:
+    arin = _character()
+    with pytest.raises(ValidationError):
+        arin.restore_hit_dice(-1)
+
+
+def test_apply_asi_bumps_scores_and_consumes_pending_points() -> None:
+    arin = _character(level=4)
+    arin.pending_asi = 2
+    arin.apply_asi({"strength": 1, "dexterity": 1})
+    assert arin.ability_scores.strength == 17
+    assert arin.ability_scores.dexterity == 14
+    assert arin.pending_asi == 0
+
+
+def test_apply_asi_matches_ability_names_case_insensitively() -> None:
+    arin = _character(level=4)
+    arin.pending_asi = 1
+    arin.apply_asi({"Wisdom": 1})
+    assert arin.ability_scores.wisdom == 13
+
+
+def test_apply_asi_rejects_spending_more_than_pending() -> None:
+    arin = _character(level=4)
+    arin.pending_asi = 1
+    with pytest.raises(ValidationError):
+        arin.apply_asi({"strength": 2})
+    assert arin.pending_asi == 1       # nothing consumed on failure
+
+
+def test_apply_asi_rejects_scores_past_twenty() -> None:
+    arin = _character(level=4)
+    arin.pending_asi = 2
+    arin.apply_asi({"strength": 2})    # 16 -> 18 is fine
+    assert arin.pending_asi == 0
+
+    arin.pending_asi = 2
+    arin.apply_asi({"strength": 2})    # 18 -> 20 reaches the cap exactly
+    assert arin.ability_scores.strength == 20
+
+    arin.pending_asi = 1
+    with pytest.raises(ValidationError):
+        arin.apply_asi({"strength": 1})  # 20 -> 21 exceeds the cap
+    assert arin.pending_asi == 1       # nothing consumed on failure
+
+
+def test_apply_asi_rejects_unknown_ability_names() -> None:
+    arin = _character(level=4)
+    arin.pending_asi = 2
+    with pytest.raises(ValidationError):
+        arin.apply_asi({"luck": 1})
+    assert arin.pending_asi == 2
+
+
+def test_apply_asi_rejects_negative_bumps() -> None:
+    arin = _character(level=4)
+    arin.pending_asi = 2
+    with pytest.raises(ValidationError):
+        arin.apply_asi({"strength": -1})
+
+
+def test_apply_asi_with_no_bumps_is_a_noop() -> None:
+    arin = _character(level=4)
+    arin.pending_asi = 2
+    arin.apply_asi({})
+    assert arin.pending_asi == 2
+    assert arin.ability_scores.strength == 16

@@ -142,6 +142,11 @@ def _character_document(character: Character) -> dict[str, object]:
             skill.value for skill in character.skill_proficiencies
         ),
         "dead": character.is_dead(),
+        "xp": character.xp,
+        "xp_value": character.xp_value,
+        "hit_dice_total": character.hit_dice_total,
+        "hit_dice_spent": character.hit_dice_spent,
+        "pending_asi": character.pending_asi,
         "inventory": _inventory_document(character.inventory),
         "equipped_weapon": (
             None if character.equipped_weapon is None
@@ -415,6 +420,15 @@ def _character_from(document: Mapping[str, object]) -> Character:
             else _weapon_from(_require_dict(weapon_value, "character.equipped_weapon"))
         ),
         skill_proficiencies=_skill_proficiencies_from(document),
+        xp=_as_int(document.get("xp", 0), "character.xp"),
+        xp_value=_as_int(document.get("xp_value", 0), "character.xp_value"),
+        hit_dice_total=_as_int(
+            document.get("hit_dice_total", 0), "character.hit_dice_total"
+        ),
+        hit_dice_spent=_as_int(
+            document.get("hit_dice_spent", 0), "character.hit_dice_spent"
+        ),
+        pending_asi=_as_int(document.get("pending_asi", 0), "character.pending_asi"),
         equipped_armor=(
             None if armor_value is None
             else _item_from(
