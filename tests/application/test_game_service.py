@@ -9,10 +9,12 @@ from application.commands import (
 )
 from application.game_service import GameService
 from application.world_catalog import BattleMap
+from domain.character.inventory import ItemCategory
 from domain.common.errors import (
     CombatNotActiveError,
     GameNotFoundError,
     GameNotRunningError,
+    InsufficientResourceError,
     InvalidActionError,
     ValidationError,
 )
@@ -686,3 +688,277 @@ def test_long_rest_stands_a_zero_hp_member_up() -> None:
     assert len(removed) == 1
     assert removed[0].payload["reason"] == "removed"
     assert removed[0].payload["condition_type"] == "unconscious"
+
+
+# --- Inventory service paths (R7 task 4) --------------------------------------
+
+
+def _quiet_game() -> tuple[GameService, GameId, CharacterId, CharacterId]:
+    """A game with a fighter and a goblin, no combat started."""
+    service = _service()
+    game_id = service.create_game(CreateGameCommand(seed=1, campaign_name="Ruins"))
+    arin_id = service.add_character(game_id, _fighter_command())
+    goblin_id = service.add_character(game_id, _goblin_command())
+    return service, game_id, arin_id, goblin_id
+
+
+def _kill(service: GameService, game_id: GameId, cid: CharacterId) -> None:
+    """Stage a confirmed death directly (the rules engine does this in play)."""
+    game = service._game(game_id)
+    character = game.characters[cid]
+    character.apply_damage(character.hit_points.current)
+    character.mark_dead()
+
+
+def _stabilize(service: GameService, game_id: GameId, cid: CharacterId) -> None:
+    """Stage 0 hp + unconscious WITHOUT death (dying/stabilized, not dead)."""
+    from domain.rules.conditions import ActiveCondition, ConditionType
+
+    game = service._game(game_id)
+    character = game.characters[cid]
+    character.apply_damage(character.hit_points.current)
+    character.add_condition(ActiveCondition(type=ConditionType.UNCONSCIOUS))
+
+
+def test_add_item_records_item_gained_and_persists_stats() -> None:
+    service, game_id, arin_id, _ = _quiet_game()
+
+    service.add_item(
+        game_id,
+        arin_id,
+        "potion",
+        "Potion of Healing",
+        category="consumable",
+        healing=5,
+        weight_lbs=0.5,
+    )
+
+    game = service._game(game_id)
+    item = game.characters[arin_id].inventory.get_item("potion")
+    assert item is not None
+    assert item.quantity == 1
+    assert item.category is ItemCategory.CONSUMABLE
+    assert item.healing == 5
+    assert item.weight_lbs == 0.5
+    gained = [
+        e for e in service.get_events(game_id) if e.event_type == "item_gained"
+    ]
+    assert len(gained) == 1
+    assert gained[0].payload["character_id"] == str(arin_id)
+    assert gained[0].payload["item_id"] == "potion"
+    assert gained[0].payload["quantity"] == 1
+
+
+def test_add_item_builds_a_weapon_item_from_a_weapon_spec() -> None:
+    service, game_id, arin_id, _ = _quiet_game()
+
+    service.add_item(
+        game_id,
+        arin_id,
+        "javelin",
+        "Javelin",
+        category="weapon",
+        weapon=WeaponSpec(
+            weapon_id="javelin",
+            name="Javelin",
+            damage_die_count=1,
+            damage_die_size=6,
+            ability="strength",
+            range_ft=30,
+        ),
+    )
+
+    item = service._game(game_id).characters[arin_id].inventory.get_item("javelin")
+    assert item is not None
+    assert item.category is ItemCategory.WEAPON
+    assert item.weapon is not None
+    assert item.weapon.damage_die_size == 6
+    assert item.weapon.range_ft == 30
+
+
+def test_add_item_over_capacity_rejects_with_nothing_added() -> None:
+    # Review Focus 3: a str-16 fighter caps at 240 lbs; a 250 lb anvil does
+    # not fit and the rejection leaves the inventory untouched.
+    service, game_id, arin_id, _ = _quiet_game()
+
+    with pytest.raises(InsufficientResourceError):
+        service.add_item(
+            game_id, arin_id, "anvil", "Anvil", weight_lbs=250
+        )
+
+    inventory = service._game(game_id).characters[arin_id].inventory
+    assert inventory.get_item("anvil") is None
+    assert inventory.weight_lbs() == 0.0
+    assert not [
+        e for e in service.get_events(game_id) if e.event_type == "item_gained"
+    ]
+
+
+def test_add_item_for_an_unknown_character_rejects() -> None:
+    service, game_id, _, _ = _quiet_game()
+    with pytest.raises(InvalidActionError):
+        service.add_item(game_id, CharacterId.generate(), "torch", "Torch")
+
+
+def test_add_item_rejects_an_unknown_category() -> None:
+    service, game_id, arin_id, _ = _quiet_game()
+    with pytest.raises(ValidationError):
+        service.add_item(
+            game_id, arin_id, "torch", "Torch", category="relic"
+        )
+
+
+def test_add_gold_credits_the_purse_without_an_event() -> None:
+    # Decision: NO event for gold — gold totals are visible state, and the
+    # loot transfer is recorded on the gaining side via ItemGained("gold").
+    service, game_id, arin_id, _ = _quiet_game()
+
+    service.add_gold(game_id, arin_id, 50)
+
+    assert service._game(game_id).characters[arin_id].inventory.gold == 50
+    types = [e.event_type for e in service.get_events(game_id)]
+    assert types == ["game_created"]
+
+
+def test_add_gold_rejects_a_negative_amount() -> None:
+    service, game_id, arin_id, _ = _quiet_game()
+    with pytest.raises(ValidationError):
+        service.add_gold(game_id, arin_id, -1)
+
+
+def test_loot_item_moves_the_whole_stack_from_a_dead_source() -> None:
+    # Decision: loot moves the WHOLE stack of that item_id.
+    service, game_id, arin_id, goblin_id = _quiet_game()
+    service.add_item(game_id, goblin_id, "torch", "Torch", quantity=3)
+    _kill(service, game_id, goblin_id)
+
+    service.loot(game_id, arin_id, goblin_id, item_id="torch")
+
+    game = service._game(game_id)
+    assert game.characters[arin_id].inventory.get_item("torch").quantity == 3
+    assert game.characters[goblin_id].inventory.get_item("torch") is None
+    gained = [
+        e
+        for e in service.get_events(game_id)
+        if e.event_type == "item_gained"
+        and e.payload["character_id"] == str(arin_id)
+    ]
+    assert len(gained) == 1
+    assert gained[0].payload["item_id"] == "torch"
+    assert gained[0].payload["quantity"] == 3
+
+
+def test_loot_from_a_merely_defeated_source_rejects() -> None:
+    # Review Focus 4: a stabilized (0 hp, not dead) goblin is not lootable.
+    service, game_id, arin_id, goblin_id = _quiet_game()
+    service.add_item(game_id, goblin_id, "torch", "Torch", quantity=3)
+    _stabilize(service, game_id, goblin_id)
+
+    with pytest.raises(InvalidActionError):
+        service.loot(game_id, arin_id, goblin_id, item_id="torch")
+
+    game = service._game(game_id)
+    assert game.characters[goblin_id].inventory.get_item("torch").quantity == 3
+    assert game.characters[arin_id].inventory.get_item("torch") is None
+
+
+def test_loot_gold_moves_the_whole_purse() -> None:
+    service, game_id, arin_id, goblin_id = _quiet_game()
+    service.add_gold(game_id, goblin_id, 50)
+    _kill(service, game_id, goblin_id)
+
+    service.loot(game_id, arin_id, goblin_id, gold=True)
+
+    game = service._game(game_id)
+    assert game.characters[arin_id].inventory.gold == 50
+    assert game.characters[goblin_id].inventory.gold == 0
+    gained = [
+        e
+        for e in service.get_events(game_id)
+        if e.event_type == "item_gained"
+        and e.payload["character_id"] == str(arin_id)
+    ]
+    assert len(gained) == 1
+    assert gained[0].payload["item_id"] == "gold"
+    assert gained[0].payload["quantity"] == 50
+
+
+def test_loot_over_capacity_rejects_with_nothing_moved() -> None:
+    service, game_id, arin_id, goblin_id = _quiet_game()
+    # The fighter (str 16 -> 240 lbs) is loaded to 200 lbs; the goblin
+    # (str 8 -> 120 lbs) can hold a 100 lb chest. Looting it would put the
+    # fighter at 300 lbs: rejected, both inventories untouched.
+    service.add_item(game_id, arin_id, "anvil", "Anvil", weight_lbs=200)
+    service.add_item(game_id, goblin_id, "chest", "Chest", weight_lbs=100)
+    _kill(service, game_id, goblin_id)
+
+    with pytest.raises(InsufficientResourceError):
+        service.loot(game_id, arin_id, goblin_id, item_id="chest")
+
+    game = service._game(game_id)
+    assert game.characters[arin_id].inventory.get_item("chest") is None
+    assert game.characters[arin_id].inventory.get_item("anvil").quantity == 1
+    assert game.characters[goblin_id].inventory.get_item("chest").quantity == 1
+    assert not [
+        e
+        for e in service.get_events(game_id)
+        if e.event_type == "item_gained"
+        and e.payload["character_id"] == str(arin_id)
+        and e.payload["item_id"] == "chest"
+    ]
+
+
+def test_loot_rejects_an_unknown_looter_or_source() -> None:
+    service, game_id, arin_id, goblin_id = _quiet_game()
+    _kill(service, game_id, goblin_id)
+
+    with pytest.raises(InvalidActionError):
+        service.loot(game_id, CharacterId.generate(), goblin_id, item_id="torch")
+    with pytest.raises(InvalidActionError):
+        service.loot(game_id, arin_id, CharacterId.generate(), item_id="torch")
+
+
+def test_loot_rejects_an_item_the_source_does_not_carry() -> None:
+    service, game_id, arin_id, goblin_id = _quiet_game()
+    _kill(service, game_id, goblin_id)
+
+    with pytest.raises(InvalidActionError):
+        service.loot(game_id, arin_id, goblin_id, item_id="sword")
+
+    assert service._game(game_id).characters[arin_id].inventory.items == {}
+
+
+def test_loot_needs_an_item_or_the_gold_flag() -> None:
+    service, game_id, arin_id, goblin_id = _quiet_game()
+    _kill(service, game_id, goblin_id)
+    with pytest.raises(ValidationError):
+        service.loot(game_id, arin_id, goblin_id)
+
+
+def test_loot_can_move_an_item_and_the_gold_together() -> None:
+    # Decision: item_id and gold are independent branches; one call may do
+    # both, each recording its own ItemGained.
+    service, game_id, arin_id, goblin_id = _quiet_game()
+    service.add_item(game_id, goblin_id, "torch", "Torch", quantity=2)
+    service.add_gold(game_id, goblin_id, 25)
+    _kill(service, game_id, goblin_id)
+
+    service.loot(game_id, arin_id, goblin_id, item_id="torch", gold=True)
+
+    game = service._game(game_id)
+    looter = game.characters[arin_id].inventory
+    assert looter.get_item("torch").quantity == 2
+    assert looter.gold == 25
+    assert game.characters[goblin_id].inventory.items == {}
+    assert game.characters[goblin_id].inventory.gold == 0
+    gained = [
+        e
+        for e in service.get_events(game_id)
+        if e.event_type == "item_gained"
+        and e.payload["character_id"] == str(arin_id)
+    ]
+    assert len(gained) == 2
+    assert {(g.payload["item_id"], g.payload["quantity"]) for g in gained} == {
+        ("torch", 2),
+        ("gold", 25),
+    }

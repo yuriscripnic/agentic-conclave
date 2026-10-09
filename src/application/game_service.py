@@ -10,6 +10,7 @@ from application.commands import (
     CreateGameCommand,
     SubmitActionCommand,
     TravelCommand,
+    WeaponSpec,
 )
 from application.ports import GameRepository
 from application.views import (
@@ -24,6 +25,7 @@ from application.views import (
 from application.world_catalog import BattleMap
 from domain.character.abilities import AbilityScores, AbilityType
 from domain.character.character import Character, CharacterClass, CharacterType
+from domain.character.inventory import Inventory, Item, ItemCategory
 from domain.character.vitals import HitPoints
 from domain.character.weapon import Weapon
 from domain.combat.engine import CombatEngine
@@ -33,6 +35,7 @@ from domain.common.errors import (
     AgentDecisionFailedError,
     CombatNotActiveError,
     GameNotRunningError,
+    InsufficientResourceError,
     InvalidActionError,
     ValidationError,
 )
@@ -43,6 +46,7 @@ from domain.events.events import (
     GameCreated,
     GameStarted,
     HealingApplied,
+    ItemGained,
     LongRestCompleted,
 )
 from domain.rules.conditions import ConditionType
@@ -63,6 +67,18 @@ _CHARACTER_TYPES: dict[str, CharacterType] = {
     "enemy": CharacterType.MONSTER,
     "npc": CharacterType.NPC,
 }
+
+
+def _weapon_from_spec(spec: WeaponSpec) -> Weapon:
+    """Map the command carry-type onto the domain Weapon value object."""
+    return Weapon(
+        weapon_id=spec.weapon_id,
+        name=spec.name,
+        damage_die_count=spec.damage_die_count,
+        damage_die_size=spec.damage_die_size,
+        ability=AbilityType(spec.ability),
+        range_ft=spec.range_ft,
+    )
 
 
 class GameService:
@@ -161,18 +177,7 @@ class GameService:
             raise ValidationError(
                 f"unknown character type: {command.character_type}"
             )
-        weapon = (
-            None
-            if command.weapon is None
-            else Weapon(
-                weapon_id=command.weapon.weapon_id,
-                name=command.weapon.name,
-                damage_die_count=command.weapon.damage_die_count,
-                damage_die_size=command.weapon.damage_die_size,
-                ability=AbilityType(command.weapon.ability),
-                range_ft=command.weapon.range_ft,
-            )
-        )
+        weapon = None if command.weapon is None else _weapon_from_spec(command.weapon)
         return Character(
             id=CharacterId.generate(),
             name=command.name,
@@ -511,6 +516,167 @@ class GameService:
             view=self.get_view(game_id),
             game_over=False,
         )
+
+    # -- inventory / loot --------------------------------------------------
+
+    def _require_character(self, game: Game, character_id: CharacterId) -> Character:
+        character = game.characters.get(character_id)
+        if character is None:
+            raise InvalidActionError(
+                f"invalid target: no character '{character_id}' in this game"
+            )
+        return character
+
+    def add_item(
+        self,
+        game_id: GameId,
+        character_id: CharacterId,
+        item_id: str,
+        name: str,
+        category: str = "misc",
+        quantity: int = 1,
+        *,
+        weapon: WeaponSpec | None = None,
+        **stats: object,
+    ) -> None:
+        """Give a character an item (GM/scene setup path, R7 spec §4).
+
+        Over capacity the whole call is rejected with
+        ``InsufficientResourceError`` and nothing is added (Review Focus 3).
+        ``stats`` accepts the Item fields ``healing``, ``armor_class``,
+        ``dex_cap`` and ``weight_lbs``; ``weapon`` is a ``WeaponSpec``; any
+        other key is a ``ValidationError``.
+        """
+        game = self._game(game_id)
+        character = self._require_character(game, character_id)
+        item = self._build_item(item_id, name, category, quantity, weapon, stats)
+        if not character.can_carry(item, quantity):
+            raise InsufficientResourceError(
+                f"'{name}' does not fit in {character.name}'s carry capacity"
+            )
+        self._merge_item(character.inventory, item)
+        self._collector(game).record(
+            ItemGained(
+                character_id=character_id, item_id=item_id, quantity=quantity
+            )
+        )
+        self._persist(game)
+
+    @staticmethod
+    def _build_item(
+        item_id: str,
+        name: str,
+        category: str,
+        quantity: int,
+        weapon: WeaponSpec | None,
+        stats: Mapping[str, object],
+    ) -> Item:
+        try:
+            item_category = ItemCategory(category)
+        except ValueError as error:
+            raise ValidationError(f"unknown item category: {category}") from error
+        unknown = set(stats) - {"healing", "armor_class", "dex_cap", "weight_lbs"}
+        if unknown:
+            raise ValidationError(f"unknown item stats: {sorted(unknown)}")
+        return Item(
+            item_id=item_id,
+            name=name,
+            quantity=quantity,
+            category=item_category,
+            weight_lbs=stats.get("weight_lbs", 1.0),  # type: ignore[arg-type]
+            healing=stats.get("healing", 0),  # type: ignore[arg-type]
+            armor_class=stats.get("armor_class", 0),  # type: ignore[arg-type]
+            dex_cap=stats.get("dex_cap"),  # type: ignore[arg-type]
+            weapon=None if weapon is None else _weapon_from_spec(weapon),
+        )
+
+    @staticmethod
+    def _merge_item(
+        inventory: Inventory, item: Item
+    ) -> None:
+        """Add a fully-specified item; an existing stack keeps ITS stats."""
+        existing = inventory.items.get(item.item_id)
+        if existing is None:
+            inventory.items[item.item_id] = item
+        else:
+            existing.quantity += item.quantity
+
+    def add_gold(
+        self, game_id: GameId, character_id: CharacterId, amount: int
+    ) -> None:
+        """Credit a character's gold purse (R7 spec §4).
+
+        Decision: NO event — gold totals are visible state; a loot transfer
+        is recorded on the gaining side as ``ItemGained(item_id="gold")``.
+        """
+        game = self._game(game_id)
+        character = self._require_character(game, character_id)
+        character.inventory.add_gold(amount)
+        self._persist(game)
+
+    def loot(
+        self,
+        game_id: GameId,
+        looter_id: CharacterId,
+        source_id: CharacterId,
+        item_id: str | None = None,
+        gold: bool = False,
+    ) -> None:
+        """Move items/gold from a DEAD source to the looter (R7 spec §4).
+
+        A merely-defeated (dying/stabilized) source is not lootable
+        (Review Focus 4 -> ``InvalidActionError``). ``item_id`` moves the
+        WHOLE stack; ``gold=True`` moves the source's entire purse. The two
+        requests are independent branches — one call may do both, each
+        recording its own ``ItemGained``. Capacity is checked on the looter
+        before anything moves, so an over-capacity loot is atomic.
+        """
+        game = self._game(game_id)
+        looter = self._require_character(game, looter_id)
+        source = self._require_character(game, source_id)
+        if item_id is None and not gold:
+            raise ValidationError("loot needs an item_id or gold=True")
+        if not source.is_dead():
+            raise InvalidActionError(
+                f"invalid target: '{source.name}' is not dead"
+            )
+        collector = self._collector(game)
+        if item_id is not None:
+            moved = self._loot_item(looter, source, item_id)
+            collector.record(
+                ItemGained(
+                    character_id=looter_id, item_id=item_id, quantity=moved
+                )
+            )
+        if gold:
+            amount = source.inventory.gold
+            if amount > 0:
+                source.inventory.spend_gold(amount)
+                looter.inventory.add_gold(amount)
+                collector.record(
+                    ItemGained(
+                        character_id=looter_id, item_id="gold", quantity=amount
+                    )
+                )
+        self._persist(game)
+
+    @staticmethod
+    def _loot_item(
+        looter: Character, source: Character, item_id: str
+    ) -> int:
+        """Move the WHOLE stack of item_id; returns the moved quantity."""
+        item = source.inventory.get_item(item_id)
+        if item is None:
+            raise InvalidActionError(
+                f"invalid target: '{source.name}' carries no '{item_id}'"
+            )
+        if not looter.can_carry(item, item.quantity):
+            raise InsufficientResourceError(
+                f"'{item.name}' does not fit in {looter.name}'s carry capacity"
+            )
+        del source.inventory.items[item_id]
+        GameService._merge_item(looter.inventory, item)
+        return item.quantity
 
     # -- travel / scenes ---------------------------------------------------
 
