@@ -18,6 +18,7 @@ class CharacterView:
     armor_class: int
     conditions: list[str]
     is_defeated: bool
+    is_dead: bool = False
 
 
 @dataclass(frozen=True)

@@ -373,14 +373,13 @@ class GameService:
                 engine.advance_turn(game, combat, collector)
             else:
                 if any(
-                    not game.characters[opponent].is_defeated()
+                    not game.characters[opponent].is_dead()
                     for opponent in game.opponents_of(actor_id)
                 ):
                     proposal = SimpleMeleeEnemyPolicy().decide(game, actor_id)
                     engine.resolve(game, combat, proposal, collector)
-                # else: nothing living to attack — the turn passes instead of
-                # raising, so a fight whose every party member is down ends
-                # through death saves instead of hanging the CLI (R5).
+                # else: no opponent left to attack — the turn passes instead
+                # of raising, so the chain never hangs the CLI (R5).
                 if combat.status is CombatStatus.ACTIVE:
                     engine.advance_turn(game, combat, collector)
             guard += 1
@@ -665,6 +664,7 @@ class GameService:
             armor_class=character.armor_class,
             conditions=[c.type.value for c in character.conditions],
             is_defeated=character.is_defeated(),
+            is_dead=character.is_dead(),
         )
 
     def get_events(self, game_id: GameId) -> list[EventEnvelope]:

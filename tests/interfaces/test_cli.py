@@ -207,10 +207,10 @@ def test_main_gm_fake_shows_opening_narration_and_npc_reply(
 ) -> None:
     monkeypatch.delenv("DATABASE_URL", raising=False)
     console, buffer = _console()
-    # R5 interim (Task 3): the fight stalls once every foe is dropped, so the
-    # script quits deliberately (a winner becomes reachable again in
-    # Task 4/5). Line plan mirrors test_main_full_fight_reaches_the_drop_stall,
-    # with one `say` in front.
+    # R5 (final review): the fight no longer stalls — the enemy chain keeps
+    # attacking down-but-not-dead party members until a winner is decided.
+    # Line plan mirrors test_main_full_fight_reaches_a_winner, with one
+    # `say` in front.
     lines = (
         ["say what do you want from us?"]
         + ["attack goblin scout"] * 6
@@ -227,8 +227,9 @@ def test_main_gm_fake_shows_opening_narration_and_npc_reply(
 def test_main_gm_off_prints_no_gm_lines(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("DATABASE_URL", raising=False)
     console, buffer = _console()
-    # R5 interim (Task 3): the fight stalls once every foe is dropped, so the
-    # script quits deliberately. Line plan mirrors the gm-fake variant.
+    # R5 (final review): the fight no longer stalls — a winner is reachable,
+    # so the script only quits when the player types /quit. Line plan mirrors
+    # the gm-fake variant.
     lines = (
         ["say what do you want from us?"]
         + ["attack goblin scout"] * 6

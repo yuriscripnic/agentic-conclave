@@ -102,3 +102,4 @@ def test_cli_game_on_postgres_persists_game_and_events(
     assert games[-1]["version"] > 1
     assert "attack_resolved" in event_types
     assert "damage_applied" in event_types
+    assert "combat_ended" in event_types

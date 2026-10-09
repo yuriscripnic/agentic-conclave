@@ -18,7 +18,9 @@ from application.views import (
 )
 
 
-def _character(character_id: str, name: str, *, defeated: bool = False) -> CharacterView:
+def _character(
+    character_id: str, name: str, *, defeated: bool = False, dead: bool = False
+) -> CharacterView:
     return CharacterView(
         id=character_id,
         name=name,
@@ -29,10 +31,16 @@ def _character(character_id: str, name: str, *, defeated: bool = False) -> Chara
         armor_class=16,
         conditions=[],
         is_defeated=defeated,
+        is_dead=dead,
     )
 
 
-def _view(*, active: str = "brix", goblin_defeated: bool = False) -> GameView:
+def _view(
+    *,
+    active: str = "brix",
+    goblin_defeated: bool = False,
+    goblin_dead: bool = False,
+) -> GameView:
     combat = CombatView(
         round_number=2,
         status="active",
@@ -47,7 +55,11 @@ def _view(*, active: str = "brix", goblin_defeated: bool = False) -> GameView:
         campaign_name="The Forgotten Ruins",
         status="running",
         party=[_character("arin", "Arin"), _character("brix", "Brix")],
-        enemies=[_character("gob", "Goblin", defeated=goblin_defeated)],
+        enemies=[
+            _character(
+                "gob", "Goblin", defeated=goblin_defeated, dead=goblin_dead
+            )
+        ],
         combat=combat,
     )
 
@@ -94,8 +106,17 @@ def test_first_living_opponent_from_party_side() -> None:
     assert first_living_opponent(_view(), "brix") == "gob"
 
 
-def test_first_living_opponent_returns_none_when_all_defeated() -> None:
-    assert first_living_opponent(_view(goblin_defeated=True), "brix") is None
+def test_first_living_opponent_targets_a_down_but_not_dead_opponent() -> None:
+    # R5 final review: 0 hp without confirmed death is still a legal target.
+    assert (
+        first_living_opponent(_view(goblin_defeated=True), "brix") == "gob"
+    )
+
+
+def test_first_living_opponent_returns_none_when_all_dead() -> None:
+    assert (
+        first_living_opponent(_view(goblin_dead=True), "brix") is None
+    )
 
 
 def test_first_living_opponent_from_enemy_side() -> None:

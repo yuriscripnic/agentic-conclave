@@ -231,6 +231,44 @@ def test_r5_events_render_one_line_each() -> None:
         assert line is not None, f"{event_type} must render one line"
 
 
+def test_death_save_lines_do_not_claim_a_natural_one_for_automatic_failures() -> None:
+    # Final review: `automatic` means damage-at-0, not a rolled natural 1.
+    automatic = describe_event(
+        _envelope("death_save_failed", {"character_id": "c1", "automatic": True}),
+        {"c1": "Arin"},
+    )
+    assert automatic == "☠ Arin fails a death saving throw (damage at 0 hp)."
+    assert "natural 1" not in automatic
+    rolled = describe_event(
+        _envelope("death_save_failed", {"character_id": "c1", "automatic": False}),
+        {"c1": "Arin"},
+    )
+    assert rolled == "☠ Arin fails a death saving throw."
+
+
+def test_the_nat_twenty_death_save_rally_is_not_labelled_no_change() -> None:
+    rally = describe_event(
+        _envelope(
+            "death_save_resolved",
+            {"character_id": "c1", "roll": 20, "success": None},
+        ),
+        {"c1": "Arin"},
+    )
+    assert rally == "💀 Arin death saving throw: 20 — rallies!"
+    assert "no change" not in rally
+
+
+def test_healing_line_ends_with_a_period() -> None:
+    healed = describe_event(
+        _envelope(
+            "healing_applied",
+            {"character_id": "c1", "amount": 4, "hp_before": 0, "hp_after": 4},
+        ),
+        {"c1": "Arin"},
+    )
+    assert healed == "✨ Arin regains 4 hp (0 → 4)."
+
+
 def test_describe_dodge_and_readied_action_lines() -> None:
     dodge = describe_event(
         _envelope("dodge_resolved", {"character_id": "c1"}), {"c1": "Arin"}

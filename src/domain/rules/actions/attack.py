@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-from domain.character.character import Character
-from domain.combat.state import Combat, DeathSaveTracker
-from domain.events.collector import EventCollector
+from domain.combat.death import confirm_death
+from domain.combat.state import DeathSaveTracker
 from domain.events.events import (
     ActionRejected,
     AttackRequested,
     AttackResolved,
-    CharacterDefeated,
-    ConditionRemoved,
     DamageApplied,
     DeathSaveFailed,
     DroppedUnconscious,
@@ -270,7 +267,7 @@ class AttackResolver:
         # and damage to an already-0-hp target is automatic death-save
         # failures (two on a critical).
         if damage >= target.hit_points.maximum:
-            self._confirm_death(target, combat, collector)
+            confirm_death(game, combat, collector, target.id)
         elif target.hit_points.current == 0:
             if target.id in combat.dying:
                 tracker = combat.dying[target.id]
@@ -295,31 +292,5 @@ class AttackResolver:
                     DeathSaveFailed(character_id=target.id, automatic=True)
                 )
                 if tracker.failures >= 3:
-                    self._confirm_death(target, combat, collector)
+                    confirm_death(game, combat, collector, target.id)
         return result
-
-    def _confirm_death(
-        self,
-        target: Character,
-        combat: Combat,
-        collector: EventCollector,
-    ) -> None:
-        """Instant or accumulated death: mark dead, strip unconscious, record.
-
-        The unconscious condition is removed with reason "defeated" (the R4
-        removal reason set), and the dead character leaves ``combat.dying``:
-        a corpse is out of the fight, so later attacks on it are rejected as
-        ``invalid_target`` instead of re-recording death-save failures.
-        """
-        target.mark_dead()
-        combat.dying.pop(target.id, None)
-        if target.has_condition(ConditionType.UNCONSCIOUS):
-            target.remove_condition(ConditionType.UNCONSCIOUS)
-            collector.record(
-                ConditionRemoved(
-                    character_id=target.id,
-                    condition_type=ConditionType.UNCONSCIOUS.value,
-                    reason="defeated",
-                )
-            )
-        collector.record(CharacterDefeated(character_id=target.id))

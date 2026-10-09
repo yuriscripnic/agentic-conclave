@@ -465,7 +465,9 @@ def test_submit_action_on_a_dying_actor_auto_passes_the_turn() -> None:
     assert report.accepted is True
     types = [e.event_type for e in report.events]
     assert "death_save_resolved" in types
-    assert "attack_resolved" not in types  # no proposal was resolved
+    # The chain attacks the dying member too (down-but-not-dead is a legal
+    # target; R5 final review) — here the goblin's swing misses (seed 42).
+    assert "attack_resolved" in types
     view = service.get_view(game_id)
     assert view.combat is not None
     # Two combatants: after the dying actor's auto-pass and the goblin's
@@ -493,6 +495,43 @@ def test_submit_action_on_a_dying_actor_gives_the_enemy_chain_their_turns() -> N
         e.payload["actor_id"] for e in report.events if e.event_type == "turn_started"
     ]
     assert str(goblin_id) in started
+
+
+def test_the_enemy_chain_finishes_off_a_downed_party() -> None:
+    # Final-review hang fix: with every party member down, the enemy still
+    # attacks (the policy targets down-but-not-dead opponents), and the
+    # third death-save failure ends the combat with the enemies winning —
+    # instead of the chain passing turns forever.
+    service, game_id, arin_id, goblin_id = _started_game(seed=42)
+    game = service._game(game_id)
+    combat = service._combats[game_id]
+    from domain.combat.state import DeathSaveTracker
+    from domain.rules.conditions import ActiveCondition, ConditionType
+
+    arin = game.characters[arin_id]
+    arin.apply_damage(arin.hit_points.current)
+    arin.add_condition(ActiveCondition(type=ConditionType.UNCONSCIOUS))
+    combat.dying[arin_id] = DeathSaveTracker(failures=2)
+    combat.turn_index = [
+        i for i, e in enumerate(combat.entries) if e.character_id == goblin_id
+    ][0]
+
+    report = service.run_active_enemy_turns(game_id)
+    # The goblin's attack misses (seed 42); the party side is seated next, so
+    # the dying member's own auto-passed turn rolls the third death-save
+    # failure and ends the fight.
+    assert report.game_over is False
+    report = service.yield_turn(game_id)
+
+    assert report.game_over is True
+    assert game.characters[arin_id].is_dead()
+    assert game.status.value == "ended"
+    resolved = [
+        e for e in report.events if e.event_type == "death_save_resolved"
+    ][0]
+    assert resolved.payload["success"] is False
+    ended = [e for e in report.events if e.event_type == "combat_ended"][0]
+    assert ended.payload["winner_side"] == "enemies"
 
 
 def test_submit_action_accepts_stabilize_at_the_boundary() -> None:

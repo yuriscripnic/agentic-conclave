@@ -5,12 +5,12 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from domain.character.character import Character
+from domain.combat.death import confirm_death
 from domain.combat.state import Combat, CombatStatus, roll_initiative
 from domain.common.errors import ValidationError
 from domain.common.ids import CharacterId
 from domain.events.collector import EventCollector
 from domain.events.events import (
-    CharacterDefeated,
     CombatEnded,
     CombatStarted,
     ConditionApplied,
@@ -248,7 +248,8 @@ class CombatEngine:
             # A dying actor's turn is their death save (R5): recovery saves
             # are skipped — dying characters roll death saves only.
             self._roll_death_save(game, combat, collector, actor_id)
-        else:
+        elif not actor.is_dead():
+            # A corpse (died mid-round, popped from `dying`) rolls nothing.
             self._roll_recovery_saves(game, collector, actor_id)
         collector.record(
             TurnEnded(round_number=combat.round_number, actor_id=actor_id)
@@ -299,7 +300,7 @@ class CombatEngine:
         if tracker.failures >= 3:
             # Already dead on paper (e.g. failures staged by a test): confirm
             # the death without spending a roll.
-            self._confirm_death(game, combat, collector, actor_id)
+            confirm_death(game, combat, collector, actor_id)
             return
         natural = self._dice.roll_d20().natural
         assert natural is not None  # a single-die d20 always yields a natural
@@ -337,29 +338,7 @@ class CombatEngine:
             DeathSaveResolved(character_id=actor_id, roll=natural, success=False)
         )
         if tracker.failures >= 3:
-            self._confirm_death(game, combat, collector, actor_id)
-
-    def _confirm_death(
-        self,
-        game: Game,
-        combat: Combat,
-        collector: EventCollector,
-        character_id: CharacterId,
-    ) -> None:
-        """Accumulated death: mark dead, leave dying, strip unconscious."""
-        character = game.characters[character_id]
-        character.mark_dead()
-        combat.dying.pop(character_id, None)
-        if character.has_condition(ConditionType.UNCONSCIOUS):
-            character.remove_condition(ConditionType.UNCONSCIOUS)
-            collector.record(
-                ConditionRemoved(
-                    character_id=character_id,
-                    condition_type=ConditionType.UNCONSCIOUS.value,
-                    reason="defeated",
-                )
-            )
-        collector.record(CharacterDefeated(character_id=character_id))
+            confirm_death(game, combat, collector, actor_id)
 
     def _roll_recovery_saves(
         self, game: Game, collector: EventCollector, actor_id: CharacterId

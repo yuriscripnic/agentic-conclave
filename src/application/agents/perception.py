@@ -70,11 +70,16 @@ def build_perception(view: GameView, actor_id: str) -> AgentPerception:
 
 
 def first_living_opponent(view: GameView, actor_id: str) -> str | None:
-    """The deterministic fallback target: the first living opponent of the actor's side."""
+    """The deterministic fallback target: the first opponent still in the fight.
+
+    A down-but-not-dead opponent (0 hp, dying or stabilized) is still a legal
+    attack target, so only confirmed death removes one from consideration
+    (R5 final review — otherwise the fallback stalls an all-down fight).
+    """
     self_view = _find(view.party, actor_id) or _find(view.enemies, actor_id)
     if self_view is None:
         raise AgentNotInCombatError(f"character {actor_id} is not part of this game")
     for character in _opponents_of(view, self_view):
-        if not character.is_defeated:
+        if not character.is_dead:
             return character.id
     return None

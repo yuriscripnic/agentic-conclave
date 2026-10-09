@@ -503,9 +503,24 @@ def test_enemy_policy_targets_first_living_opponent() -> None:
     assert proposal.target_id == game.party_ids[0]
 
 
-def test_enemy_policy_raises_without_living_opponents() -> None:
+def test_enemy_policy_targets_a_down_but_not_dead_opponent() -> None:
+    # Final-review hang fix: with every party member at 0 hp (stabilized or
+    # dying) the enemy must still propose an attack — otherwise the chain
+    # passes turns forever and the fight never ends.
     game = _game(_fighter("A"), _goblin("G"))
     game.characters[game.party_ids[0]].apply_damage(999)
+    policy = SimpleMeleeEnemyPolicy()
+
+    proposal = policy.decide(game, game.enemy_ids[0])
+
+    assert proposal.target_id == game.party_ids[0]
+
+
+def test_enemy_policy_raises_without_living_opponents() -> None:
+    game = _game(_fighter("A"), _goblin("G"))
+    fighter = game.characters[game.party_ids[0]]
+    fighter.apply_damage(999)
+    fighter.mark_dead()
     policy = SimpleMeleeEnemyPolicy()
 
     with pytest.raises(AgentDecisionFailedError):
@@ -902,6 +917,22 @@ def test_recovery_save_failure_keeps_condition() -> None:
                 if e.event_type == "recovery_save_resolved"][-1]
     assert resolved.payload["success"] is False
     assert resolved.payload["total"] == 10
+    assert "condition_removed" not in types
+
+
+def test_a_corpse_rolls_no_recovery_save_on_its_turn_end() -> None:
+    # Final review: a character who died mid-round was popped from
+    # `combat.dying`; their own turn end must not emit recovery saves.
+    engine, game, combat, collector, actor_id = _poisoned_actor_setup(9)
+    actor = game.characters[actor_id]
+    actor.apply_damage(actor.hit_points.current)  # hp 0: the corpse state
+    actor.mark_dead()
+
+    engine.advance_turn(game, combat, collector)
+
+    types = [e.event_type for e in collector.events]
+    assert "recovery_save_requested" not in types
+    assert "recovery_save_resolved" not in types
     assert "condition_removed" not in types
 
 

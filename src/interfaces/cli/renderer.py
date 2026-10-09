@@ -208,16 +208,15 @@ def describe_event(
         )
     if envelope.event_type == "death_save_failed":
         name = _name(payload, name_by_id, "character_id")
-        detail = " (rolled a natural 1)" if payload["automatic"] else ""
+        detail = " (damage at 0 hp)" if payload["automatic"] else ""
         return f"☠ {name} fails a death saving throw{detail}."
     if envelope.event_type == "death_save_resolved":
         name = _name(payload, name_by_id, "character_id")
+        if payload["success"] is None:
+            # success=None is the nat-20 rally, not "no change".
+            return f"💀 {name} death saving throw: {payload['roll']} — rallies!"
         outcome = "success" if payload["success"] else "failure"
-        return (
-            f"💀 {name} death saving throw: {payload['roll']} — {outcome}."
-            if payload["success"] is not None
-            else f"💀 {name} death saving throw: {payload['roll']} — no change."
-        )
+        return f"💀 {name} death saving throw: {payload['roll']} — {outcome}."
     if envelope.event_type == "stabilized":
         return (
             f"🩹 {_name(payload, name_by_id, 'character_id')} is stabilized"
@@ -239,7 +238,7 @@ def describe_event(
         name = _name(payload, name_by_id, "character_id")
         return (
             f"✨ {name} regains {payload['amount']} hp"
-            f" ({payload['hp_before']} → {payload['hp_after']})"
+            f" ({payload['hp_before']} → {payload['hp_after']})."
         )
     if envelope.event_type == "long_rest_completed":
         rested = ", ".join(
