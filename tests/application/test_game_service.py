@@ -943,6 +943,43 @@ def _stage_xp(service: GameService, game_id: GameId, cid: CharacterId, xp: int) 
     service._game(game_id).characters[cid].xp = xp
 
 
+def test_created_characters_start_with_one_hit_die_per_level() -> None:
+    # SRD: a character starts with one hit die per level; a fresh level-1
+    # fighter has 1 die to spend on a short rest, a level-3 one has 3.
+    service = _service()
+    game_id = service.create_game(CreateGameCommand(seed=1, campaign_name="Ruins"))
+    arin_id = service.add_character(game_id, _fighter_command())
+    veteran_id = service.add_character(
+        game_id,
+        AddCharacterCommand(
+            name="Vera",
+            character_type="player",
+            character_class="fighter",
+            level=3,
+            strength=16,
+            dexterity=13,
+            constitution=15,
+            intelligence=10,
+            wisdom=12,
+            charisma=9,
+            armor_class=16,
+            speed_ft=30,
+            max_hp=28,
+            weapon=WeaponSpec(
+                weapon_id="longsword",
+                name="Longsword",
+                damage_die_count=1,
+                damage_die_size=8,
+                range_ft=5,
+            ),
+        ),
+    )
+
+    game = service._game(game_id)
+    assert game.characters[arin_id].hit_dice_total == 1
+    assert game.characters[veteran_id].hit_dice_total == 3
+
+
 def test_level_up_rejects_xp_below_the_next_threshold() -> None:
     # XP_THRESHOLDS[1] = 300: a level-1 fighter with 299 xp is already at the
     # level his xp supports (level_from_xp(299) == 1) — rejected, no change.

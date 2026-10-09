@@ -211,6 +211,9 @@ class GameService:
             hit_points=HitPoints(current=command.max_hp, maximum=command.max_hp),
             equipped_weapon=weapon,
             xp_value=command.xp_value,
+            # SRD: a character starts with one hit die per level (R8 ruling;
+            # the domain default stays 0 for legacy/persistence documents).
+            hit_dice_total=command.level,
         )
 
     def start_combat(self, game_id: GameId) -> GameView:
