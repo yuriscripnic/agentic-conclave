@@ -29,6 +29,7 @@ from domain.character.inventory import Inventory, Item, ItemCategory
 from domain.character.vitals import HitPoints
 from domain.character.weapon import Weapon
 from domain.combat.engine import CombatEngine
+from domain.combat.healing import heal_and_wake
 from domain.combat.policy import SimpleMeleeEnemyPolicy
 from domain.combat.state import Combat, CombatStatus
 from domain.common.errors import (
@@ -46,10 +47,19 @@ from domain.events.events import (
     GameCreated,
     GameStarted,
     HealingApplied,
+    HitDiceSpent,
     ItemGained,
+    LevelGained,
     LongRestCompleted,
+    ShortRestCompleted,
 )
 from domain.rules.conditions import ConditionType
+from domain.rules.progression import (
+    CLASS_HIT_DIE,
+    MAX_LEVEL,
+    average_hit_die,
+    level_from_xp,
+)
 from domain.rules.skills import SkillType
 from domain.events.repository import EventRepository
 from domain.rules.actions import ActionType, AttackProposal, GenericActionProposal
@@ -469,7 +479,8 @@ class GameService:
         ``LongRestCompleted`` lists the members who RECEIVED healing; a
         fully-healed party completes the rest with an empty id list. A member
         raised from 0 hp also loses ``unconscious`` (spec §3: any path that
-        raises hp above 0 stands them up).
+        raises hp above 0 stands them up). R8: spent hit dice are restored
+        until half the total (minimum one) is available.
         """
         game = self._game(game_id)
         combat = self._combats.get(game_id)
@@ -506,7 +517,150 @@ class GameService:
                         reason="removed",
                     )
                 )
+        # R8: a long rest also returns spent hit dice until half the total
+        # (minimum one) is available again. No separate event — the pool is
+        # visible state and LongRestCompleted already marks the rest.
+        for character_id in game.party_ids:
+            character = game.characters[character_id]
+            if character.is_dead():
+                continue
+            target_available = max(1, character.hit_dice_total // 2)
+            character.restore_hit_dice(
+                max(0, target_available - character.available_hit_dice())
+            )
         collector.record(LongRestCompleted(character_ids=tuple(healed)))
+        events = self._persist(game)
+        return TurnReport(
+            game_id=str(game_id),
+            accepted=True,
+            error_code="",
+            reason="",
+            events=events,
+            view=self.get_view(game_id),
+            game_over=False,
+        )
+
+    # -- progression (R8) --------------------------------------------------
+
+    def level_up(self, game_id: GameId, character_id: CharacterId) -> None:
+        """Manually level a character whose xp has crossed the next threshold.
+
+        The combat auto-level (R8 Task 3) keeps a character current for its
+        xp as it is awarded; this service path covers xp granted outside that
+        path. A classless character has no hit die to average, so it can
+        never level. The hp gain is the class's average hit die plus the
+        Constitution modifier (minimum 1, SRD 5.2).
+        """
+        game = self._game(game_id)
+        character = self._require_character(game, character_id)
+        if character.character_class is None:
+            raise InvalidActionError(
+                f"invalid target: '{character.name}' has no class to level"
+            )
+        if character.level >= MAX_LEVEL:
+            raise InvalidActionError(
+                f"'{character.name}' is already at max level {MAX_LEVEL}"
+            )
+        # xp < XP_THRESHOLDS[level] is exactly level_from_xp(xp) == level:
+        # the character is already current for the xp it holds.
+        if level_from_xp(character.xp) == character.level:
+            raise InvalidActionError(
+                f"'{character.name}' is already at level {character.level}"
+                f" for {character.xp} xp"
+            )
+        hit_die = CLASS_HIT_DIE[character.character_class.value]
+        hp_gained = max(
+            1,
+            average_hit_die(hit_die)
+            + character.ability_scores.modifier(AbilityType.CONSTITUTION),
+        )
+        character.apply_level_up(hp_gained)
+        self._collector(game).record(
+            LevelGained(
+                character_id=character_id,
+                level=character.level,
+                hp_gained=hp_gained,
+            )
+        )
+        self._persist(game)
+
+    def apply_asi(
+        self, game_id: GameId, character_id: CharacterId, bumps: Mapping[str, int]
+    ) -> None:
+        """Spend a character's pending ASI points on ability increases (R8).
+
+        The domain validates the budget, ability names and the score cap
+        (nothing is consumed on failure). Decision: NO event — the resulting
+        ability scores are visible state, like gold.
+        """
+        game = self._game(game_id)
+        character = self._require_character(game, character_id)
+        character.apply_asi(bumps)
+        self._persist(game)
+
+    def short_rest(self, game_id: GameId, hit_dice_spent: int) -> TurnReport:
+        """Every living party member spends hit dice and heals (R8 spec §4).
+
+        Each member spends the SAME ``hit_dice_spent`` count (0 allowed) and
+        heals the sum of that many class hit dice plus the Constitution
+        modifier per die. Review Focus 5: if any living member cannot pay
+        the count, the whole rest is rejected and NOTHING changes (explicit
+        reject, not a clamp). ``HitDiceSpent`` is recorded per living member
+        (zero-dice members included); ``ShortRestCompleted`` lists them all.
+        """
+        game = self._game(game_id)
+        combat = self._combats.get(game_id)
+        if combat is not None and combat.status is CombatStatus.ACTIVE:
+            raise InvalidActionError("cannot short rest during combat")
+        if hit_dice_spent < 0:
+            raise InvalidActionError(
+                f"hit dice spent must be non-negative, got {hit_dice_spent}"
+            )
+        living: list[tuple[CharacterId, Character]] = [
+            (character_id, game.characters[character_id])
+            for character_id in game.party_ids
+            if not game.characters[character_id].is_dead()
+        ]
+        for _, character in living:
+            if hit_dice_spent > character.available_hit_dice():
+                raise InvalidActionError(
+                    f"'{character.name}' has only "
+                    f"{character.available_hit_dice()} hit dice available;"
+                    f" the rest spends {hit_dice_spent}"
+                )
+        dice = self._dice.get(game.game_id)
+        if dice is None:
+            dice = DiceRoller(seed=game.seed)
+            self._dice[game.game_id] = dice
+        collector = self._collector(game)
+        for character_id, character in living:
+            character.spend_hit_dice(hit_dice_spent)
+            die_size = (
+                CLASS_HIT_DIE.get(character.character_class.value)
+                if character.character_class is not None
+                else None
+            )
+            if die_size is None or hit_dice_spent == 0:
+                healing = 0
+            else:
+                con_mod = character.ability_scores.modifier(
+                    AbilityType.CONSTITUTION
+                )
+                rolls = dice.roll(hit_dice_spent, die_size).total
+                healing = max(0, rolls + con_mod * hit_dice_spent)
+            hp_before, hp_after = heal_and_wake(character, combat, collector, healing)
+            collector.record(
+                HitDiceSpent(
+                    character_id=character_id,
+                    dice=hit_dice_spent,
+                    # The event records the hp actually regained (clamped
+                    # to the member's maximum), not the raw roll sum.
+                    healing=hp_after - hp_before,
+                )
+            )
+        collector.record(
+            ShortRestCompleted(character_ids=tuple(cid for cid, _ in living))
+        )
         events = self._persist(game)
         return TurnReport(
             game_id=str(game_id),
@@ -845,6 +999,8 @@ class GameService:
             conditions=[c.type.value for c in character.conditions],
             is_defeated=character.is_defeated(),
             is_dead=character.is_dead(),
+            xp=character.xp,
+            hit_dice_available=character.available_hit_dice(),
         )
 
     def get_events(self, game_id: GameId) -> list[EventEnvelope]:

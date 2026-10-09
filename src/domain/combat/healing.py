@@ -17,13 +17,16 @@ from domain.rules.conditions import ConditionType
 
 def heal_and_wake(
     target: Character,
-    combat: Combat,
+    combat: Combat | None,
     collector: EventCollector,
     amount: int,
 ) -> tuple[int, int]:
     """Heal ``target`` by ``amount``; 0 hp -> above 0 stands them up (R5).
 
-    Returns ``(hp_before, hp_after)`` for callers that need it.
+    ``combat`` is the active/ended combat whose dying tracker must be
+    cleared on a stand-up; out-of-combat healing paths (short rest) pass
+    ``None`` and only the condition is removed. Returns
+    ``(hp_before, hp_after)`` for callers that need it.
     """
     hp_before = target.hit_points.current
     target.apply_healing(amount)
@@ -39,7 +42,8 @@ def heal_and_wake(
     if hp_before == 0 and hp_after > 0:
         # Defensive: a dead character has no tracker, but a stale one must
         # never survive the stand-up (R5 re-drop test covers fresh ones).
-        combat.dying.pop(target.id, None)
+        if combat is not None:
+            combat.dying.pop(target.id, None)
         if target.has_condition(ConditionType.UNCONSCIOUS):
             target.remove_condition(ConditionType.UNCONSCIOUS)
             collector.record(

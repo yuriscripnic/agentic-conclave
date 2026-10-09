@@ -935,6 +935,268 @@ def test_loot_needs_an_item_or_the_gold_flag() -> None:
         service.loot(game_id, arin_id, goblin_id)
 
 
+# --- Progression service paths (R8 task 5) ------------------------------------
+
+
+def _stage_xp(service: GameService, game_id: GameId, cid: CharacterId, xp: int) -> None:
+    """Grant xp directly (a GM-granted award the auto-level path never saw)."""
+    service._game(game_id).characters[cid].xp = xp
+
+
+def test_level_up_rejects_xp_below_the_next_threshold() -> None:
+    # XP_THRESHOLDS[1] = 300: a level-1 fighter with 299 xp is already at the
+    # level his xp supports (level_from_xp(299) == 1) — rejected, no change.
+    service, game_id, arin_id, _ = _quiet_game()
+    _stage_xp(service, game_id, arin_id, 299)
+
+    with pytest.raises(InvalidActionError):
+        service.level_up(game_id, arin_id)
+
+    member = service._game(game_id).characters[arin_id]
+    assert member.level == 1
+    assert member.hit_points.maximum == 12
+    assert "level_gained" not in [
+        e.event_type for e in service.get_events(game_id)
+    ]
+
+
+def test_level_up_rejects_when_already_at_level_for_xp() -> None:
+    # Same condition seen from the auto-level side: xp 150 keeps the fighter
+    # at level 1 (level_from_xp(150) == level) — "already at level for xp".
+    service, game_id, arin_id, _ = _quiet_game()
+    _stage_xp(service, game_id, arin_id, 150)
+
+    with pytest.raises(InvalidActionError, match="already at level"):
+        service.level_up(game_id, arin_id)
+
+
+def test_level_up_rejects_a_max_level_character() -> None:
+    service, game_id, arin_id, _ = _quiet_game()
+    member = service._game(game_id).characters[arin_id]
+    member.level = 20
+    _stage_xp(service, game_id, arin_id, 10**9)
+
+    with pytest.raises(InvalidActionError, match="max"):
+        service.level_up(game_id, arin_id)
+
+
+def test_level_up_rejects_a_character_without_a_class() -> None:
+    # NPCs may be classless: no hit die exists to average, so no level.
+    service = _service()
+    game_id = service.create_game(CreateGameCommand(seed=1, campaign_name="Ruins"))
+    npc_id = service.add_character(
+        game_id,
+        AddCharacterCommand(
+            name="Quell",
+            character_type="npc",
+            character_class=None,
+            level=1,
+            strength=10,
+            dexterity=10,
+            constitution=10,
+            intelligence=10,
+            wisdom=10,
+            charisma=10,
+            armor_class=10,
+            speed_ft=30,
+            max_hp=4,
+        ),
+    )
+
+    with pytest.raises(InvalidActionError):
+        service.level_up(game_id, npc_id)
+
+
+def test_level_up_applies_average_die_plus_con_and_records_level_gained() -> None:
+    # Fighter (d10): average 6 + con 15 (+2) = 8 hp; xp 300 crosses the
+    # level-2 threshold, so the manual path applies and records LevelGained.
+    service, game_id, arin_id, _ = _quiet_game()
+    member = service._game(game_id).characters[arin_id]
+    dice_before = member.hit_dice_total
+    _stage_xp(service, game_id, arin_id, 300)
+
+    service.level_up(game_id, arin_id)
+
+    member = service._game(game_id).characters[arin_id]
+    assert member.level == 2  # proficiency derives from level: bonus 2
+    assert member.hit_points.maximum == 20  # 12 + 8
+    assert member.hit_points.current == 20
+    assert member.hit_dice_total == dice_before + 1
+    gained = [
+        e for e in service.get_events(game_id) if e.event_type == "level_gained"
+    ]
+    assert len(gained) == 1
+    assert gained[0].payload["character_id"] == str(arin_id)
+    assert gained[0].payload["level"] == 2
+    assert gained[0].payload["hp_gained"] == 8
+
+
+def test_apply_asi_spends_pending_points_and_persists() -> None:
+    # Decision: NO event — ability scores are visible state.
+    service, game_id, arin_id, _ = _quiet_game()
+    member = service._game(game_id).characters[arin_id]
+    member.pending_asi = 2
+
+    service.apply_asi(game_id, arin_id, {"strength": 1, "dexterity": 1})
+
+    assert member.ability_scores.strength == 17
+    assert member.ability_scores.dexterity == 14
+    assert member.pending_asi == 0
+    assert [e.event_type for e in service.get_events(game_id)] == ["game_created"]
+
+
+def test_apply_asi_over_budget_rejects_with_nothing_consumed() -> None:
+    service, game_id, arin_id, _ = _quiet_game()
+    member = service._game(game_id).characters[arin_id]
+    member.pending_asi = 1
+
+    with pytest.raises(ValidationError):
+        service.apply_asi(game_id, arin_id, {"strength": 2})
+
+    assert member.ability_scores.strength == 16
+    assert member.pending_asi == 1
+
+
+def test_short_rest_rejects_during_active_combat() -> None:
+    service, game_id, _, _ = _started_game()
+
+    with pytest.raises(InvalidActionError):
+        service.short_rest(game_id, 1)
+
+
+def test_short_rest_rejects_a_negative_dice_count() -> None:
+    service, game_id, _, _ = _quiet_game()
+
+    with pytest.raises(InvalidActionError):
+        service.short_rest(game_id, -1)
+
+
+def test_short_rest_over_spend_rejects_with_nothing_changed() -> None:
+    # Review Focus 5: an explicit reject, not a clamp — the fighter has only
+    # 1 die available, so asking for 2 changes nothing at all.
+    service, game_id, arin_id, _ = _quiet_game()
+    member = service._game(game_id).characters[arin_id]
+    member.hit_dice_total = 1
+    member.apply_damage(6)
+
+    with pytest.raises(InvalidActionError):
+        service.short_rest(game_id, 2)
+
+    assert member.hit_points.current == 6
+    assert member.hit_dice_spent == 0
+    assert [e.event_type for e in service.get_events(game_id)] == ["game_created"]
+
+
+def test_short_rest_spends_dice_and_heals_the_seeded_sum() -> None:
+    # Seed 1, fresh roller: the first call is roll(2, d10) — the same two
+    # rolls a fresh DiceRoller(seed=1) produces here. Each die adds the con
+    # modifier (+2), so healing = roll total + 4, clamped to the 12 hp max.
+    service, game_id, arin_id, _ = _quiet_game()
+    member = service._game(game_id).characters[arin_id]
+    member.hit_dice_total = 3
+    member.apply_damage(10)  # 12 -> 2 hp
+
+    report = service.short_rest(game_id, 2)
+
+    assert report.accepted is True
+    expected = DiceRoller(seed=1).roll(2, 10).total + 4
+    healed = min(expected, 12 - 2)  # clamped to the hp the member is missing
+    assert member.hit_points.current == 2 + healed
+    assert member.hit_dice_spent == 2
+    spent = [
+        e for e in report.events if e.event_type == "hit_dice_spent"
+    ]
+    assert len(spent) == 1
+    assert spent[0].payload["character_id"] == str(arin_id)
+    assert spent[0].payload["dice"] == 2
+    assert spent[0].payload["healing"] == healed
+    completed = [
+        e for e in report.events if e.event_type == "short_rest_completed"
+    ][0]
+    assert completed.payload["character_ids"] == [str(arin_id)]
+
+
+def test_short_rest_with_zero_dice_spent_still_completes() -> None:
+    # A rest that spends nothing is legal: every living member is listed,
+    # each with a zero-dice HitDiceSpent, and no rolls are consumed.
+    service, game_id, arin_id, goblin_id = _quiet_game()
+    game = service._game(game_id)
+    game.characters[arin_id].hit_dice_total = 2
+    game.characters[arin_id].apply_damage(4)
+
+    report = service.short_rest(game_id, 0)
+
+    assert report.accepted is True
+    assert game.characters[arin_id].hit_points.current == 8
+    spent = [e for e in report.events if e.event_type == "hit_dice_spent"]
+    assert len(spent) == 1
+    assert spent[0].payload["dice"] == 0
+    assert spent[0].payload["healing"] == 0
+    completed = [
+        e for e in report.events if e.event_type == "short_rest_completed"
+    ][0]
+    assert completed.payload["character_ids"] == [str(arin_id)]
+
+
+def test_short_rest_stands_a_zero_hp_member_up() -> None:
+    from domain.rules.conditions import ActiveCondition, ConditionType
+
+    service, game_id, arin_id, _ = _quiet_game()
+    member = service._game(game_id).characters[arin_id]
+    member.hit_dice_total = 2
+    member.apply_damage(member.hit_points.current)
+    member.add_condition(ActiveCondition(type=ConditionType.UNCONSCIOUS))
+
+    report = service.short_rest(game_id, 1)
+
+    assert report.accepted is True
+    assert member.hit_points.current > 0
+    assert not member.has_condition(ConditionType.UNCONSCIOUS)
+    removed = [e for e in report.events if e.event_type == "condition_removed"]
+    assert len(removed) == 1
+    assert removed[0].payload["reason"] == "removed"
+
+
+def test_long_rest_restores_hit_dice_to_half_the_total() -> None:
+    # A long rest returns spent dice until half the total (min 1) is
+    # available: total 4, spent 3 (1 available) -> 2 available (1 restored).
+    service, game_id, arin_id, _ = _quiet_game()
+    member = service._game(game_id).characters[arin_id]
+    member.hit_dice_total = 4
+    member.hit_dice_spent = 3
+
+    service.long_rest(game_id)
+
+    assert member.available_hit_dice() == 2
+
+
+def test_long_rest_never_leaves_a_member_without_a_die() -> None:
+    # Total 1, all spent: half the total floors to 0, but the minimum of one
+    # available die applies.
+    service, game_id, arin_id, _ = _quiet_game()
+    member = service._game(game_id).characters[arin_id]
+    member.hit_dice_total = 1
+    member.hit_dice_spent = 1
+
+    service.long_rest(game_id)
+
+    assert member.available_hit_dice() == 1
+
+
+def test_character_view_carries_xp_and_available_hit_dice() -> None:
+    service, game_id, arin_id, _ = _quiet_game()
+    member = service._game(game_id).characters[arin_id]
+    member.xp = 450
+    member.hit_dice_total = 2
+    member.hit_dice_spent = 1
+
+    view = service.get_view(game_id)
+
+    hero = view.party[0]
+    assert hero.xp == 450
+    assert hero.hit_dice_available == 1
+
+
 def test_loot_can_move_an_item_and_the_gold_together() -> None:
     # Decision: item_id and gold are independent branches; one call may do
     # both, each recording its own ItemGained.

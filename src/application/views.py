@@ -19,6 +19,8 @@ class CharacterView:
     conditions: list[str]
     is_defeated: bool
     is_dead: bool = False
+    xp: int = 0
+    hit_dice_available: int = 0
 
 
 @dataclass(frozen=True)

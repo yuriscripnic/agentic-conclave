@@ -300,6 +300,18 @@ class LongRestCompleted(BaseEvent):
 
 
 @dataclass(frozen=True)
+class HitDiceSpent(BaseEvent):
+    character_id: CharacterId
+    dice: int
+    healing: int
+
+
+@dataclass(frozen=True)
+class ShortRestCompleted(BaseEvent):
+    character_ids: tuple[CharacterId, ...]
+
+
+@dataclass(frozen=True)
 class GrappleContested(BaseEvent):
     actor_id: CharacterId
     target_id: CharacterId
