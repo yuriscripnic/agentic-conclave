@@ -428,6 +428,33 @@ def test_proposal_from_rejects_unknown_ability_string() -> None:
         service._proposal_from(command)
 
 
+def test_proposal_from_rejects_unknown_skill_string() -> None:
+    from domain.common.errors import InvalidActionError
+
+    service, game_id, arin_id, _goblin_id = _started_game(seed=42)
+    command = SubmitActionCommand(
+        game_id=game_id, actor_id=arin_id, action_type="ability_check",
+        skill="flying",
+    )
+    with pytest.raises(InvalidActionError):
+        service._proposal_from(command)
+
+
+def test_proposal_from_passes_the_skill_through() -> None:
+    from domain.rules.actions import ActionType, GenericActionProposal
+    from domain.rules.skills import SkillType
+
+    service, game_id, arin_id, _goblin_id = _started_game(seed=42)
+    command = SubmitActionCommand(
+        game_id=game_id, actor_id=arin_id, action_type="ability_check",
+        skill="perception",
+    )
+    proposal = service._proposal_from(command)
+    assert isinstance(proposal, GenericActionProposal)
+    assert proposal.action_type is ActionType.ABILITY_CHECK
+    assert proposal.skill is SkillType.PERCEPTION
+
+
 # --- Dying turns (R5 task 5) -------------------------------------------------
 
 

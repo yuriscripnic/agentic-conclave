@@ -46,6 +46,7 @@ from domain.events.events import (
     LongRestCompleted,
 )
 from domain.rules.conditions import ConditionType
+from domain.rules.skills import SkillType
 from domain.events.repository import EventRepository
 from domain.rules.actions import ActionType, AttackProposal, GenericActionProposal
 from domain.rules.dice import DiceRoller
@@ -315,10 +316,19 @@ class GameService:
                 raise InvalidActionError(
                     f"unknown ability: {command.ability}"
                 ) from error
+        skill: SkillType | None = None
+        if command.skill is not None:
+            try:
+                skill = SkillType(command.skill)
+            except ValueError as error:
+                raise InvalidActionError(
+                    f"unknown skill: {command.skill}"
+                ) from error
         return GenericActionProposal(
             actor_id=command.actor_id,
             action_type=ActionType(command.action_type),
             ability=ability,
+            skill=skill,
             dc=command.dc,
             target_id=command.target_id,
             item_id=command.item_id,

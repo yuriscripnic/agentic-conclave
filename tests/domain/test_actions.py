@@ -23,6 +23,7 @@ from domain.rules.actions import (
 )
 from domain.rules.conditions import ActiveCondition, ConditionType
 from domain.rules.dice import DiceRoller
+from domain.rules.skills import SkillType
 from domain.space.board import Board, Spawns
 from domain.space.square import Square
 from domain.world.game import Game
@@ -1492,3 +1493,133 @@ def test_stabilize_spends_the_turns_action() -> None:
     dodge = GenericActionProposal(actor_id=actor_id, action_type=ActionType.DODGE)
     result = engine.resolve(game, combat, dodge, collector)
     assert (result.valid, result.error_code) == (False, "action_unavailable")
+
+
+# --- R6 Task 3: skill-tagged ability checks with proficiency ---
+
+
+def _give_skills(game: Game, actor_id: CharacterId, *skills: SkillType) -> None:
+    game.characters[actor_id].skill_proficiencies = frozenset(skills)
+
+
+def _check_proposal(
+    actor_id: CharacterId, skill: object, ability: AbilityType | None = None
+) -> GenericActionProposal:
+    return GenericActionProposal(
+        actor_id=actor_id,
+        action_type=ActionType.ABILITY_CHECK,
+        skill=skill,
+        ability=ability,
+        dc=5,
+    )
+
+
+def test_proficient_character_s_skill_check_includes_the_proficiency_bonus() -> None:
+    # Fighter: wis 12 (+1), level 1 prof +2 -> modifier 3. Rolls: initiative
+    # (18, 10), then the check 20 -> total 23.
+    seed = _seed_with_rolls([18, 10, 20])
+    game, engine, combat, collector, actor_id, _enemy_id = _action_setup(seed)
+    _give_skills(game, actor_id, SkillType.PERCEPTION)
+    result = engine.resolve(
+        game, combat, _check_proposal(actor_id, SkillType.PERCEPTION), collector
+    )
+    assert result.valid
+    payload = _payload_of(collector, "ability_check_resolved")
+    assert payload["modifier"] == 3
+    assert payload["total"] == 23
+    assert payload["success"] is True
+
+
+def test_non_proficient_character_s_skill_check_lacks_the_bonus() -> None:
+    seed = _seed_with_rolls([18, 10, 20])
+    game, engine, combat, collector, actor_id, _enemy_id = _action_setup(seed)
+    result = engine.resolve(
+        game, combat, _check_proposal(actor_id, SkillType.PERCEPTION), collector
+    )
+    assert result.valid
+    payload = _payload_of(collector, "ability_check_resolved")
+    assert payload["modifier"] == 1
+    assert payload["total"] == 21
+
+
+def test_domain_rejects_a_non_skill_value() -> None:
+    seed = _seed_with_rolls([18, 10])
+    game, engine, combat, collector, actor_id, _enemy_id = _action_setup(seed)
+    result = engine.resolve(
+        game, combat, _check_proposal(actor_id, "flying"), collector
+    )
+    assert (result.valid, result.error_code) == (False, "invalid_action")
+    assert "flying" in result.reason
+
+
+def test_explicit_ability_overrides_the_skill_s_default_ability() -> None:
+    # Perception defaults to wisdom (+1); an explicit charisma check
+    # (charisma 9 -> -1) uses charisma instead, plus the perception
+    # proficiency bonus: roll 20 -> modifier -1 + 2 -> total 21.
+    seed = _seed_with_rolls([18, 10, 20])
+    game, engine, combat, collector, actor_id, _enemy_id = _action_setup(seed)
+    _give_skills(game, actor_id, SkillType.PERCEPTION)
+    result = engine.resolve(
+        game,
+        combat,
+        _check_proposal(actor_id, SkillType.PERCEPTION, AbilityType.CHARISMA),
+        collector,
+    )
+    assert result.valid
+    payload = _payload_of(collector, "ability_check_resolved")
+    assert payload["modifier"] == 1
+    assert payload["total"] == 21
+
+
+def test_blinded_character_s_sight_tagged_check_auto_fails() -> None:
+    # Perception is sight-tagged; blinded's auto_fail_checks_sight forces
+    # success=False even with a passing total (rolled, like the R4 saves).
+    seed = _seed_with_rolls([18, 10, 20])
+    game, engine, combat, collector, actor_id, _enemy_id = _action_setup(seed)
+    _give_skills(game, actor_id, SkillType.PERCEPTION)
+    assert engine.apply_condition(
+        game, combat, collector, actor_id, ActiveCondition(ConditionType.BLINDED)
+    ).valid
+    result = engine.resolve(
+        game, combat, _check_proposal(actor_id, SkillType.PERCEPTION), collector
+    )
+    assert result.valid
+    payload = _payload_of(collector, "ability_check_resolved")
+    assert payload["roll"] == 20
+    assert payload["total"] == 23
+    assert payload["success"] is False
+
+
+def test_blinded_character_s_tagless_check_rolls_normally() -> None:
+    # Athletics has no sight tag: blinded does not auto-fail it (R4 ruling).
+    seed = _seed_with_rolls([18, 10, 20])
+    game, engine, combat, collector, actor_id, _enemy_id = _action_setup(seed)
+    _give_skills(game, actor_id, SkillType.ATHLETICS)
+    assert engine.apply_condition(
+        game, combat, collector, actor_id, ActiveCondition(ConditionType.BLINDED)
+    ).valid
+    result = engine.resolve(
+        game, combat, _check_proposal(actor_id, SkillType.ATHLETICS), collector
+    )
+    assert result.valid
+    payload = _payload_of(collector, "ability_check_resolved")
+    assert payload["roll"] == 20
+    assert payload["success"] is True
+
+
+def test_deafened_character_s_hearing_tagged_check_auto_fails() -> None:
+    # Animal handling is hearing-tagged; deafened's auto_fail_checks_hearing
+    # forces success=False regardless of the total.
+    seed = _seed_with_rolls([18, 10, 20])
+    game, engine, combat, collector, actor_id, _enemy_id = _action_setup(seed)
+    _give_skills(game, actor_id, SkillType.ANIMAL_HANDLING)
+    assert engine.apply_condition(
+        game, combat, collector, actor_id, ActiveCondition(ConditionType.DEAFENED)
+    ).valid
+    result = engine.resolve(
+        game, combat, _check_proposal(actor_id, SkillType.ANIMAL_HANDLING), collector
+    )
+    assert result.valid
+    payload = _payload_of(collector, "ability_check_resolved")
+    assert payload["roll"] == 20
+    assert payload["success"] is False

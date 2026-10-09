@@ -66,6 +66,7 @@ class SubmitActionCommand:
     target_id: CharacterId | None = None
     weapon_id: str | None = None
     ability: str | None = None
+    skill: str | None = None
     dc: int | None = None
     item_id: str | None = None
     trigger: str | None = None

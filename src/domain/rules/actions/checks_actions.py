@@ -25,6 +25,8 @@ from domain.rules.conditions import (
 )
 from domain.rules.conditions_sight import fear_source_in_sight
 from domain.rules.dice import DiceRoller, RollMode
+from domain.rules.progression import proficiency_bonus
+from domain.rules.skills import SKILL_ABILITY, SKILL_TAGS, SkillType
 from domain.world.game import Game
 
 
@@ -80,7 +82,15 @@ class AbilityCheckResolver(_CheckResolverBase):
         result = validate_turn(game, combat, proposal)
         if not result.valid:
             return result
-        if not isinstance(proposal.ability, AbilityType):
+        if proposal.skill is not None and not isinstance(
+            proposal.skill, SkillType
+        ):
+            return ValidationResult.reject(
+                f"unknown skill: {proposal.skill}", "invalid_action"
+            )
+        if not isinstance(proposal.ability, AbilityType) and not isinstance(
+            proposal.skill, SkillType
+        ):
             return ValidationResult.reject("unknown ability", "invalid_action")
         return result
 
@@ -95,18 +105,34 @@ class AbilityCheckResolver(_CheckResolverBase):
         if not result.valid:
             return _reject(proposal, result.reason, result.error_code, collector)
         actor = game.characters[proposal.actor_id]
-        ability = proposal.ability
-        assert ability is not None  # validate guarantees it
+        # A skill tag picks the default ability unless one is given
+        # explicitly (R6 spec); the skill's proficiency adds its bonus.
+        skill = (
+            proposal.skill if isinstance(proposal.skill, SkillType) else None
+        )
+        ability = proposal.ability or (
+            SKILL_ABILITY[skill] if skill is not None else None
+        )
+        assert ability is not None  # validate guarantees ability or skill
         collector.record(AbilityCheckRequested(character_id=actor.id, ability=ability))
         modifier = actor.ability_scores.modifier(ability)
-        # R4 ruling: the flat ability_check carries no sight tag until R6,
-        # so a blinded actor still rolls normally here; the SIGHT auto-fail
-        # applies only to HIDE. The conditions' your_ability_checks mode
-        # (e.g. poisoned's DISADVANTAGE) applies, with frightened gated on
-        # seeing its fear source.
+        if skill is not None and skill in actor.skill_proficiencies:
+            modifier += proficiency_bonus(actor.level)
+        # R6: a skill's tags gate the blinded/deafened auto-fail. A
+        # sight-tagged check by a blinded actor (or hearing-tagged by a
+        # deafened one) still rolls, but success is forced False regardless
+        # of the total — the same shape as the R4 save auto-fail. A tagless
+        # check is unaffected (R4 ruling).
+        effects = effects_for(actor)
+        tags = SKILL_TAGS.get(skill, frozenset()) if skill is not None else frozenset()
+        auto_fail = ("sight" in tags and effects.auto_fail_checks_sight) or (
+            "hearing" in tags and effects.auto_fail_checks_hearing
+        )
         mode = self._check_mode(game, combat, actor)
         check = self._checks.ability_check(modifier, dc=proposal.dc, mode=mode)
         success: bool | None = None if check.dc is None else check.success
+        if auto_fail and success is not None:
+            success = False
         combat.economy.use(self.action_type)
         collector.record(
             AbilityCheckResolved(
