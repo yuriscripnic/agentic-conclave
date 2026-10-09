@@ -15,6 +15,7 @@ class ConditionType(StrEnum):
     BLINDED = "blinded"
     DEAFENED = "deafened"
     FRIGHTENED = "frightened"
+    GRAPPLED = "grappled"
     INCAPACITATED = "incapacitated"
     INVISIBLE = "invisible"
     PARALYZED = "paralyzed"
@@ -58,6 +59,9 @@ _E: dict[ConditionType, ConditionEffects] = {
         your_attack_rolls=RollMode.DISADVANTAGE,
         your_ability_checks=RollMode.DISADVANTAGE,
     ),
+    # R6: grappled is speed zero only — it does not block actions (the
+    # grappled creature still attacks and escapes; SRD 5.2).
+    ConditionType.GRAPPLED: ConditionEffects(speed_zero=True),
     ConditionType.INCAPACITATED: ConditionEffects(blocks_actions=True),
     ConditionType.INVISIBLE: ConditionEffects(
         attacks_against_you=RollMode.DISADVANTAGE,

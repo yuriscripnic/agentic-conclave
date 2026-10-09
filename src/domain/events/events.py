@@ -262,3 +262,52 @@ class HealingApplied(BaseEvent):
 @dataclass(frozen=True)
 class LongRestCompleted(BaseEvent):
     character_ids: tuple[CharacterId, ...]
+
+
+@dataclass(frozen=True)
+class GrappleContested(BaseEvent):
+    actor_id: CharacterId
+    target_id: CharacterId
+
+
+@dataclass(frozen=True)
+class GrappleResolved(BaseEvent):
+    actor_id: CharacterId
+    target_id: CharacterId
+    a_roll: int
+    a_total: int
+    b_roll: int
+    b_total: int
+    success: bool
+
+
+@dataclass(frozen=True)
+class ShoveContested(BaseEvent):
+    actor_id: CharacterId
+    target_id: CharacterId
+
+
+@dataclass(frozen=True)
+class ShoveResolved(BaseEvent):
+    actor_id: CharacterId
+    target_id: CharacterId
+    a_roll: int
+    a_total: int
+    b_roll: int
+    b_total: int
+    success: bool
+
+
+@dataclass(frozen=True)
+class EscapeContested(BaseEvent):
+    actor_id: CharacterId
+
+
+@dataclass(frozen=True)
+class EscapeResolved(BaseEvent):
+    actor_id: CharacterId
+    a_roll: int
+    a_total: int
+    b_roll: int
+    b_total: int
+    success: bool

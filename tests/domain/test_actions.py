@@ -21,6 +21,7 @@ from domain.rules.actions import (
     ValidationResult,
     validate_turn,
 )
+from domain.rules.checks import CheckResolver
 from domain.rules.conditions import ActiveCondition, ConditionType
 from domain.rules.dice import DiceRoller
 from domain.rules.skills import SkillType
@@ -30,8 +31,8 @@ from domain.world.game import Game
 
 
 def test_action_type_has_the_twelve_initial_actions() -> None:
-    # Twelve R2/R3 actions + the R5 stabilize action.
-    assert len(ActionType) == 13
+    # Twelve R2/R3 actions + the R5 stabilize action + the R6 contests.
+    assert len(ActionType) == 16
     assert ActionType.ATTACK.value == "attack"
     assert ActionType.USE_ITEM.value == "use_item"
     assert ActionType.STABILIZE.value == "stabilize"
@@ -312,7 +313,7 @@ def _seed_where(predicate, count: int = 4) -> int:
 
 
 def _action_setup(seed: int):
-    """Fighter first in initiative; returns (game, engine, combat, collector, actor_id, enemy_id)."""
+    """Fighter first; returns (game, engine, combat, collector, actor, enemy)."""
     fighter = _fighter()
     goblin = _goblin()
     game = _game(fighter, goblin)
@@ -1753,3 +1754,314 @@ def test_deafened_character_s_hearing_tagged_check_auto_fails() -> None:
     payload = _payload_of(collector, "ability_check_resolved")
     assert payload["roll"] == 20
     assert payload["success"] is False
+
+
+# --- R6 Task 5: contests and grapple/shove/escape -----------------------------
+
+
+def test_contest_higher_total_wins() -> None:
+    seed = _seed_with_rolls([15, 3])
+    resolver = CheckResolver(DiceRoller(seed=seed))
+    result = resolver.contest(a_mod=3, b_mod=2)
+    assert result.winner == "a"
+    assert (result.a_roll, result.a_total) == (15, 18)
+    assert (result.b_roll, result.b_total) == (3, 5)
+
+
+def test_contest_tie_goes_to_the_defender() -> None:
+    # Equal naturals and equal modifiers: the status quo (b) wins.
+    seed = _seed_with_rolls([7, 7])
+    resolver = CheckResolver(DiceRoller(seed=seed))
+    result = resolver.contest(a_mod=2, b_mod=2)
+    assert result.winner == "b"
+    assert result.a_total == result.b_total
+
+
+def test_contest_actions_are_registered_as_actions() -> None:
+    assert ActionType.GRAPPLE.value == "grapple"
+    assert ActionType.SHOVE.value == "shove"
+    assert ActionType.ESCAPE.value == "escape"
+    for member in (ActionType.GRAPPLE, ActionType.SHOVE, ActionType.ESCAPE):
+        assert ACTION_CATEGORY[member] is ActionCategory.ACTION
+
+
+def _grapple_setup(seed: int):
+    """Fighter and goblin 5 ft apart on a bare board; the fighter acts first."""
+    return _adjacent_setup(seed)
+
+
+def test_grapple_without_a_board_is_unavailable() -> None:
+    game, engine, combat, collector, actor_id, enemy_id = _action_setup(seed=3)
+    proposal = GenericActionProposal(
+        actor_id=actor_id, action_type=ActionType.GRAPPLE, target_id=enemy_id
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert (result.valid, result.error_code) == (False, "action_unavailable")
+
+
+def test_grapple_reject_matrix() -> None:
+    seed = _seed_with_rolls([18, 10])
+    game, engine, combat, collector, actor_id, _enemy_id = _grapple_setup(seed)
+
+    # Missing target.
+    missing = GenericActionProposal(
+        actor_id=actor_id, action_type=ActionType.GRAPPLE
+    )
+    assert engine.resolve(game, combat, missing, collector).error_code == (
+        "invalid_target"
+    )
+    # Unknown target.
+    unknown = GenericActionProposal(
+        actor_id=actor_id,
+        action_type=ActionType.GRAPPLE,
+        target_id=CharacterId.generate(),
+    )
+    assert engine.resolve(game, combat, unknown, collector).error_code == (
+        "invalid_target"
+    )
+    # Dead target.
+    goblin = game.characters[game.opponents_of(actor_id)[0]]
+    goblin.apply_damage(999)
+    goblin.mark_dead()
+    dead = GenericActionProposal(
+        actor_id=actor_id,
+        action_type=ActionType.GRAPPLE,
+        target_id=goblin.id,
+    )
+    assert engine.resolve(game, combat, dead, collector).error_code == (
+        "invalid_target"
+    )
+
+
+
+def test_grapple_rejects_allies_and_out_of_reach_targets() -> None:
+    seed = _seed_with_rolls([18, 10])
+    fighter = _fighter()
+    ally = _fighter("Brix")
+    goblin = _goblin()
+    game = _game(fighter, ally, goblin)
+    board = Board(width=10, height=10)
+    spawns = Spawns(
+        party=(Square(x=0, y=0), Square(x=0, y=1)), enemies=(Square(x=9, y=9),)
+    )
+    engine, combat, collector = _start(
+        DiceRoller(seed=seed),
+        game,
+        board=board,
+        spawns=spawns,
+        participants=(*game.party_ids, *game.enemy_ids),
+    )
+    if combat.active_actor() != fighter.id:
+        combat.turn_index = [
+            i
+            for i, entry in enumerate(combat.entries)
+            if entry.character_id == fighter.id
+        ][0]
+        combat.economy = ActionEconomy(movement_budget_ft=fighter.speed_ft)
+    collector.drain()
+
+    ally_target = GenericActionProposal(
+        actor_id=fighter.id, action_type=ActionType.GRAPPLE, target_id=ally.id
+    )
+    assert engine.resolve(game, combat, ally_target, collector).error_code == (
+        "invalid_target"
+    )
+    distant = GenericActionProposal(
+        actor_id=fighter.id, action_type=ActionType.GRAPPLE, target_id=goblin.id
+    )
+    assert engine.resolve(game, combat, distant, collector).error_code == (
+        "out_of_range"
+    )
+
+
+def test_grappled_actor_cannot_grapple() -> None:
+    # The fighter grapples the goblin; on the goblin's turn the grappled
+    # goblin cannot start a grapple of its own.
+    seed = _seed_with_rolls([18, 10, 15, 3])
+    game, engine, combat, collector, actor_id, enemy_id = _grapple_setup(seed)
+    fighter_proposal = GenericActionProposal(
+        actor_id=actor_id, action_type=ActionType.GRAPPLE, target_id=enemy_id
+    )
+    assert engine.resolve(game, combat, fighter_proposal, collector).valid
+    engine.advance_turn(game, combat, collector)
+    while combat.active_actor() != enemy_id:
+        engine.advance_turn(game, combat, collector)
+    grappled_proposal = GenericActionProposal(
+        actor_id=enemy_id, action_type=ActionType.GRAPPLE, target_id=actor_id
+    )
+    result = engine.resolve(game, combat, grappled_proposal, collector)
+    assert (result.valid, result.error_code) == (False, "invalid_action")
+
+
+def test_grapple_of_an_already_grappled_target_rejects() -> None:
+    seed = _seed_with_rolls([18, 10])
+    game, engine, combat, collector, actor_id, enemy_id = _grapple_setup(seed)
+    game.characters[enemy_id].add_condition(
+        ActiveCondition(type=ConditionType.GRAPPLED, source_id=actor_id)
+    )
+    proposal = GenericActionProposal(
+        actor_id=actor_id, action_type=ActionType.GRAPPLE, target_id=enemy_id
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert (result.valid, result.error_code) == (False, "invalid_action")
+
+
+def test_seeded_grapple_success_grapples_the_target() -> None:
+    # Fighter STR 16 (+3, no Athletics proficiency) vs the goblin's best of
+    # athletics (-1) / acrobatics (+2): 15+3=18 beats 3+2=5.
+    seed = _seed_with_rolls([18, 10, 15, 3])
+    game, engine, combat, collector, actor_id, enemy_id = _grapple_setup(seed)
+    proposal = GenericActionProposal(
+        actor_id=actor_id, action_type=ActionType.GRAPPLE, target_id=enemy_id
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    goblin = game.characters[enemy_id]
+    assert goblin.has_condition(ConditionType.GRAPPLED)
+    condition = [
+        c for c in goblin.conditions if c.type is ConditionType.GRAPPLED
+    ][0]
+    assert condition.source_id == actor_id
+    types = [e.event_type for e in collector.drain()]
+    assert types == ["grapple_contested", "grapple_resolved"]
+    # The action is spent either way.
+    assert combat.economy.action_taken is True
+
+
+def test_seeded_grapple_failure_leaves_the_target_free() -> None:
+    # Fighter +3 vs the goblin's best +2: the grapple fails when the
+    # fighter's natural roll is strictly lower than the goblin's.
+    seed = _seed_where(lambda r: r[2] < r[3], count=4)
+    game, engine, combat, collector, actor_id, enemy_id = _grapple_setup(seed)
+    proposal = GenericActionProposal(
+        actor_id=actor_id, action_type=ActionType.GRAPPLE, target_id=enemy_id
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    goblin = game.characters[enemy_id]
+    assert not goblin.has_condition(ConditionType.GRAPPLED)
+    types = [e.event_type for e in collector.drain()]
+    assert "grapple_resolved" in types
+    assert combat.economy.action_taken is True
+
+
+def test_grappled_target_cannot_dash_and_has_no_speed_next_turn() -> None:
+    seed = _seed_with_rolls([18, 10, 15, 3])
+    game, engine, combat, collector, actor_id, enemy_id = _grapple_setup(seed)
+    proposal = GenericActionProposal(
+        actor_id=actor_id, action_type=ActionType.GRAPPLE, target_id=enemy_id
+    )
+    assert engine.resolve(game, combat, proposal, collector).valid
+    engine.advance_turn(game, combat, collector)
+    while combat.active_actor() != enemy_id:
+        engine.advance_turn(game, combat, collector)
+    dash = GenericActionProposal(
+        actor_id=enemy_id, action_type=ActionType.DASH
+    )
+    result = engine.resolve(game, combat, dash, collector)
+    assert (result.valid, result.error_code) == (False, "action_unavailable")
+    assert combat.economy.movement_budget_ft == 0
+
+
+def test_seeded_shove_success_prones_the_target() -> None:
+    seed = _seed_with_rolls([18, 10, 15, 3])
+    game, engine, combat, collector, actor_id, enemy_id = _grapple_setup(seed)
+    proposal = GenericActionProposal(
+        actor_id=actor_id, action_type=ActionType.SHOVE, target_id=enemy_id
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    assert game.characters[enemy_id].has_condition(ConditionType.PRONE)
+    types = [e.event_type for e in collector.drain()]
+    assert types == ["shove_contested", "shove_resolved"]
+
+
+def test_shove_of_an_already_prone_target_rejects() -> None:
+    seed = _seed_with_rolls([18, 10])
+    game, engine, combat, collector, actor_id, enemy_id = _grapple_setup(seed)
+    game.characters[enemy_id].add_condition(ActiveCondition(ConditionType.PRONE))
+    proposal = GenericActionProposal(
+        actor_id=actor_id, action_type=ActionType.SHOVE, target_id=enemy_id
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert (result.valid, result.error_code) == (False, "invalid_action")
+
+
+def test_shove_failure_leaves_the_target_standing() -> None:
+    seed = _seed_where(lambda r: r[2] < r[3], count=4)
+    game, engine, combat, collector, actor_id, enemy_id = _grapple_setup(seed)
+    proposal = GenericActionProposal(
+        actor_id=actor_id, action_type=ActionType.SHOVE, target_id=enemy_id
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    assert not game.characters[enemy_id].has_condition(ConditionType.PRONE)
+    assert combat.economy.action_taken is True
+
+
+def test_escape_without_a_grapple_rejects() -> None:
+    seed = _seed_with_rolls([18, 10])
+    game, engine, combat, collector, actor_id, _enemy_id = _grapple_setup(seed)
+    proposal = GenericActionProposal(
+        actor_id=actor_id, action_type=ActionType.ESCAPE
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert (result.valid, result.error_code) == (False, "invalid_action")
+
+
+def _goblin_turn_setup(seed: int):
+    """Fighter and goblin 5 ft apart; the goblin acts (it is grappled)."""
+    game, engine, combat, collector, fighter_id, goblin_id = _adjacent_setup(seed)
+    if combat.active_actor() != goblin_id:
+        combat.entries.reverse()
+        combat.turn_index = 0
+        combat.economy = ActionEconomy(
+            movement_budget_ft=game.characters[goblin_id].speed_ft
+        )
+    return game, engine, combat, collector, fighter_id, goblin_id
+
+
+def test_seeded_escape_success_removes_the_grapple() -> None:
+    # The grappled goblin's best check is acrobatics (+2); the grappler's
+    # athletics is +3: escape succeeds when roll+2 > roll+3, i.e. the
+    # goblin's natural beats the fighter's by more than 1.
+    seed = _seed_where(lambda r: r[2] > r[3] + 1, count=4)
+    game, engine, combat, collector, fighter_id, goblin_id = _goblin_turn_setup(seed)
+    goblin = game.characters[goblin_id]
+    goblin.add_condition(
+        ActiveCondition(type=ConditionType.GRAPPLED, source_id=fighter_id)
+    )
+    proposal = GenericActionProposal(
+        actor_id=goblin_id, action_type=ActionType.ESCAPE
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    assert not goblin.has_condition(ConditionType.GRAPPLED)
+    types = [e.event_type for e in collector.drain()]
+    assert "escape_contested" in types and "escape_resolved" in types
+    removed = [
+        e for e in collector.events if e.event_type == "condition_removed"
+    ]
+    assert any(
+        e.payload["condition_type"] == "grappled"
+        and e.payload["reason"] == "removed"
+        for e in removed
+    )
+
+
+def test_seeded_escape_failure_keeps_the_grapple() -> None:
+    # The grapple holds when the goblin's natural does not beat the
+    # fighter's by more than 1 (a tie on totals goes to the grappler).
+    seed = _seed_where(lambda r: r[2] <= r[3] + 1, count=4)
+    game, engine, combat, collector, fighter_id, goblin_id = _goblin_turn_setup(seed)
+    goblin = game.characters[goblin_id]
+    goblin.add_condition(
+        ActiveCondition(type=ConditionType.GRAPPLED, source_id=fighter_id)
+    )
+    proposal = GenericActionProposal(
+        actor_id=goblin_id, action_type=ActionType.ESCAPE
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    assert goblin.has_condition(ConditionType.GRAPPLED)
+    assert combat.economy.action_taken is True

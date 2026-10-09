@@ -30,6 +30,21 @@ class AttackRollResult:
     mode: RollMode
 
 
+@dataclass(frozen=True)
+class ContestResult:
+    """A contested check (R6 spec §4): both sides roll d20 + modifier.
+
+    ``winner`` is "a" or "b"; a tie goes to "b" — the defender, the status
+    quo (nothing changes when the totals are equal).
+    """
+
+    winner: str
+    a_roll: int
+    a_total: int
+    b_roll: int
+    b_total: int
+
+
 class CheckResolver:
     def __init__(self, dice: DiceRoller) -> None:
         self._dice = dice
@@ -71,6 +86,21 @@ class CheckResolver:
             proficient=proficient,
             proficiency_bonus=proficiency_bonus,
             mode=mode,
+        )
+
+    def contest(self, a_mod: int, b_mod: int) -> ContestResult:
+        """Both sides roll a d20 and add their modifier (R6 spec §4)."""
+        a = self._dice.roll_d20(modifier=a_mod)
+        b = self._dice.roll_d20(modifier=b_mod)
+        a_total = a.total
+        b_total = b.total
+        winner = "a" if a_total > b_total else "b"
+        return ContestResult(
+            winner=winner,
+            a_roll=a.natural if a.natural is not None else 0,
+            a_total=a_total,
+            b_roll=b.natural if b.natural is not None else 0,
+            b_total=b_total,
         )
 
     def attack_roll(

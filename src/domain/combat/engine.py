@@ -45,12 +45,18 @@ from domain.rules.actions.checks_actions import (
     SavingThrowResolver,
     SearchResolver,
 )
+from domain.rules.actions.contests import (
+    EscapeResolver,
+    GrappleResolver,
+    ShoveResolver,
+)
 from domain.rules.actions.stabilize import StabilizeResolver
 from domain.rules.checks import CheckResolver
 from domain.rules.conditions import (
     ActiveCondition,
     ConditionType,
     effects_for,
+    find,
 )
 from domain.rules.dice import DiceRoller
 from domain.space.board import Board, Spawns
@@ -125,6 +131,9 @@ class CombatEngine:
         self._register(SavingThrowResolver(dice))
         self._register(SearchResolver(dice))
         self._register(StabilizeResolver(dice, diagonal_rule=diagonal_rule))
+        self._register(GrappleResolver(dice, diagonal_rule=diagonal_rule))
+        self._register(ShoveResolver(dice, diagonal_rule=diagonal_rule))
+        self._register(EscapeResolver(dice))
 
     def _register(self, resolver: ActionResolver) -> None:
         key = resolver.action_type
@@ -273,6 +282,7 @@ class CombatEngine:
             if index <= combat.turn_index:
                 combat.round_number += 1
             combat.turn_index = index
+            self._auto_clear_grapple(game, combat, collector, candidate)
             economy = game.characters[candidate]
             speed = 0 if effects_for(economy).speed_zero else economy.speed_ft
             combat.economy = ActionEconomy(movement_budget_ft=speed)
@@ -281,6 +291,43 @@ class CombatEngine:
                 TurnStarted(round_number=combat.round_number, actor_id=candidate)
             )
             return
+
+    def _auto_clear_grapple(
+        self,
+        game: Game,
+        combat: Combat,
+        collector: EventCollector,
+        actor_id: CharacterId,
+    ) -> None:
+        """A grapple whose grappler can no longer hold ends at turn start (R6).
+
+        At the grappled character's turn start, a grappler who is dead or
+        incapacitated (any ``blocks_actions`` condition) releases the hold:
+        the ``grappled`` condition is removed with reason ``"removed"`` and
+        the ``ConditionRemoved`` event is the record (no separate event
+        type). Running before the economy rebuild lets a freed character
+        move on the turn they are released.
+        """
+        actor = game.characters[actor_id]
+        condition = find(actor, ConditionType.GRAPPLED)
+        if condition is None:
+            return
+        grappler = (
+            game.characters.get(condition.source_id)
+            if condition.source_id is not None
+            else None
+        )
+        if grappler is not None and not grappler.is_dead():
+            if not effects_for(grappler).blocks_actions:
+                return
+        actor.remove_condition(ConditionType.GRAPPLED)
+        collector.record(
+            ConditionRemoved(
+                character_id=actor_id,
+                condition_type=ConditionType.GRAPPLED.value,
+                reason="removed",
+            )
+        )
 
     def _roll_death_save(
         self,

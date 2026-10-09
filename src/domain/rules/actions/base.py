@@ -25,6 +25,9 @@ class ActionType(StrEnum):
     USE_ITEM = "use_item"
     MOVE = "move"
     STABILIZE = "stabilize"
+    GRAPPLE = "grapple"
+    SHOVE = "shove"
+    ESCAPE = "escape"
 
 
 class ActionCategory(StrEnum):
@@ -49,6 +52,9 @@ ACTION_CATEGORY: dict[ActionType, ActionCategory] = {
     ActionType.USE_ITEM: ActionCategory.ACTION,
     ActionType.MOVE: ActionCategory.MOVEMENT,
     ActionType.STABILIZE: ActionCategory.ACTION,
+    ActionType.GRAPPLE: ActionCategory.ACTION,
+    ActionType.SHOVE: ActionCategory.ACTION,
+    ActionType.ESCAPE: ActionCategory.ACTION,
 }
 
 

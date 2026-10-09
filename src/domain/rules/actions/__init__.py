@@ -24,11 +24,14 @@ _LAZY = (
     "DashResolver",
     "DisengageResolver",
     "DodgeResolver",
+    "EscapeResolver",
+    "GrappleResolver",
     "HelpResolver",
     "HideResolver",
     "ReadyResolver",
     "SavingThrowResolver",
     "SearchResolver",
+    "ShoveResolver",
     "StabilizeResolver",
     "UseItemResolver",
     "validate_turn",
@@ -46,12 +49,15 @@ __all__ = [
     "DashResolver",
     "DisengageResolver",
     "DodgeResolver",
+    "EscapeResolver",
     "GenericActionProposal",
+    "GrappleResolver",
     "HelpResolver",
     "HideResolver",
     "ReadyResolver",
     "SavingThrowResolver",
     "SearchResolver",
+    "ShoveResolver",
     "StabilizeResolver",
     "UseItemResolver",
     "ValidationResult",
@@ -116,4 +122,16 @@ def __getattr__(name: str):  # noqa: ANN202 - PEP 562 hook
         from domain.rules.actions.generic import UseItemResolver
 
         return UseItemResolver
+    if name == "GrappleResolver":
+        from domain.rules.actions.contests import GrappleResolver
+
+        return GrappleResolver
+    if name == "ShoveResolver":
+        from domain.rules.actions.contests import ShoveResolver
+
+        return ShoveResolver
+    if name == "EscapeResolver":
+        from domain.rules.actions.contests import EscapeResolver
+
+        return EscapeResolver
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

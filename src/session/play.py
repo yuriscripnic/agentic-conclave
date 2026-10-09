@@ -57,6 +57,13 @@ def parse_input(raw: str) -> tuple[str, str]:
         return ("action", verb)
     if verb == "stabilize" and len(parts) == 2:
         return ("stabilize", rest)
+    if verb == "grapple" and len(parts) == 2:
+        return ("grapple", rest)
+    if verb == "shove" and len(parts) == 2:
+        return ("shove", rest)
+    if verb == "escape":
+        # Escape takes no argument: an argument is a usage error.
+        return ("escape", "") if len(parts) == 1 else ("usage", stripped)
     if verb == "help":
         return ("help", rest) if rest else ("usage", stripped)
     if verb == "use":
@@ -202,6 +209,7 @@ def apply_input(session: GameSession, raw: str) -> InputOutcome:
     trigger: str | None = None
     if kind == "action":
         action_type = argument  # dash | dodge | disengage | hide | search
+        # (grapple/shove/escape have their own kinds below)
     elif kind == "help":
         target_id = _resolve_target(view, argument)
         if target_id is None:
@@ -218,6 +226,13 @@ def apply_input(session: GameSession, raw: str) -> InputOutcome:
         if target_id is None:
             return InputOutcome(kind="no_target", argument=argument)
         action_type = "stabilize"
+    elif kind in ("grapple", "shove"):
+        target_id = _resolve_target(view, argument)
+        if target_id is None:
+            return InputOutcome(kind="no_target", argument=argument)
+        action_type = kind
+    elif kind == "escape":
+        action_type = "escape"
     elif kind in ("check", "save"):
         tokens = argument.split()
         ability = tokens[0]

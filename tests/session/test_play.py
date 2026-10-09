@@ -277,3 +277,58 @@ def test_apply_input_stabilize_reaches_the_engine() -> None:
     assert any(
         e.event_type == "action_rejected" for e in outcome.turn_report.events
     )
+
+
+def test_parse_input_contest_verbs() -> None:
+    assert parse_input("grapple goblin scout") == ("grapple", "goblin scout")
+    assert parse_input("GRAPPLE mira") == ("grapple", "mira")
+    assert parse_input("shove goblin scout") == ("shove", "goblin scout")
+    assert parse_input("escape") == ("escape", "")
+    assert parse_input("escape now") == ("usage", "escape now")  # no argument
+    assert parse_input("grapple") == ("unknown", "grapple")  # missing target
+    assert parse_input("shove") == ("unknown", "shove")  # missing target
+
+
+def test_apply_input_grapple_reaches_the_engine() -> None:
+    # The seeded fight starts the human adjacent to the Goblin Scout, so the
+    # grapple is legal and resolves as a contest.
+    session = open_session(SessionConfig(seed=42))
+    _drain(session)
+
+    outcome = apply_input(session, "grapple goblin scout")
+
+    assert outcome.kind == "action"
+    assert outcome.turn_report is not None
+    assert outcome.turn_report.accepted is True
+    types = [e.event_type for e in outcome.turn_report.events]
+    assert "grapple_contested" in types and "grapple_resolved" in types
+
+
+def test_apply_input_shove_reaches_the_engine() -> None:
+    session = open_session(SessionConfig(seed=42))
+    _drain(session)
+
+    outcome = apply_input(session, "shove goblin scout")
+
+    assert outcome.kind == "action"
+    assert outcome.turn_report is not None
+    assert outcome.turn_report.accepted is True
+    types = [e.event_type for e in outcome.turn_report.events]
+    assert "shove_contested" in types and "shove_resolved" in types
+
+
+def test_apply_input_escape_reaches_the_engine() -> None:
+    # The human is not grappled: the engine rejects the escape — which is
+    # the pin (the verb reached the rules engine).
+    session = open_session(SessionConfig(seed=42))
+    _drain(session)
+
+    outcome = apply_input(session, "escape")
+
+    assert outcome.kind == "action"
+    assert outcome.turn_report is not None
+    assert outcome.turn_report.accepted is False
+    assert outcome.turn_report.error_code == "invalid_action"
+    assert any(
+        e.event_type == "action_rejected" for e in outcome.turn_report.events
+    )

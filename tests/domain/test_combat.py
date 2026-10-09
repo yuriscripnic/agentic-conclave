@@ -36,6 +36,16 @@ def _seed_with_rolls(rolls: list[int]) -> int:
     raise AssertionError("no seed produced the requested rolls")
 
 
+def _seed_where(predicate, count: int = 4) -> int:
+    """Find a seed whose first `count` d20 rolls satisfy the predicate."""
+    for seed in range(1_000_000):
+        roller = DiceRoller(seed=seed)
+        rolls = [roller.roll_d20().natural for _ in range(count)]
+        if predicate(rolls):
+            return seed
+    raise AssertionError("no seed satisfied the predicate")
+
+
 def _weapon(weapon_id: str, name: str, die_size: int, range_ft: int = 5) -> Weapon:
     return Weapon(
         weapon_id=weapon_id,
@@ -1435,3 +1445,98 @@ def test_healing_an_unknown_target_is_rejected() -> None:
 
     assert result.valid is False
     assert result.error_code == "invalid_target"
+
+
+# --- R6 Task 5: the grapple auto-clear at turn start --------------------------
+
+
+def _grapple_pair_setup(seed: int):
+    """Fighter and goblin 5 ft apart; the fighter grapples the goblin.
+
+    A second party member stands far away so a death on the party side does
+    not end the fight before the goblin's next turn.
+    """
+    from domain.rules.actions import ActionType, GenericActionProposal
+
+    fighter = _fighter()
+    ally = _fighter("Brix")
+    goblin = _goblin()
+    game = _game(fighter, ally, goblin)
+    board = Board(width=10, height=10)
+    spawns = Spawns(
+        party=(Square(x=0, y=0), Square(x=9, y=9)), enemies=(Square(x=0, y=1),)
+    )
+    engine, combat, collector = _start(
+        DiceRoller(seed=seed),
+        game,
+        board=board,
+        spawns=spawns,
+        participants=(*game.party_ids, *game.enemy_ids),
+    )
+    if combat.active_actor() != fighter.id:
+        combat.turn_index = [
+            i
+            for i, entry in enumerate(combat.entries)
+            if entry.character_id == fighter.id
+        ][0]
+        combat.economy = ActionEconomy(movement_budget_ft=fighter.speed_ft)
+    collector.drain()
+    proposal = GenericActionProposal(
+        actor_id=fighter.id, action_type=ActionType.GRAPPLE, target_id=goblin.id
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    return engine, game, combat, collector, fighter.id, goblin.id
+
+
+def test_grapple_auto_clears_when_the_grappler_dies() -> None:
+    # Three initiative d20s, then the contest: the fighter (+3) beats the
+    # goblin's best (+2) when the fighter's natural is not lower.
+    engine, game, combat, collector, fighter_id, goblin_id = _grapple_pair_setup(
+        _seed_where(lambda r: r[3] >= r[4], count=5)
+    )
+    assert game.characters[goblin_id].has_condition(ConditionType.GRAPPLED)
+    grappler = game.characters[fighter_id]
+    grappler.apply_damage(grappler.hit_points.current)
+    grappler.mark_dead()
+
+    engine.advance_turn(game, combat, collector)
+    while combat.active_actor() != goblin_id:
+        engine.advance_turn(game, combat, collector)
+
+    assert not game.characters[goblin_id].has_condition(ConditionType.GRAPPLED)
+    removals = [
+        e
+        for e in collector.events
+        if e.event_type == "condition_removed"
+        and e.payload["condition_type"] == "grappled"
+        and e.payload["reason"] == "removed"
+    ]
+    assert len(removals) == 1
+    # The freed goblin moves normally again.
+    assert combat.economy.movement_budget_ft == game.characters[goblin_id].speed_ft
+
+
+def test_grapple_auto_clears_when_the_grappler_is_incapacitated() -> None:
+    engine, game, combat, collector, fighter_id, goblin_id = _grapple_pair_setup(
+        _seed_where(lambda r: r[3] >= r[4], count=5)
+    )
+    game.characters[fighter_id].add_condition(
+        ActiveCondition(type=ConditionType.STUNNED)
+    )
+
+    engine.advance_turn(game, combat, collector)
+
+    assert not game.characters[goblin_id].has_condition(ConditionType.GRAPPLED)
+
+
+def test_grapple_survives_a_live_grappler_s_turn_start() -> None:
+    engine, game, combat, collector, fighter_id, goblin_id = _grapple_pair_setup(
+        _seed_where(lambda r: r[3] >= r[4], count=5)
+    )
+
+    engine.advance_turn(game, combat, collector)
+
+    assert game.characters[goblin_id].has_condition(ConditionType.GRAPPLED)
+    # Speed zero applies through R4 while the grapple holds.
+    assert combat.economy.movement_budget_ft == 0
