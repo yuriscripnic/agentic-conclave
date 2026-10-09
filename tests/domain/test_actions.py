@@ -2221,6 +2221,35 @@ def test_use_item_equips_armor_and_changes_subsequent_attacks_ac() -> None:
     assert resolved and resolved[0].payload["target_ac"] == 19
 
 
+def test_use_item_armor_swap_replaces_the_slot_and_keeps_the_old_armor() -> None:
+    # Ledger ruling: equipping armor over a worn piece replaces the slot;
+    # the doffed piece stays carried. One item_used (equipped) is recorded;
+    # no armor_unequipped is emitted for the replaced piece.
+    leather = Item(
+        item_id="leather",
+        name="Leather Armor",
+        quantity=1,
+        category=ItemCategory.ARMOR,
+        armor_class=12,
+        weight_lbs=10.0,
+    )
+    game, engine, combat, collector, fighter, _goblin = _item_setup(leather)
+    fighter.inventory.items["chain"] = _chain_shirt()
+    fighter.equipped_armor = fighter.inventory.items["chain"]
+    collector.drain()
+
+    result = engine.resolve(game, combat, _use(fighter.id, "leather"), collector)
+
+    assert result.valid
+    assert fighter.equipped_armor is not None
+    assert fighter.equipped_armor.item_id == "leather"
+    # The doffed chain shirt is still carried.
+    assert fighter.inventory.items["chain"].item_id == "chain"
+    used = [e for e in collector.events if e.event_type == "item_used"]
+    assert len(used) == 1 and used[0].payload.get("detail") == "equipped"
+    assert not [e for e in collector.events if e.event_type == "armor_unequipped"]
+
+
 def test_use_item_rejects_misc_and_unknown_items() -> None:
     game, engine, combat, collector, fighter, _goblin = _item_setup(_trinket())
     misc = engine.resolve(game, combat, _use(fighter.id, "trinket"), collector)

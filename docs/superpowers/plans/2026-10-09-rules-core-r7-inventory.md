@@ -190,3 +190,6 @@ Co-Authored-By: Claude Code <noreply@anthropic.com>"
 2. **Placeholder scan** — Tasks 3-4's test steps are behavioral pins over named helpers; implementation steps name exact touch-points. No TBD/TODO.
 3. **Type consistency** — `ItemCategory`, `effective_ac`, `can_carry`, `ItemUsed.detail` used identically; event fields match spec §5.
 4. **Review Focus** — consumable lifecycle (T3), dex cap (T2), atomic capacity rejection (T4), dead-only loot (T4), subsequent-attacks-only AC (T3).
+## Ledger rulings
+
+- Armor swap: equipping armor while wearing armor replaces the equipped slot; the doffed piece stays in inventory. One `ItemUsed detail="equipped"` is recorded and no `ArmorUnequipped` is emitted for the replaced piece (pinned by `test_use_item_armor_swap_replaces_the_slot_and_keeps_the_old_armor`).

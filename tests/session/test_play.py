@@ -206,6 +206,49 @@ def test_apply_input_passthrough_kinds() -> None:
     assert unknown.argument == "dance"
     assert apply_input(session, "   ").kind == "empty"
 
+def test_apply_input_use_consumes_a_potion_end_to_end() -> None:
+    from domain.common.ids import CharacterId
+
+    session = open_session(SessionConfig(seed=42))
+    _drain(session)
+    service = session.game_service
+    game_id = session.game_id
+    view = service.get_view(game_id)
+    actor_id = CharacterId(view.combat.active_actor_id)
+    actor = service._game(game_id).characters[actor_id]
+    actor.apply_damage(5)
+    hp_before = actor.hit_points.current
+    service.add_item(
+        game_id,
+        actor_id,
+        item_id="healing-potion",
+        name="Healing Potion",
+        category="consumable",
+        quantity=2,
+        healing=6,
+        weight_lbs=0.5,
+    )
+
+    outcome = apply_input(session, "use healing-potion")
+
+    assert outcome.kind == "action"
+    assert outcome.turn_report is not None and outcome.turn_report.accepted
+    # The dose healed the actor and left the inventory. (Later enemy turns
+    # may appear in the same report, so the heal is pinned by its event.)
+    healed = [
+        e for e in outcome.turn_report.events if e.event_type == "healing_applied"
+    ]
+    assert healed and healed[0].payload["amount"] == 6
+    assert healed[0].payload["hp_before"] == hp_before
+    assert healed[0].payload["hp_after"] == min(
+        hp_before + 6, actor.hit_points.maximum
+    )
+    assert actor.inventory.items["healing-potion"].quantity == 1
+    used = [
+        e for e in outcome.turn_report.events if e.event_type == "item_used"
+    ]
+    assert used and used[0].payload.get("detail") == "consumed"
+
 def test_go_travels_when_world_configured() -> None:
     session = build_session(SessionConfig(seed=42, world_path=Path("world.toml")))
     outcome = apply_input(session, "go north")
@@ -366,10 +409,24 @@ def test_apply_input_escape_reaches_the_engine() -> None:
 
 def test_parse_input_unequip_verb() -> None:
     # R7: bare `unequip` targets armor (the implied object); the explicit
-    # "unequip armor" form parses to the same verb.
+    # "unequip armor" form parses to the same verb. Any other argument is a
+    # usage error.
     assert parse_input("unequip") == ("unequip", "")
     assert parse_input("unequip armor") == ("unequip", "armor")
     assert parse_input("UNEQUIP armor") == ("unequip", "armor")
+    assert parse_input("unequip shield") == ("usage", "unequip shield")
+
+
+def test_apply_input_unequip_bad_argument_reports_usage() -> None:
+    session = open_session(SessionConfig(seed=42))
+    _drain(session)
+
+    outcome = apply_input(session, "unequip shield")
+
+    assert outcome.kind == "usage"
+    assert outcome.argument == "unequip shield"
+    # Nothing reached the engine: no turn report was produced.
+    assert outcome.turn_report is None
 
 
 def test_apply_input_unequip_reaches_the_engine() -> None:

@@ -674,6 +674,9 @@ class GameService:
             raise InsufficientResourceError(
                 f"'{item.name}' does not fit in {looter.name}'s carry capacity"
             )
+        # The caller refuses live sources, so the source is dead here and its
+        # equipped slots are moot. If live-source loot ever arrives, clear any
+        # dangling equipped references (equipped_weapon/equipped_armor) here.
         del source.inventory.items[item_id]
         GameService._merge_item(looter.inventory, item)
         return item.quantity

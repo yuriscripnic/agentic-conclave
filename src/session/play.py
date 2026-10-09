@@ -72,8 +72,9 @@ def parse_input(raw: str) -> tuple[str, str]:
         return ("use", rest) if rest else ("usage", stripped)
     if verb == "unequip":
         # R7: bare `unequip` targets armor (the implied object); the argument
-        # is optional and currently only "armor" makes sense.
-        return ("unequip", rest)
+        # is optional and currently only "armor" makes sense — anything else
+        # is a usage error.
+        return ("unequip", rest) if rest in ("", "armor") else ("usage", stripped)
     if verb == "ready":
         return ("ready", rest) if rest else ("usage", stripped)
     if verb == "check":
