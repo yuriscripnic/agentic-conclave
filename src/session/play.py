@@ -9,8 +9,10 @@ from application.commands import SubmitActionCommand, TravelCommand
 from application.gm.director import GmResult
 from application.telemetry import new_correlation_id
 from application.views import GameView, TurnReport
+from domain.character.abilities import AbilityType
 from domain.common.errors import DomainError
 from domain.common.ids import CharacterId
+from domain.rules.skills import SkillType
 from session.factory import GameSession
 
 
@@ -158,6 +160,22 @@ def advance(session: GameSession) -> PendingTurn | None:
     return None
 
 
+def _is_ability(token: str) -> bool:
+    try:
+        AbilityType(token)
+    except ValueError:
+        return False
+    return True
+
+
+def _is_skill(token: str) -> bool:
+    try:
+        SkillType(token)
+    except ValueError:
+        return False
+    return True
+
+
 def apply_input(session: GameSession, raw: str) -> InputOutcome:
     """Translate one human input into engine work; the caller renders the outcome."""
     kind, argument = parse_input(raw)
@@ -204,6 +222,7 @@ def apply_input(session: GameSession, raw: str) -> InputOutcome:
     action_type: str | None = None
     target_id: str | None = None
     ability: str | None = None
+    skill: str | None = None
     dc: int | None = None
     item_id: str | None = None
     trigger: str | None = None
@@ -235,7 +254,17 @@ def apply_input(session: GameSession, raw: str) -> InputOutcome:
         action_type = "escape"
     elif kind in ("check", "save"):
         tokens = argument.split()
-        ability = tokens[0]
+        token = tokens[0]
+        if kind == "check":
+            # R6: `check <skill|ability>` — a token that is not an ability
+            # but is a skill routes as a skill-tagged check; the boundary
+            # and resolver validate the token, never the CLI.
+            if not _is_ability(token) and _is_skill(token):
+                skill = token
+            else:
+                ability = token
+        else:
+            ability = token  # saves are ability-only until R8
         if len(tokens) == 2:
             dc = int(tokens[1])
         action_type = "ability_check" if kind == "check" else "saving_throw"
@@ -261,6 +290,7 @@ def apply_input(session: GameSession, raw: str) -> InputOutcome:
                 action_type=action_type,
                 target_id=CharacterId(target_id) if target_id else None,
                 ability=ability,
+                skill=skill,
                 dc=dc,
                 item_id=item_id,
                 trigger=trigger,

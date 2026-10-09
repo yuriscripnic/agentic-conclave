@@ -130,6 +130,12 @@ def test_r3_check_events_serialize_ids_enums_and_optional_success() -> None:
     payload = requested.to_payload()
     assert payload["character_id"] == str(actor)
     assert payload["ability"] == "wisdom"
+    assert payload["skill"] is None  # default: no skill tag
+
+    tagged = AbilityCheckRequested(
+        character_id=actor, ability=AbilityType.WISDOM, skill="perception"
+    )
+    assert tagged.to_payload()["skill"] == "perception"
 
     resolved = AbilityCheckResolved(
         character_id=actor, roll=7, modifier=1, total=8, dc=None, success=None

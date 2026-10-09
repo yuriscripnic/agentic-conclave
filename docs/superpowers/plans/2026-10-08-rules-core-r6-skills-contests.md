@@ -276,3 +276,6 @@ Co-Authored-By: Claude Code <noreply@anthropic.com>"
 2. **Placeholder scan** — Tasks 3-5's test steps are behavioral pins over existing helpers (named); implementation steps name exact consultation points. No TBD/TODO.
 3. **Type consistency** — `SkillType`/`SKILL_ABILITY`/`SKILL_TAGS`/`passive_score`; `ContestResult(winner, a_roll, a_total, b_roll, b_total)`; event field names match spec §5.
 4. **Review Focus** — unknown skill (T3), helped-once (T4), tie-to-defender (T5), grappled speed-zero (T5), auto-clear (T5).
+## Ledger rulings
+
+Grapple/shove success applies the condition directly and records only GrappleResolved/ShoveResolved(success=True) — no ConditionApplied; R10 conformance reads the resolved events, not condition events.

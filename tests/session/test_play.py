@@ -141,6 +141,36 @@ def test_apply_input_submits_a_saving_throw_with_dc() -> None:
     )
 
 
+def test_apply_input_check_skill_reaches_the_engine() -> None:
+    # R6: `check <skill>` routes a skill-tagged check (skill=, ability=None);
+    # the boundary/resolver validate the token, not the CLI.
+    session = open_session(SessionConfig(seed=42))
+    _drain(session)
+
+    outcome = apply_input(session, "check perception")
+
+    assert outcome.kind == "action"
+    assert outcome.turn_report is not None
+    assert outcome.turn_report.accepted is True
+    check_events = [
+        e for e in outcome.turn_report.events
+        if e.event_type == "ability_check_requested"
+    ]
+    assert check_events and check_events[0].payload.get("skill") == "perception"
+
+
+def test_apply_input_check_unknown_token_rejects_without_raising() -> None:
+    # A token that is neither an ability nor a skill still reaches the
+    # boundary, which rejects it as today — no exception, no state change.
+    session = open_session(SessionConfig(seed=42))
+    _drain(session)
+
+    outcome = apply_input(session, "check flying")
+
+    assert outcome.kind in ("action", "error")
+    assert outcome.turn_report is None or outcome.turn_report.accepted is False
+
+
 def test_apply_input_help_unknown_ally_reports_no_target() -> None:
     session = open_session(SessionConfig(seed=42))
     _drain(session)

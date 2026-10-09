@@ -93,6 +93,7 @@ class CombatEnded(BaseEvent):
 class AbilityCheckRequested(BaseEvent):
     character_id: CharacterId
     ability: AbilityType
+    skill: str | None = None
 
 
 @dataclass(frozen=True)

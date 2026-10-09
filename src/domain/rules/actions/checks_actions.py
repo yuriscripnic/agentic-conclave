@@ -123,7 +123,12 @@ class AbilityCheckResolver(_CheckResolverBase):
             SKILL_ABILITY[skill] if skill is not None else None
         )
         assert ability is not None  # validate guarantees ability or skill
-        collector.record(AbilityCheckRequested(character_id=actor.id, ability=ability))
+        collector.record(
+            AbilityCheckRequested(
+                character_id=actor.id, ability=ability,
+                skill=skill.value if skill is not None else None,
+            )
+        )
         modifier = actor.ability_scores.modifier(ability)
         if skill is not None and skill in actor.skill_proficiencies:
             modifier += proficiency_bonus(actor.level)
