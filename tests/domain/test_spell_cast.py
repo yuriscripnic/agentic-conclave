@@ -612,3 +612,182 @@ def test_half_cover_flips_a_spell_hit_into_a_miss(ruleset):
     assert resolved[0]["target_ac"] == 15  # 13 + 2 for half cover
     assert resolved[0]["hit"] is False
     assert _payloads(collector, "damage_applied") == []
+
+
+# -- AoE effects (Task 6) ---------------------------------------------------------
+
+
+def _seed_where_after_init(n_init: int, wanted: list[int]) -> int:
+    """A seed seating the wizard first among n_init initiative rolls, whose
+    following d20s equal `wanted` (deterministic AoE helper)."""
+    for seed in range(1_000_000):
+        roller = DiceRoller(seed=seed)
+        rolls = [roller.roll_d20().natural for _ in range(n_init)]
+        if not all(rolls[0] + 1 > g + 2 for g in rolls[1:]):
+            continue
+        if [roller.roll_d20().natural for _ in wanted] == wanted:
+            return seed
+    raise AssertionError("no seed matched")
+
+
+def _mirror_dice(seed: int, n_init: int = 2) -> DiceRoller:
+    """A roller advanced past the initiative rolls of engine.start()."""
+    roller = DiceRoller(seed=seed)
+    for _ in range(n_init):
+        roller.roll_d20()
+    return roller
+
+
+def _aoe_setup(
+    ruleset,
+    seed: int,
+    board: Board,
+    spawns: Spawns,
+    goblin_hp: int = 20,
+    wizard_level: int = 1,
+):
+    """Wizard + three goblins on a board; returns the started combat.
+
+    Spawn order maps to roster order: spawns.party[0] is the wizard,
+    spawns.enemies[i] is goblin i.
+    """
+    wizard = _wizard()
+    wizard.level = wizard_level
+    wizard.prepare_spells(
+        cantrips=("fire_bolt", "sacred_flame"),
+        prepared=("magic_missile", "guiding_bolt", "fireball", "thunderwave"),
+    )
+    goblins = [_goblin(f"Goblin {i}", goblin_hp) for i in range(3)]
+    game = _game(wizard, *goblins)
+    engine = CombatEngine(DiceRoller(seed=seed), ruleset=ruleset)
+    collector = EventCollector(game_id=game.game_id)
+    combat = engine.start(
+        game, (*game.party_ids, *game.enemy_ids), collector,
+        board=board, spawns=spawns,
+    )
+    assert combat.active_actor() == wizard.id
+    return engine, combat, collector, game, wizard, goblins
+
+
+def test_thunderwave_hits_all_creatures_in_cube(ruleset):
+    seed = _seed_where_after_init(4, [5, 5])  # both goblins fail the con save
+    board = Board(width=10, height=10)
+    spawns = Spawns(
+        party=(Square(2, 5),),
+        enemies=(Square(3, 5), Square(4, 6), Square(8, 5)),
+    )
+    engine, combat, collector, game, wizard, goblins = _aoe_setup(
+        ruleset, seed, board, spawns
+    )
+    # Thunderwave is self-centered: no target; the cube anchors toward the
+    # caster's facing, which the resolver takes from the target square when
+    # one is given. With none, the cube anchors east of the caster (default).
+    proposal = SpellCastProposal(
+        actor_id=wizard.id, spell_id="thunderwave", slot_level=1
+    )
+
+    result = engine.resolve(game, combat, proposal, collector)
+
+    assert result.valid
+    casts = _payloads(collector, "spell_cast")
+    assert casts[0]["target_ids"] == [str(goblins[0].id), str(goblins[1].id)]
+    assert len(_payloads(collector, "spell_save_resolved")) == 2
+    damage = _payloads(collector, "damage_applied")
+    assert len(damage) == 2
+    # The caster stands inside their own cube and is not affected.
+    assert wizard.hit_points.current == wizard.hit_points.maximum
+    # The far goblin is outside the 15-ft cube and is not affected.
+    assert goblins[2].hit_points.current == goblins[2].hit_points.maximum
+    mirror = _mirror_dice(seed, n_init=4)
+    for goblin, payload in zip(goblins[:2], damage, strict=True):
+        mirror.roll_d20()  # that goblin's failed con save
+        assert goblin.hit_points.current == goblin.hit_points.maximum - (
+            goblin.hit_points.maximum - payload["hp_after"]
+        )
+        assert payload["amount"] == mirror.roll(2, 8).total
+
+
+def test_fireball_upcast_adds_a_die(ruleset):
+    seed = _seed_where_after_init(4, [5])  # the goblin fails the dex save
+    board = Board(width=10, height=10)
+    spawns = Spawns(
+        party=(Square(0, 0),), enemies=(Square(2, 0), Square(9, 8), Square(9, 9))
+    )
+    engine, combat, collector, game, wizard, goblins = _aoe_setup(
+        ruleset, seed, board, spawns, wizard_level=7, goblin_hp=60
+    )
+    proposal = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="fireball",
+        slot_level=4,
+        target_id=goblins[0].id,
+    )
+
+    result = engine.resolve(game, combat, proposal, collector)
+
+    assert result.valid
+    damage = _payloads(collector, "damage_applied")
+    # 8d6 base + 1d6 per slot level above 3 = 9d6 at slot level 4.
+    mirror = _mirror_dice(seed, n_init=4)
+    mirror.roll_d20()  # the failed dex save
+    assert damage[0]["amount"] == mirror.roll(9, 6).total
+    spent = _payloads(collector, "slot_spent")
+    assert spent[0]["level"] == 4 and spent[0]["remaining"] == 0
+    assert wizard.spell_slots_used[3] == 1
+
+
+def test_aoe_spares_creatures_behind_walls(ruleset):
+    seed = _seed_where_after_init(4, [5])
+    board = Board(width=10, height=10, walls=frozenset({Square(4, 2)}))
+    spawns = Spawns(
+        party=(Square(2, 2),),
+        enemies=(Square(2, 3), Square(5, 2), Square(9, 9)),
+    )
+    engine, combat, collector, game, wizard, goblins = _aoe_setup(
+        ruleset, seed, board, spawns, wizard_level=5
+    )
+    proposal = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="fireball",
+        slot_level=3,
+        target_id=goblins[0].id,
+        origin=Square(2, 2),  # centered on the caster's square
+    )
+
+    result = engine.resolve(game, combat, proposal, collector)
+
+    assert result.valid
+    damage = _payloads(collector, "damage_applied")
+    assert len(damage) == 1  # only the goblin before the wall
+    assert goblins[0].hit_points.current < goblins[0].hit_points.maximum
+    # In radius (15 ft) but no line of effect through the wall: spared.
+    assert goblins[1].hit_points.current == goblins[1].hit_points.maximum
+    assert goblins[2].hit_points.current == goblins[2].hit_points.maximum
+
+
+def test_aoe_origin_defaults_to_target_square(ruleset):
+    seed = _seed_where_after_init(4, [5])
+    board = Board(width=10, height=10)
+    spawns = Spawns(
+        party=(Square(0, 0),),
+        enemies=(Square(6, 6), Square(0, 1), Square(9, 0)),
+    )
+    engine, combat, collector, game, wizard, goblins = _aoe_setup(
+        ruleset, seed, board, spawns, wizard_level=5
+    )
+    proposal = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="fireball",
+        slot_level=3,
+        target_id=goblins[0].id,  # no origin: the sphere centers on (6, 6)
+    )
+
+    result = engine.resolve(game, combat, proposal, collector)
+
+    assert result.valid
+    casts = _payloads(collector, "spell_cast")
+    assert casts[0]["target_ids"] == [str(goblins[0].id)]
+    damage = _payloads(collector, "damage_applied")
+    assert len(damage) == 1
+    # The goblin beside the caster is ~55 ft from the target square: outside.
+    assert goblins[1].hit_points.current == goblins[1].hit_points.maximum

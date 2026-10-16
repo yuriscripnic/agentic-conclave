@@ -1,10 +1,13 @@
 """SpellCastResolver — single-target spell effects (R9 9a, spec §5-§6).
 
 Dispatches the 9a damage effects (``spell_attack_damage``, ``save_damage``,
-``auto_damage``) after the §5 validation order. ``aoe_save_damage`` is Task 6
-and the condition/heal/buff/utility effects are 9b/9c: until then a spell
-carrying one of those effects reaching this resolver is a data-programming
-defect and raises the domain ``ValidationError`` guard.
+``auto_damage``) and the area effect ``aoe_save_damage`` after the §5
+validation order: the template squares come from ``template_squares`` (walls
+already excluded) and each living creature in them saves and takes damage;
+the caster is spared their own area. The condition/heal/buff/utility effects
+are 9b/9c: until then a spell carrying one of those effects reaching this
+resolver is a data-programming defect and raises the ``ValidationError``
+guard.
 
 The resolver reads spell/class/slot data through the ``Ruleset`` port, which
 ``CombatEngine`` passes in (``CombatEngine(dice, ruleset=...)``): R3's
@@ -56,6 +59,8 @@ from domain.rules.spells import (
 )
 from domain.space.board import CoverLevel
 from domain.space.geometry import cover_between, distance_ft, line_of_sight
+from domain.space.square import Square
+from domain.space.templates import template_squares
 from domain.world.game import Game
 
 if TYPE_CHECKING:
@@ -192,31 +197,19 @@ class SpellCastResolver:
         order): a nonexistent, dead, own-side, or hidden target is invalid
         with or without a grid.
         """
+        if spell.aoe:
+            return self._aoe_geometry_check(game, combat, spell, proposal)
         if spell.range_ft == 0:
             return None  # self-cast: no target square to reach
         if proposal.target_id is None:
             return ValidationResult.reject("the spell needs a target", "invalid_target")
-        target = game.characters.get(proposal.target_id)
-        dying = target is not None and target.id in combat.dying
-        stable = target is not None and target.has_condition(ConditionType.UNCONSCIOUS)
-        if (
-            target is None
-            or target.id == proposal.actor_id
-            or target.is_dead()
-            # A dropped (dying) or stabilized combatant can still be targeted
-            # (R5): apply_damage_and_drop handles both, exactly as attacks do.
-            or (target.is_defeated() and not dying and not stable)
-        ):
-            return ValidationResult.reject("invalid target", "invalid_target")
-        if game.side_of(target.id) == game.side_of(proposal.actor_id):
-            return ValidationResult.reject(
-                "cannot target a member of your own side", "invalid_target"
-            )
-        if proposal.target_id in combat.hidden:
-            return ValidationResult.reject("target is hidden", "invalid_target")
+        identity = self._identity_check(game, combat, proposal)
+        if identity is not None:
+            return identity
         board = combat.board
         if board is None:
             return None
+        target = game.characters[proposal.target_id]
         if target.id not in combat.positions:
             return ValidationResult.reject(
                 "target is not part of this encounter", "invalid_target"
@@ -262,7 +255,12 @@ class SpellCastResolver:
 
         spell = self._ruleset.spell(proposal.spell_id)
         actor = game.characters[proposal.actor_id]
-        targets = self._targets(game, spell, proposal)
+        squares: tuple[Square, ...] | None = None
+        if spell.effect == "aoe_save_damage":
+            squares = self._aoe_squares(game, combat, spell, proposal)
+            targets = self._aoe_affected(game, combat, actor, squares)
+        else:
+            targets = list(self._targets(game, spell, proposal))
         collector.record(
             SpellCast(
                 character_id=actor.id,
@@ -295,10 +293,14 @@ class SpellCastResolver:
             self._save_damage(game, combat, collector, actor, target, spell, proposal)
         elif spell.effect == "auto_damage":
             self._auto_damage(game, combat, collector, target, spell, proposal)
+        elif spell.effect == "aoe_save_damage":
+            self._aoe_save_damage(
+                game, combat, collector, actor, spell, proposal, squares or ()
+            )
         else:
-            # aoe_save_damage is Task 6; heal/buff/utility are 9b/9c. The
-            # closed vocabulary makes any other value unrepresentable in
-            # validated data, so this is a data-programming defect guard.
+            # heal/buff/utility are 9b/9c. The closed vocabulary makes any
+            # other value unrepresentable in validated data, so this is a
+            # data-programming defect guard.
             raise ValidationError(f"spell effect {spell.effect!r} has no resolver")
         return result
 
@@ -435,6 +437,12 @@ class SpellCastResolver:
         self, game, combat, collector, actor, target, spell: SpellData, proposal
     ) -> None:
         """Save vs the spell DC; failure is full damage, success per save_success."""
+        self._resolve_save_on(game, combat, collector, actor, target, spell, proposal)
+
+    def _resolve_save_on(
+        self, game, combat, collector, actor, target, spell: SpellData, proposal
+    ) -> None:
+        """One creature's save against the spell and its damage branch."""
         ability = _SAVE_ABILITY[spell.save_ability]
         check = self._checks.saving_throw(
             modifier=target.ability_scores.modifier(ability),
@@ -458,6 +466,16 @@ class SpellCastResolver:
             damage = damage // 2
         apply_damage_and_drop(game, combat, collector, target, max(0, damage))
 
+    def _aoe_save_damage(
+        self, game, combat, collector, actor, spell: SpellData, proposal, squares
+    ) -> None:
+        """One save + damage per living creature in the template squares."""
+        for character_id in self._aoe_affected(game, combat, actor, squares):
+            target = game.characters[character_id]
+            self._resolve_save_on(
+                game, combat, collector, actor, target, spell, proposal
+            )
+
     def _auto_damage(
         self, game, combat, collector, target, spell: SpellData, proposal
     ) -> None:
@@ -467,3 +485,131 @@ class SpellCastResolver:
             0, self._dice.roll(count, size).total + spell.damage_bonus
         )
         apply_damage_and_drop(game, combat, collector, target, damage)
+
+    def _identity_check(
+        self, game: Game, combat: Combat, proposal: SpellCastProposal
+    ) -> ValidationResult | None:
+        """Target identity, independent of the board (attack.py's order).
+
+        A nonexistent, self, dead, own-side, or hidden target is invalid with
+        or without a grid. A dropped (dying) or stabilized combatant can
+        still be targeted (R5): apply_damage_and_drop handles both.
+        """
+        target = game.characters.get(proposal.target_id)
+        dying = target is not None and target.id in combat.dying
+        stable = target is not None and target.has_condition(ConditionType.UNCONSCIOUS)
+        if (
+            target is None
+            or target.id == proposal.actor_id
+            or target.is_dead()
+            or (target.is_defeated() and not dying and not stable)
+        ):
+            return ValidationResult.reject("invalid target", "invalid_target")
+        if game.side_of(target.id) == game.side_of(proposal.actor_id):
+            return ValidationResult.reject(
+                "cannot target a member of your own side", "invalid_target"
+            )
+        if proposal.target_id in combat.hidden:
+            return ValidationResult.reject("target is hidden", "invalid_target")
+        return None
+
+    def _aoe_geometry_check(
+        self,
+        game: Game,
+        combat: Combat,
+        spell: SpellData,
+        proposal: SpellCastProposal,
+    ) -> ValidationResult | None:
+        """Origin and range checks for an area spell (R9 spec §5).
+
+        The origin square is the proposal's ``origin`` when given, otherwise
+        the caster's square for self-centered spells (``range_ft == 0``) and
+        the target creature's square otherwise (fireball's point of aim).
+        """
+        board = combat.board
+        if board is None:
+            return ValidationResult.reject(
+                "an area spell needs a battle map", "invalid_action"
+            )
+        if proposal.actor_id not in combat.positions:
+            return ValidationResult.reject(
+                "the caster is not part of this encounter", "invalid_target"
+            )
+        if proposal.origin is None and spell.range_ft > 0:
+            if proposal.target_id is None:
+                return ValidationResult.reject(
+                    "the spell needs a target", "invalid_target"
+                )
+        if proposal.target_id is not None:
+            identity = self._identity_check(game, combat, proposal)
+            if identity is not None:
+                return identity
+            if proposal.target_id not in combat.positions:
+                return ValidationResult.reject(
+                    "target is not part of this encounter", "invalid_target"
+                )
+        origin = self._origin_square(game, combat, spell, proposal)
+        if not board.in_bounds(origin):
+            return ValidationResult.reject(
+                "the spell's origin is outside the board", "invalid_target"
+            )
+        caster_square = combat.positions[proposal.actor_id]
+        if (
+            distance_ft(caster_square, origin, diagonal_rule=self._diagonal_rule)
+            > spell.range_ft
+        ):
+            return ValidationResult.reject(
+                "the spell's origin is out of range", "invalid_target"
+            )
+        if not line_of_sight(board, caster_square, origin):
+            return ValidationResult.reject(
+                "no line of effect to the spell's origin", "invalid_target"
+            )
+        return None
+
+    def _origin_square(
+        self, game: Game, combat: Combat, spell: SpellData, proposal: SpellCastProposal
+    ) -> Square:
+        """The square the AoE template radiates from (validated caller)."""
+        if proposal.origin is not None:
+            return proposal.origin
+        if spell.range_ft == 0:
+            return combat.positions[proposal.actor_id]
+        target = game.characters.get(proposal.target_id)
+        assert target is not None  # validate guaranteed a target here
+        return combat.positions[target.id]
+
+    def _aoe_squares(
+        self, game: Game, combat: Combat, spell: SpellData, proposal: SpellCastProposal
+    ) -> tuple[Square, ...]:
+        """The template's affected squares (walls already excluded)."""
+        origin = self._origin_square(game, combat, spell, proposal)
+        anchor = origin
+        if proposal.target_id is not None and proposal.target_id in combat.positions:
+            anchor = combat.positions[proposal.target_id]
+        return template_squares(
+            combat.board, origin, spell.aoe, anchor, proposal.direction
+        )
+
+    def _aoe_affected(
+        self, game: Game, combat: Combat, actor, squares: tuple[Square, ...]
+    ) -> list[CharacterId]:
+        """Living creatures standing in the template squares, roster order.
+
+        The caster is excluded (SRD: creatures of the caster's choice in the
+        area; the engine's deterministic reading spares the caster), as are
+        the dead. Allies in the area are NOT spared: the engine's rule is
+        deterministic (everyone but the caster saves); choosing targets is
+        the proposing agent's concern. Dying creatures are still alive and
+        take the save — apply_damage_and_drop turns their damage into
+        automatic failures.
+        """
+        square_set = set(squares)
+        return [
+            character_id
+            for character_id in (*game.party_ids, *game.enemy_ids)
+            if character_id != actor.id
+            and character_id in combat.positions
+            and combat.positions[character_id] in square_set
+            and not game.characters[character_id].is_dead()
+        ]
