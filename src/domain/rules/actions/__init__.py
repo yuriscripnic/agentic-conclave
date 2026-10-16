@@ -14,6 +14,7 @@ from domain.rules.actions.base import (
     ActionType,
     AttackProposal,
     GenericActionProposal,
+    SpellCastProposal,
     ValidationResult,
 )
 
@@ -32,6 +33,7 @@ _LAZY = (
     "SavingThrowResolver",
     "SearchResolver",
     "ShoveResolver",
+    "SpellCastResolver",
     "StabilizeResolver",
     "UseItemResolver",
     "UnequipArmorResolver",
@@ -59,6 +61,8 @@ __all__ = [
     "SavingThrowResolver",
     "SearchResolver",
     "ShoveResolver",
+    "SpellCastProposal",
+    "SpellCastResolver",
     "StabilizeResolver",
     "UseItemResolver",
     "UnequipArmorResolver",
@@ -80,6 +84,10 @@ def __getattr__(name: str):  # noqa: ANN202 - PEP 562 hook
         from domain.rules.actions.attack import AttackResolver
 
         return AttackResolver
+    if name == "SpellCastResolver":
+        from domain.rules.actions.spell_cast import SpellCastResolver
+
+        return SpellCastResolver
     if name == "AbilityCheckResolver":
         from domain.rules.actions.checks_actions import AbilityCheckResolver
 

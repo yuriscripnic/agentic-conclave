@@ -37,6 +37,8 @@ from domain.rules.actions import (
     HelpResolver,
     HideResolver,
     ReadyResolver,
+    SpellCastProposal,
+    SpellCastResolver,
     UnequipArmorResolver,
     UseItemResolver,
     ValidationResult,
@@ -60,6 +62,7 @@ from domain.rules.conditions import (
     find,
 )
 from domain.rules.dice import DiceRoller
+from domain.rules.ruleset import Ruleset
 from domain.space.board import Board, Spawns
 from domain.space.square import Square
 from domain.world.game import Game
@@ -115,12 +118,23 @@ def _assign_positions(
 
 
 class CombatEngine:
-    def __init__(self, dice: DiceRoller, diagonal_rule: str = "5_10_5") -> None:
+    def __init__(
+        self,
+        dice: DiceRoller,
+        diagonal_rule: str = "5_10_5",
+        ruleset: Ruleset | None = None,
+    ) -> None:
         self._dice = dice
         self._checks = CheckResolver(dice)
         self._diagonal_rule = diagonal_rule
         self._resolvers: dict[ActionType, ActionResolver] = {}
         self._register(AttackResolver(dice, diagonal_rule=diagonal_rule))
+        # Spellcasting (R9) needs rules data (spells, classes, slot tables),
+        # so the engine accepts the Ruleset port; None leaves cast_spell
+        # rejected as invalid_action until a caller wires a ruleset in.
+        self._register(
+            SpellCastResolver(dice, ruleset=ruleset, diagonal_rule=diagonal_rule)
+        )
         self._register(DashResolver())
         self._register(DodgeResolver())
         self._register(DisengageResolver())
@@ -145,7 +159,7 @@ class CombatEngine:
         self._resolvers[key] = resolver
 
     def _resolver_for(
-        self, proposal: AttackProposal | GenericActionProposal
+        self, proposal: AttackProposal | SpellCastProposal | GenericActionProposal
     ) -> ActionResolver:
         resolver = self._resolvers.get(proposal.action_type)
         if resolver is None:
@@ -158,7 +172,7 @@ class CombatEngine:
         self,
         game: Game,
         combat: Combat,
-        proposal: AttackProposal | GenericActionProposal,
+        proposal: AttackProposal | SpellCastProposal | GenericActionProposal,
     ) -> ValidationResult:
         return self._resolver_for(proposal).validate(game, combat, proposal)
 
@@ -166,7 +180,7 @@ class CombatEngine:
         self,
         game: Game,
         combat: Combat,
-        proposal: AttackProposal | GenericActionProposal,
+        proposal: AttackProposal | SpellCastProposal | GenericActionProposal,
         collector: EventCollector,
     ) -> ValidationResult:
         return self._resolver_for(proposal).resolve(game, combat, proposal, collector)

@@ -1,0 +1,573 @@
+"""R9 9a Task 5: SpellCastResolver — single-target spell effects (seeded)."""
+
+from collections.abc import Sequence
+from pathlib import Path
+
+import pytest
+
+from domain.character.abilities import AbilityScores
+from domain.character.character import Character, CharacterClass, CharacterType
+from domain.character.vitals import HitPoints
+from domain.character.weapon import Weapon
+from domain.combat.engine import CombatEngine
+from domain.common.ids import CampaignId, CharacterId, GameId
+from domain.events.collector import EventCollector
+from domain.rules.actions.base import SpellCastProposal
+from domain.rules.classes import ClassData
+from domain.rules.dice import DiceRoller
+from domain.rules.spells import SlotTable, SpellData, slot_totals
+from domain.space.board import Board, Spawns
+from domain.space.square import Square
+from domain.world.game import Game
+from infrastructure.rules.loader import load_ruleset
+
+DATA = Path("data/rules/dnd5e-srd-5.2")
+
+
+@pytest.fixture(scope="module")
+def ruleset():
+    return load_ruleset(DATA)
+
+
+def _payloads(collector: EventCollector, event_type: str) -> list[dict]:
+    return [e.payload for e in collector.events if e.event_type == event_type]
+
+
+def _types(collector: EventCollector) -> list[str]:
+    return [e.event_type for e in collector.events]
+
+
+def _seed_with_rolls(rolls: list[int]) -> int:
+    """Find a seed whose d20 sequence equals `rolls` (deterministic helper)."""
+    for seed in range(100_000):
+        roller = DiceRoller(seed=seed)
+        if [roller.roll_d20().natural for _ in rolls] == rolls:
+            return seed
+    raise AssertionError("no seed produced the requested rolls")
+
+
+def _wizard() -> Character:
+    wizard = Character(
+        id=CharacterId.generate(),
+        name="Wex",
+        character_type=CharacterType.PLAYER_CHARACTER,
+        character_class=CharacterClass.WIZARD,
+        level=1,
+        ability_scores=AbilityScores(
+            strength=8,
+            dexterity=13,
+            constitution=12,
+            intelligence=16,
+            wisdom=10,
+            charisma=10,
+        ),
+        armor_class=12,
+        speed_ft=30,
+        hit_points=HitPoints(current=10, maximum=10),
+    )
+    wizard.prepare_spells(
+        cantrips=("fire_bolt", "sacred_flame"),
+        prepared=("magic_missile", "guiding_bolt"),
+    )
+    return wizard
+
+
+def _goblin(name: str = "Goblin", hp: int = 7) -> Character:
+    return Character(
+        id=CharacterId.generate(),
+        name=name,
+        character_type=CharacterType.MONSTER,
+        character_class=None,
+        level=1,
+        ability_scores=AbilityScores(
+            strength=8,
+            dexterity=14,
+            constitution=10,
+            intelligence=10,
+            wisdom=8,
+            charisma=8,
+        ),
+        armor_class=13,
+        speed_ft=30,
+        hit_points=HitPoints(current=hp, maximum=hp),
+        equipped_weapon=Weapon(
+            weapon_id="scimitar",
+            name="Scimitar",
+            damage_die_count=1,
+            damage_die_size=6,
+            range_ft=5,
+        ),
+    )
+
+
+def _game(*members: Character) -> Game:
+    game = Game(
+        game_id=GameId.generate(),
+        campaign_id=CampaignId.generate(),
+        campaign_name="Test",
+        seed=1,
+    )
+    for member in members:
+        if member.character_type is CharacterType.MONSTER:
+            game.add_enemy(member)
+        else:
+            game.add_party_member(member)
+    return game
+
+
+def _seed_wizard_first() -> int:
+    """A seed whose initiative order seats the wizard before the goblin.
+
+    Initiative is one d20 per participant in roster order (wizard, goblin);
+    the wizard's dex +1 must beat the goblin's +2.
+    """
+    for seed in range(100_000):
+        roller = DiceRoller(seed=seed)
+        w, g = (roller.roll_d20().natural for _ in range(2))
+        if w + 1 > g + 2:
+            return seed
+    raise AssertionError("no seed seats the wizard first")
+
+
+def _spell_setup(
+    ruleset, seed: int | None = None, board: Board | None = None,
+    spawns: Spawns | None = None,
+):
+    """Engine + started combat with the wizard seated first."""
+    wizard = _wizard()
+    goblin = _goblin()
+    game = _game(wizard, goblin)
+    dice = DiceRoller(seed=seed if seed is not None else _seed_wizard_first())
+    engine = CombatEngine(dice, ruleset=ruleset)
+    collector = EventCollector(game_id=game.game_id)
+    participants: Sequence[CharacterId] = (*game.party_ids, *game.enemy_ids)
+    combat = engine.start(game, participants, collector, board=board, spawns=spawns)
+    assert combat.active_actor() == wizard.id
+    return engine, combat, collector, game, wizard, goblin
+
+
+def _seed_wizard_then(roll: int) -> int:
+    """A seed that seats the wizard first and then rolls `roll` next (d20)."""
+    for seed in range(1_000_000):
+        roller = DiceRoller(seed=seed)
+        w, g = (roller.roll_d20().natural for _ in range(2))
+        if w + 1 > g + 2 and roller.roll_d20().natural == roll:
+            return seed
+    raise AssertionError("no seed seats the wizard then rolls the value")
+
+
+def _mirror_dice(seed: int) -> DiceRoller:
+    """A roller advanced past the two initiative rolls of engine.start()."""
+    roller = DiceRoller(seed=seed)
+    roller.roll_d20()
+    roller.roll_d20()
+    return roller
+
+
+def _slot_capacity(ruleset, wizard: Character) -> int:
+    """The wizard's level-1 slot capacity from the ruleset table."""
+    return slot_totals("full", wizard.level, ruleset)[0]
+
+
+class _FakeRuleset:
+    """Minimal Ruleset port stub for effects the shipped data lacks."""
+
+    def __init__(self) -> None:
+        self._spells = {
+            "test_half": SpellData(
+                spell_id="test_half",
+                name="Test Half",
+                level=1,
+                classes=("wizard",),
+                casting_time="action",
+                range_ft=60,
+                aoe="",
+                concentration=False,
+                ritual=False,
+                effect="save_damage",
+                damage_die_count=2,
+                damage_die_size=6,
+                damage_type="radiant",
+                scaling="none",
+                save_ability="dex",
+                save_success="half",
+                condition="",
+                duration_rounds=0,
+                status="active",
+            ),
+            "test_bonus": SpellData(
+                spell_id="test_bonus",
+                name="Test Bonus",
+                level=1,
+                classes=("wizard",),
+                casting_time="bonus_action",
+                range_ft=60,
+                aoe="",
+                concentration=False,
+                ritual=False,
+                effect="auto_damage",
+                damage_die_count=1,
+                damage_die_size=4,
+                damage_type="force",
+                scaling="none",
+                save_ability="",
+                save_success="",
+                condition="",
+                duration_rounds=0,
+                status="active",
+            ),
+        }
+        self._classes = {
+            "wizard": ClassData(
+                class_id="wizard",
+                name="Wizard",
+                hit_die_size=6,
+                caster_type="full",
+                spellcasting_ability="intelligence",
+                preparation="known_list",
+                cantrips_known=tuple([3] * 20),
+                prepared_count=tuple([2] * 20),
+            )
+        }
+        self._slots = {
+            ("full", 1): SlotTable(
+                caster_type="full", level=1, slots=(2, 0, 0, 0, 0, 0, 0, 0, 0)
+            ),
+            ("full", 3): SlotTable(
+                caster_type="full", level=3, slots=(4, 2, 0, 0, 0, 0, 0, 0, 0)
+            ),
+        }
+
+    def spell(self, spell_id: str) -> SpellData:
+        return self._spells[spell_id]
+
+    def character_class(self, class_id: str) -> ClassData:
+        return self._classes[class_id]
+
+    def slot_table(self, caster_type: str, level: int) -> SlotTable:
+        return self._slots[(caster_type, level)]
+
+
+# -- cantrip spell attack --------------------------------------------------------
+
+
+def test_cantrip_attack_resolves_and_damages(ruleset):
+    seed = _seed_wizard_then(11)  # 11 + 5 = 16 vs AC 13: hit, no crit
+    engine, combat, collector, game, wizard, goblin = _spell_setup(ruleset, seed)
+    proposal = SpellCastProposal(
+        actor_id=wizard.id, spell_id="fire_bolt", target_id=goblin.id
+    )
+    hp_before = goblin.hit_points.current
+
+    result = engine.resolve(game, combat, proposal, collector)
+
+    assert result.valid
+    attacks = _payloads(collector, "attack_resolved")
+    assert attacks and attacks[0]["total"] == 16  # pinned by seed
+    assert attacks[0]["attack_bonus"] == 5  # int +3 + prof +2
+    assert attacks[0]["hit"] is True
+    damage = _payloads(collector, "damage_applied")
+    assert damage and damage[0]["hp_before"] == hp_before
+    assert goblin.hit_points.current == max(0, hp_before - damage[0]["amount"])
+
+
+def test_cantrip_spends_no_slot_but_uses_the_action(ruleset):
+    seed = _seed_wizard_then(11)
+    engine, combat, collector, game, wizard, goblin = _spell_setup(ruleset, seed)
+    proposal = SpellCastProposal(
+        actor_id=wizard.id, spell_id="fire_bolt", target_id=goblin.id
+    )
+
+    result = engine.resolve(game, combat, proposal, collector)
+
+    assert result.valid
+    casts = _payloads(collector, "spell_cast")
+    assert len(casts) == 1
+    assert casts[0]["character_id"] == str(wizard.id)
+    assert casts[0]["spell_id"] == "fire_bolt"
+    assert casts[0]["slot_level"] == 0
+    assert casts[0]["target_ids"] == [str(goblin.id)]
+    assert _payloads(collector, "slot_spent") == []
+    assert combat.economy.action_taken is True
+    assert wizard.spell_slots_used == (0, 0, 0, 0, 0, 0, 0, 0, 0)
+
+
+# -- slots ------------------------------------------------------------------------
+
+
+def test_no_slot_no_mutation(ruleset):
+    engine, combat, collector, game, wizard, goblin = _spell_setup(ruleset)
+    total = _slot_capacity(ruleset, wizard)
+    wizard.use_slot(1, total)
+    wizard.use_slot(1, total)
+    before = goblin.hit_points.current
+    proposal = SpellCastProposal(
+        actor_id=wizard.id, spell_id="magic_missile", target_id=goblin.id
+    )
+
+    result = engine.resolve(game, combat, proposal, collector)
+
+    assert not result.valid
+    assert result.error_code == "invalid_action"
+    assert goblin.hit_points.current == before
+    assert wizard.spell_slots_used[0] == 2
+    assert _types(collector)[-1] == "action_rejected"
+    assert _payloads(collector, "spell_cast") == []
+    assert _payloads(collector, "slot_spent") == []
+    assert _payloads(collector, "damage_applied") == []
+
+
+def test_leveled_spell_spends_slot_and_action(ruleset):
+    engine, combat, collector, game, wizard, goblin = _spell_setup(ruleset)
+    proposal = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="magic_missile",
+        target_id=goblin.id,
+        slot_level=1,
+    )
+
+    result = engine.resolve(game, combat, proposal, collector)
+
+    assert result.valid
+    spent = _payloads(collector, "slot_spent")
+    assert len(spent) == 1
+    assert spent[0]["level"] == 1
+    assert spent[0]["remaining"] == 1  # two level-1 slots at wizard level 1
+    assert wizard.spell_slots_used[0] == 1
+    assert combat.economy.action_taken is True
+
+
+def test_slot_level_below_base_level_rejected(ruleset):
+    engine, combat, collector, game, wizard, goblin = _spell_setup(ruleset)
+    proposal = SpellCastProposal(
+        actor_id=wizard.id, spell_id="guiding_bolt", target_id=goblin.id
+    )
+
+    result = engine.validate(game, combat, proposal)
+
+    assert not result.valid
+    assert result.error_code == "invalid_action"
+
+
+def test_upcast_adds_dice_and_spends_the_higher_slot(ruleset):
+    wizard = _wizard()
+    wizard.level = 3  # full-caster level 3: two 2nd-level slots
+    goblin = _goblin()
+    game = _game(wizard, goblin)
+    seed = _seed_wizard_first()
+    engine = CombatEngine(DiceRoller(seed=seed), ruleset=ruleset)
+    collector = EventCollector(game_id=game.game_id)
+    combat = engine.start(game, (*game.party_ids, *game.enemy_ids), collector)
+    assert combat.active_actor() == wizard.id
+    proposal = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="guiding_bolt",
+        target_id=goblin.id,
+        slot_level=2,
+    )
+
+    result = engine.resolve(game, combat, proposal, collector)
+
+    assert result.valid
+    damage = _payloads(collector, "damage_applied")
+    mirror = _mirror_dice(seed)
+    mirror.roll_d20()  # the attack roll
+    # 4d6 base + 1d6 per level above 1 = 5d6 at slot level 2.
+    assert damage[0]["amount"] == mirror.roll(5, 6).total
+    spent = _payloads(collector, "slot_spent")
+    assert spent[0]["level"] == 2 and spent[0]["remaining"] == 1
+    assert wizard.spell_slots_used[1] == 1
+
+
+# -- save effects -----------------------------------------------------------------
+
+
+def test_save_failure_deals_full_damage(ruleset):
+    seed = _seed_wizard_then(5)  # goblin dex save 5 + 2 = 7 < DC 13: fail
+    engine, combat, collector, game, wizard, goblin = _spell_setup(ruleset, seed)
+    proposal = SpellCastProposal(
+        actor_id=wizard.id, spell_id="sacred_flame", target_id=goblin.id
+    )
+
+    result = engine.resolve(game, combat, proposal, collector)
+
+    assert result.valid
+    saves = _payloads(collector, "spell_save_resolved")
+    assert len(saves) == 1
+    assert saves[0]["spell_id"] == "sacred_flame"
+    assert saves[0]["ability"] == "dex"
+    assert saves[0]["total"] == 7
+    assert saves[0]["dc"] == 13  # 8 + int +3 + prof +2
+    assert saves[0]["success"] is False
+    damage = _payloads(collector, "damage_applied")
+    mirror = _mirror_dice(seed)
+    mirror.roll_d20()  # the save consumed the third d20
+    assert damage[0]["amount"] == mirror.roll(1, 8).total
+    assert _payloads(collector, "attack_resolved") == []
+
+
+def test_save_success_deals_no_damage_when_save_success_is_none(ruleset):
+    seed = _seed_wizard_then(15)  # 15 + 2 = 17 >= 13: success
+    engine, combat, collector, game, wizard, goblin = _spell_setup(ruleset, seed)
+    before = goblin.hit_points.current
+    proposal = SpellCastProposal(
+        actor_id=wizard.id, spell_id="sacred_flame", target_id=goblin.id
+    )
+
+    result = engine.resolve(game, combat, proposal, collector)
+
+    assert result.valid
+    saves = _payloads(collector, "spell_save_resolved")
+    assert saves[0]["success"] is True
+    assert _payloads(collector, "damage_applied") == []
+    assert goblin.hit_points.current == before
+
+
+def test_save_success_deals_half_damage():
+    seed = _seed_wizard_then(15)  # success
+    engine, combat, collector, game, wizard, goblin = _spell_setup(_FakeRuleset(), seed)
+    wizard.prepare_spells(cantrips=(), prepared=("test_half",))
+    proposal = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="test_half",
+        target_id=goblin.id,
+        slot_level=1,
+    )
+
+    result = engine.resolve(game, combat, proposal, collector)
+
+    assert result.valid
+    damage = _payloads(collector, "damage_applied")
+    mirror = _mirror_dice(seed)
+    mirror.roll_d20()  # the save consumed the third d20
+    full = mirror.roll(2, 6).total
+    assert damage[0]["amount"] == full // 2
+
+
+# -- auto damage ------------------------------------------------------------------
+
+
+def test_auto_damage_hits_without_roll(ruleset):
+    seed = _seed_wizard_first()
+    engine, combat, collector, game, wizard, goblin = _spell_setup(ruleset)
+    before = goblin.hit_points.current
+    proposal = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="magic_missile",
+        target_id=goblin.id,
+        slot_level=1,
+    )
+
+    result = engine.resolve(game, combat, proposal, collector)
+
+    assert result.valid
+    assert _payloads(collector, "attack_resolved") == []
+    assert _payloads(collector, "spell_save_resolved") == []
+    damage = _payloads(collector, "damage_applied")
+    assert damage[0]["amount"] == _mirror_dice(seed).roll(3, 4, modifier=3).total  # 3 darts
+    assert goblin.hit_points.current == max(0, before - damage[0]["amount"])
+
+
+# -- geometry ---------------------------------------------------------------------
+
+
+def test_out_of_range_rejected(ruleset):
+    wizard = _wizard()
+    goblin = _goblin()
+    game = _game(wizard, goblin)
+    engine = CombatEngine(DiceRoller(seed=_seed_wizard_first()), ruleset=ruleset)
+    collector = EventCollector(game_id=game.game_id)
+    board = Board(width=40, height=1)
+    spawns = Spawns(party=(Square(0, 0),), enemies=(Square(30, 0),))
+    combat = engine.start(
+        game, (*game.party_ids, *game.enemy_ids), collector,
+        board=board, spawns=spawns,
+    )
+    assert combat.active_actor() == wizard.id
+    proposal = SpellCastProposal(
+        actor_id=wizard.id, spell_id="fire_bolt", target_id=goblin.id
+    )
+
+    result = engine.validate(game, combat, proposal)
+
+    assert not result.valid
+    assert result.error_code == "invalid_target"
+
+
+# -- spell identity and economy guards --------------------------------------------
+
+
+def test_unknown_spell_rejected(ruleset):
+    engine, combat, collector, game, wizard, goblin = _spell_setup(ruleset)
+    proposal = SpellCastProposal(
+        actor_id=wizard.id, spell_id="no_such_spell", target_id=goblin.id
+    )
+
+    result = engine.validate(game, combat, proposal)
+
+    assert not result.valid
+    assert result.error_code == "invalid_action"
+
+
+def test_deferred_spell_rejected(ruleset):
+    engine, combat, collector, game, wizard, goblin = _spell_setup(ruleset)
+    proposal = SpellCastProposal(
+        actor_id=wizard.id, spell_id="wish", target_id=goblin.id
+    )
+
+    result = engine.validate(game, combat, proposal)
+
+    assert not result.valid
+    assert result.error_code == "invalid_action"
+
+
+def test_non_action_casting_time_rejected():
+    engine, combat, collector, game, wizard, goblin = _spell_setup(_FakeRuleset())
+    wizard.prepare_spells(cantrips=(), prepared=("test_bonus",))
+    proposal = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="test_bonus",
+        target_id=goblin.id,
+        slot_level=1,
+    )
+
+    result = engine.validate(game, combat, proposal)
+
+    assert not result.valid
+    assert result.error_code == "invalid_action"
+
+
+def test_second_cast_is_action_unavailable(ruleset):
+    engine, combat, collector, game, wizard, goblin = _spell_setup(ruleset)
+    first = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="magic_missile",
+        target_id=goblin.id,
+        slot_level=1,
+    )
+    assert engine.resolve(game, combat, first, collector).valid
+
+    second = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="magic_missile",
+        target_id=goblin.id,
+        slot_level=1,
+    )
+    result = engine.validate(game, combat, second)
+
+    assert not result.valid
+    assert result.error_code == "action_unavailable"
+
+
+def test_engine_without_ruleset_rejects_cast_spell():
+    """The engine integration decision: no ruleset -> invalid_action, no crash."""
+    engine, combat, collector, game, wizard, goblin = _spell_setup(None)
+    proposal = SpellCastProposal(
+        actor_id=wizard.id, spell_id="magic_missile", target_id=goblin.id
+    )
+
+    result = engine.validate(game, combat, proposal)
+
+    assert not result.valid
+    assert result.error_code == "invalid_action"
+    assert "ruleset" in result.reason

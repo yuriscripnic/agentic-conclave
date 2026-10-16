@@ -9,6 +9,7 @@ from domain.character.abilities import AbilityType
 from domain.common.errors import ActionNotAvailableError, ValidationError
 from domain.common.ids import CharacterId
 from domain.rules.skills import SkillType
+from domain.space.square import Square
 
 
 class ActionType(StrEnum):
@@ -29,6 +30,7 @@ class ActionType(StrEnum):
     SHOVE = "shove"
     ESCAPE = "escape"
     UNEQUIP_ARMOR = "unequip_armor"
+    CAST_SPELL = "cast_spell"
 
 
 class ActionCategory(StrEnum):
@@ -57,6 +59,7 @@ ACTION_CATEGORY: dict[ActionType, ActionCategory] = {
     ActionType.SHOVE: ActionCategory.ACTION,
     ActionType.ESCAPE: ActionCategory.ACTION,
     ActionType.UNEQUIP_ARMOR: ActionCategory.FREE,
+    ActionType.CAST_SPELL: ActionCategory.ACTION,
 }
 
 
@@ -69,6 +72,27 @@ class AttackProposal:
     @property
     def action_type(self) -> ActionType:
         return ActionType.ATTACK
+
+
+@dataclass(frozen=True)
+class SpellCastProposal:
+    """Casting a prepared spell (R9 spec §5).
+
+    ``slot_level`` 0 is a cantrip cast; leveled spells require
+    ``slot_level >= spell.level``. ``origin``/``direction`` exist for the
+    area effects (Task 6) and are unused by single-target dispatch.
+    """
+
+    actor_id: CharacterId
+    spell_id: str
+    slot_level: int = 0
+    target_id: CharacterId | None = None
+    origin: Square | None = None
+    direction: str | None = None
+
+    @property
+    def action_type(self) -> ActionType:
+        return ActionType.CAST_SPELL
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,73 @@
+"""Shared hp-damage application with the R5 drop/death paths (R9 spec §5).
+
+Extracted from ``AttackResolver._resolve_single_attack`` (R3) so every damage
+source — weapon attacks and spells alike — walks one drop path: massive
+damage kills outright, damage to an already-0-hp target is an automatic
+death-save failure, and a fresh drop stages dying + unconscious.
+"""
+
+from __future__ import annotations
+
+from domain.character.character import Character
+from domain.combat.death import confirm_death
+from domain.combat.state import Combat, DeathSaveTracker
+from domain.events.collector import EventCollector
+from domain.events.events import (
+    DamageApplied,
+    DeathSaveFailed,
+    DroppedUnconscious,
+)
+from domain.rules.conditions import ActiveCondition, ConditionType
+from domain.world.game import Game
+
+
+def apply_damage_and_drop(
+    game: Game,
+    combat: Combat,
+    collector: EventCollector,
+    target: Character,
+    damage: int,
+    is_critical: bool = False,
+) -> None:
+    """Apply ``damage``, record ``DamageApplied``, then run the R5 drop path."""
+    hp_before = target.hit_points.current
+    target.apply_damage(damage)
+    collector.record(
+        DamageApplied(
+            character_id=target.id,
+            amount=damage,
+            hp_before=hp_before,
+            hp_after=target.hit_points.current,
+        )
+    )
+    # R5 drop path (Task 3): every hit that leaves the target at 0 hp is a
+    # drop. Task 4's branches come first: massive damage kills outright,
+    # and damage to an already-0-hp target is automatic death-save
+    # failures (two on a critical).
+    if damage >= target.hit_points.maximum:
+        confirm_death(game, combat, collector, target.id)
+    elif target.hit_points.current == 0:
+        if target.id in combat.dying:
+            tracker = combat.dying[target.id]
+            automatic = True
+        elif target.has_condition(ConditionType.UNCONSCIOUS):
+            # A stabilized creature damaged at 0 hp re-enters dying (R5):
+            # a fresh tracker, then the automatic failure below.
+            tracker = DeathSaveTracker()
+            combat.dying[target.id] = tracker
+            automatic = True
+        else:
+            target.add_condition(ActiveCondition(type=ConditionType.UNCONSCIOUS))
+            tracker = DeathSaveTracker()
+            combat.dying[target.id] = tracker
+            automatic = False
+            # The drop event records the condition's presence; no separate
+            # ConditionApplied, and no CharacterDefeated for a mere drop.
+            collector.record(DroppedUnconscious(character_id=target.id))
+        if automatic:
+            tracker.failures += 2 if is_critical else 1
+            collector.record(
+                DeathSaveFailed(character_id=target.id, automatic=True)
+            )
+            if tracker.failures >= 3:
+                confirm_death(game, combat, collector, target.id)

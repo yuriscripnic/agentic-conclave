@@ -358,3 +358,32 @@ class EscapeResolved(BaseEvent):
     b_roll: int
     b_total: int
     success: bool
+
+
+@dataclass(frozen=True)
+class SpellCast(BaseEvent):
+    """A spell was cast (R9 spec §6): the resolver emits this after validation."""
+
+    character_id: CharacterId
+    spell_id: str
+    slot_level: int
+    target_ids: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class SlotSpent(BaseEvent):
+    character_id: CharacterId
+    level: int
+    remaining: int
+
+
+@dataclass(frozen=True)
+class SpellSaveResolved(BaseEvent):
+    """A creature's saving throw against a spell's DC (R9 spec §6)."""
+
+    character_id: CharacterId
+    spell_id: str
+    ability: str
+    total: int
+    dc: int
+    success: bool
