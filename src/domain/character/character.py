@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Mapping
+from typing import Iterable, Mapping
 
 from domain.character.abilities import AbilityScores, AbilityType
 from domain.character.inventory import Inventory, Item
@@ -21,6 +21,9 @@ MAX_AC = 30
 MIN_SPEED_FT = 1
 MAX_SPEED_FT = 120
 ASI_MAX_SCORE = 20
+MIN_SPELL_LEVEL = 1
+MAX_SPELL_LEVEL = 9
+SLOT_LEVELS = MAX_SPELL_LEVEL  # one used-counter entry per slot level 1..9
 
 
 class CharacterType(StrEnum):
@@ -34,6 +37,44 @@ class CharacterClass(StrEnum):
     ROGUE = "rogue"
     WIZARD = "wizard"
     CLERIC = "cleric"
+
+
+def _spell_slot_index(level: int) -> int:
+    """Validate a slot level and return its 0-based counter index."""
+    if not isinstance(level, int) or isinstance(level, bool) or not (
+        MIN_SPELL_LEVEL <= level <= MAX_SPELL_LEVEL
+    ):
+        raise ValidationError(
+            f"spell slot level must be between {MIN_SPELL_LEVEL} and"
+            f" {MAX_SPELL_LEVEL}, got {level!r}"
+        )
+    return level - 1
+
+
+def _validate_prepared_spells(ids: Iterable[object], label: str) -> None:
+    """Spell ids must be non-empty strings (shared by field and method)."""
+    for spell_id in ids:
+        if not isinstance(spell_id, str):
+            raise ValidationError(
+                f"{label} entries must be strings, got {type(spell_id).__name__}"
+            )
+        if not spell_id.strip():
+            raise ValidationError(f"{label} entries must be non-empty spell ids")
+
+
+def _validate_spell_slots_used(used: tuple[int, ...]) -> None:
+    """One non-negative counter per slot level 1..9 (guards corrupt state)."""
+    if not isinstance(used, tuple) or len(used) != SLOT_LEVELS:
+        raise ValidationError(
+            f"spell_slots_used must be a tuple of {SLOT_LEVELS} counters,"
+            f" got {used!r}"
+        )
+    for level, count in enumerate(used, start=1):
+        if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+            raise ValidationError(
+                f"spell_slots_used[{level}] must be a non-negative integer,"
+                f" got {count!r}"
+            )
 
 
 @dataclass
@@ -58,6 +99,9 @@ class Character:
     hit_dice_total: int = 0
     hit_dice_spent: int = 0
     pending_asi: int = 0
+    prepared_spells: frozenset[str] = frozenset()
+    spell_slots_used: tuple[int, ...] = (0, 0, 0, 0, 0, 0, 0, 0, 0)
+    concentrating_on: str | None = None
 
     def __post_init__(self) -> None:
         if not self.name.strip():
@@ -80,6 +124,15 @@ class Character:
             self.character_class is None
         ):
             raise ValidationError("player characters must have a character class")
+        _validate_prepared_spells(self.prepared_spells, "prepared_spells")
+        _validate_spell_slots_used(self.spell_slots_used)
+        if self.concentrating_on is not None and (
+            not isinstance(self.concentrating_on, str)
+            or not self.concentrating_on.strip()
+        ):
+            raise ValidationError(
+                "concentrating_on must be None or a non-empty spell id"
+            )
 
     def is_defeated(self) -> bool:
         return self.hit_points.is_defeated
@@ -227,3 +280,79 @@ class Character:
         for ability, amount in resolved.items():
             self.ability_scores = self.ability_scores.bumped(ability, amount)
         self.pending_asi -= total
+
+    # -- spellcasting (R9) --------------------------------------------------------
+
+    def prepare_spells(
+        self, cantrips: Iterable[str], prepared: Iterable[str]
+    ) -> None:
+        """Replace the prepared-spell list (cantrips included).
+
+        Total slot capacity and preparation counts are rules data (R9 spec
+        §4): the caller (resolver/service) validates counts and class
+        membership against the ruleset; this method only enforces well-formed
+        ids and rejects duplicates. Nothing is stored on failure.
+        """
+        cantrip_ids = tuple(cantrips)
+        prepared_ids = tuple(prepared)
+        _validate_prepared_spells(cantrip_ids, "cantrips")
+        _validate_prepared_spells(prepared_ids, "prepared")
+        seen: set[str] = set()
+        for spell_id in (*cantrip_ids, *prepared_ids):
+            if spell_id in seen:
+                raise ValidationError(f"duplicate spell id '{spell_id}'")
+            seen.add(spell_id)
+        self.prepared_spells = frozenset(seen)
+
+    def knows_spell(self, spell_id: str) -> bool:
+        """True if the character has the spell (or cantrip) prepared."""
+        return spell_id in self.prepared_spells
+
+    def available_slots(self, level: int, total: int) -> int:
+        """Unused slots at ``level`` given the caller-supplied slot total.
+
+        The total comes from the ruleset slot table (Task 3's
+        ``slot_totals``); the character only tracks what it has spent.
+        """
+        index = _spell_slot_index(level)
+        if total < 0:
+            raise ValidationError(
+                f"slot total must be non-negative, got {total}"
+            )
+        return max(total - self.spell_slots_used[index], 0)
+
+    def use_slot(self, level: int, total: int) -> None:
+        """Spend one slot at ``level``; rejects when none remain."""
+        if self.available_slots(level, total) <= 0:
+            raise ValidationError(
+                f"no {level}-level spell slots available"
+                f" (used {self.spell_slots_used[level - 1]} of {total})"
+            )
+        index = level - 1
+        used = list(self.spell_slots_used)
+        used[index] += 1
+        self.spell_slots_used = tuple(used)
+
+    def restore_all_slots(self) -> None:
+        """Refill every slot level (a long rest; R5's ``long_rest`` extends)."""
+        self.spell_slots_used = (0, 0, 0, 0, 0, 0, 0, 0, 0)
+
+    def start_concentration(self, spell_id: str) -> None:
+        """Hold concentration on a spell.
+
+        Casting a second concentration spell auto-ends the first (SRD): the
+        resolver reads :attr:`concentrating_on` first, records
+        ``ConcentrationBroken(reason="new_spell")``, then calls this method —
+        so replacing the held id here is the documented behavior.
+        """
+        if not isinstance(spell_id, str) or not spell_id.strip():
+            raise ValidationError(
+                "concentration spell id must be a non-empty string"
+            )
+        self.concentrating_on = spell_id
+
+    def end_concentration(self) -> str | None:
+        """Drop concentration, returning the dropped spell id (or None)."""
+        dropped = self.concentrating_on
+        self.concentrating_on = None
+        return dropped

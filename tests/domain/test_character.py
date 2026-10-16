@@ -313,3 +313,156 @@ def test_apply_asi_with_no_bumps_is_a_noop() -> None:
     arin.apply_asi({})
     assert arin.pending_asi == 2
     assert arin.ability_scores.strength == 16
+
+
+# -- spellcasting state (R9 Task 2) --------------------------------------------
+
+
+def _caster(**overrides: object) -> Character:
+    """A level-1 wizard for spellcasting-state tests."""
+    params: dict[str, object] = {
+        "name": "Wren",
+        "character_class": CharacterClass.WIZARD,
+        "ability_scores": _scores(
+            intelligence=16, strength=10, dexterity=14,
+            constitution=12, wisdom=11, charisma=9,
+        ),
+        "armor_class": 12,
+        "hit_points": HitPoints(current=8, maximum=8),
+    }
+    params.update(overrides)
+    return _character(**params)  # type: ignore[arg-type]
+
+
+def test_spellcasting_fields_default_empty() -> None:
+    caster = _caster()
+    assert caster.prepared_spells == frozenset()
+    assert caster.spell_slots_used == (0, 0, 0, 0, 0, 0, 0, 0, 0)
+    assert caster.concentrating_on is None
+
+
+def test_prepare_spells_stores_cantrips_and_prepared_together() -> None:
+    caster = _caster()
+    caster.prepare_spells(
+        cantrips=("fire_bolt",), prepared=("magic_missile", "shield")
+    )
+    assert caster.prepared_spells == frozenset(
+        {"fire_bolt", "magic_missile", "shield"}
+    )
+
+
+def test_prepare_spells_replaces_the_previous_list() -> None:
+    caster = _caster()
+    caster.prepare_spells(cantrips=("fire_bolt",), prepared=("shield",))
+    caster.prepare_spells(cantrips=("sacred_flame",), prepared=())
+    assert caster.prepared_spells == frozenset({"sacred_flame"})
+
+
+def test_prepare_spells_rejects_duplicates_within_prepared() -> None:
+    caster = _caster()
+    with pytest.raises(ValidationError):
+        caster.prepare_spells(cantrips=(), prepared=("shield", "shield"))
+
+
+def test_prepare_spells_rejects_cantrip_and_prepared_overlap() -> None:
+    caster = _caster()
+    with pytest.raises(ValidationError):
+        caster.prepare_spells(
+            cantrips=("fire_bolt",), prepared=("fire_bolt",)
+        )
+
+
+def test_prepare_spells_rejects_non_string_ids() -> None:
+    caster = _caster()
+    with pytest.raises(ValidationError):
+        caster.prepare_spells(cantrips=(42,), prepared=())  # type: ignore[list-item]
+    with pytest.raises(ValidationError):
+        caster.prepare_spells(cantrips=(), prepared=(None,))  # type: ignore[list-item]
+
+
+def test_prepare_spells_rejects_empty_ids() -> None:
+    caster = _caster()
+    with pytest.raises(ValidationError):
+        caster.prepare_spells(cantrips=("  ",), prepared=())
+
+
+def test_available_slots_compares_used_against_the_caller_total() -> None:
+    caster = _caster()
+    # Level-1 full caster: 2 first-level slots; none spent yet.
+    assert caster.available_slots(1, total=2) == 2
+    caster.use_slot(1, total=2)
+    assert caster.available_slots(1, total=2) == 1
+    caster.use_slot(1, total=2)
+    assert caster.available_slots(1, total=2) == 0
+    # Other slot levels are untouched.
+    assert caster.available_slots(2, total=0) == 0
+
+
+def test_available_slots_rejects_levels_outside_one_to_nine() -> None:
+    caster = _caster()
+    with pytest.raises(ValidationError):
+        caster.available_slots(0, total=2)
+    with pytest.raises(ValidationError):
+        caster.available_slots(10, total=2)
+
+
+def test_available_slots_rejects_negative_total() -> None:
+    caster = _caster()
+    with pytest.raises(ValidationError):
+        caster.available_slots(1, total=-1)
+
+
+def test_use_slot_rejects_when_exhausted() -> None:
+    caster = _caster()
+    caster.use_slot(1, total=2)
+    caster.use_slot(1, total=2)
+    with pytest.raises(ValidationError):
+        caster.use_slot(1, total=2)
+    assert caster.spell_slots_used[0] == 2  # nothing consumed on failure
+
+
+def test_use_slot_rejects_levels_outside_one_to_nine() -> None:
+    caster = _caster()
+    with pytest.raises(ValidationError):
+        caster.use_slot(0, total=2)
+    with pytest.raises(ValidationError):
+        caster.use_slot(10, total=2)
+
+
+def test_use_slot_rejects_negative_total() -> None:
+    caster = _caster()
+    with pytest.raises(ValidationError):
+        caster.use_slot(1, total=-2)
+
+
+def test_restore_all_slots_resets_every_level() -> None:
+    caster = _caster()
+    caster.use_slot(1, total=2)
+    caster.use_slot(3, total=1)
+    caster.restore_all_slots()
+    assert caster.spell_slots_used == (0, 0, 0, 0, 0, 0, 0, 0, 0)
+
+
+def test_concentration_roundtrip() -> None:
+    caster = _caster()
+    caster.start_concentration("hold_person")
+    assert caster.concentrating_on == "hold_person"
+    assert caster.end_concentration() == "hold_person"
+    assert caster.end_concentration() is None
+
+
+def test_start_concentration_replaces_the_held_spell() -> None:
+    # The resolver auto-ends the first spell (SRD) by reading the old value
+    # before starting the new one; the field itself just tracks the id.
+    caster = _caster()
+    caster.start_concentration("bless")
+    caster.start_concentration("hold_person")
+    assert caster.concentrating_on == "hold_person"
+
+
+def test_start_concentration_rejects_non_string_ids() -> None:
+    caster = _caster()
+    with pytest.raises(ValidationError):
+        caster.start_concentration(7)  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        caster.start_concentration("   ")

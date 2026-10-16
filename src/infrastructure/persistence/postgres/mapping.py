@@ -147,6 +147,9 @@ def _character_document(character: Character) -> dict[str, object]:
         "hit_dice_total": character.hit_dice_total,
         "hit_dice_spent": character.hit_dice_spent,
         "pending_asi": character.pending_asi,
+        "prepared_spells": sorted(character.prepared_spells),
+        "spell_slots_used": list(character.spell_slots_used),
+        "concentrating_on": character.concentrating_on,
         "inventory": _inventory_document(character.inventory),
         "equipped_weapon": (
             None if character.equipped_weapon is None
@@ -368,6 +371,54 @@ def _skill_proficiencies_from(document: Mapping[str, object]) -> frozenset[Skill
     return frozenset(skills)
 
 
+def _prepared_spells_from(document: Mapping[str, object]) -> frozenset[str]:
+    """Optional key: legacy documents (pre-R9) deserialize to an empty set."""
+    raw = document.get("prepared_spells")
+    if raw is None:
+        return frozenset()
+    spells: set[str] = set()
+    for value in _require_list(raw, "character.prepared_spells"):
+        spell_id = _as_str(value, "character.prepared_spells entry")
+        if not spell_id.strip():
+            raise ValidationError(
+                "corrupt persisted state: prepared_spells entries"
+                " must be non-empty spell ids"
+            )
+        spells.add(spell_id)
+    return frozenset(spells)
+
+
+def _spell_slots_used_from(document: Mapping[str, object]) -> tuple[int, ...]:
+    """Optional key: legacy documents (pre-R9) default to all-unspent."""
+    raw = document.get("spell_slots_used")
+    if raw is None:
+        return (0, 0, 0, 0, 0, 0, 0, 0, 0)
+    values = _require_list(raw, "character.spell_slots_used")
+    if len(values) != 9:
+        raise ValidationError(
+            "corrupt persisted state: spell_slots_used must hold"
+            f" 9 counters, got {len(values)}"
+        )
+    return tuple(
+        _as_int(value, f"character.spell_slots_used[{level}]")
+        for level, value in enumerate(values, start=1)
+    )
+
+
+def _concentrating_on_from(document: Mapping[str, object]) -> str | None:
+    """Optional key: legacy documents (pre-R9) hold no concentration."""
+    raw = document.get("concentrating_on")
+    if raw is None:
+        return None
+    spell_id = _as_str(raw, "character.concentrating_on")
+    if not spell_id.strip():
+        raise ValidationError(
+            "corrupt persisted state: concentrating_on must be a"
+            " non-empty spell id or null"
+        )
+    return spell_id
+
+
 def _character_from(document: Mapping[str, object]) -> Character:
     class_value = _require(document, "character_class")
     try:
@@ -429,6 +480,9 @@ def _character_from(document: Mapping[str, object]) -> Character:
             document.get("hit_dice_spent", 0), "character.hit_dice_spent"
         ),
         pending_asi=_as_int(document.get("pending_asi", 0), "character.pending_asi"),
+        prepared_spells=_prepared_spells_from(document),
+        spell_slots_used=_spell_slots_used_from(document),
+        concentrating_on=_concentrating_on_from(document),
         equipped_armor=(
             None if armor_value is None
             else _item_from(

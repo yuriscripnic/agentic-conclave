@@ -467,3 +467,89 @@ def test_legacy_character_document_defaults_progression_fields_to_zero() -> None
     assert clone.hit_dice_total == 0
     assert clone.hit_dice_spent == 0
     assert clone.pending_asi == 0
+
+
+def test_spellcasting_fields_roundtrip() -> None:
+    game = _full_game()
+    wizard = game.characters[game.party_ids[0]]
+    wizard.prepared_spells = frozenset({"fire_bolt", "magic_missile", "shield"})
+    wizard.spell_slots_used = (1, 0, 0, 0, 0, 0, 0, 0, 0)
+    wizard.start_concentration("hold_person")
+
+    row = game_to_row(game)
+    document = row["state"]["characters"][0]
+    assert document["prepared_spells"] == ["fire_bolt", "magic_missile", "shield"]
+    assert document["spell_slots_used"] == [1, 0, 0, 0, 0, 0, 0, 0, 0]
+    assert document["concentrating_on"] == "hold_person"
+
+    rebuilt = game_from_row(row)
+    clone = rebuilt.characters[wizard.id]
+    assert clone.prepared_spells == frozenset(
+        {"fire_bolt", "magic_missile", "shield"}
+    )
+    assert clone.spell_slots_used == (1, 0, 0, 0, 0, 0, 0, 0, 0)
+    assert clone.concentrating_on == "hold_person"
+    assert clone.end_concentration() == "hold_person"
+
+
+def test_spellcasting_fields_default_for_casters_without_spells() -> None:
+    game = _full_game()
+    row = game_to_row(game)
+    for character_document in row["state"]["characters"]:
+        assert character_document["prepared_spells"] == []
+        assert character_document["spell_slots_used"] == [0] * 9
+        assert character_document["concentrating_on"] is None
+
+    rebuilt = game_from_row(row)
+    assert all(
+        character.prepared_spells == frozenset()
+        and character.spell_slots_used == (0, 0, 0, 0, 0, 0, 0, 0, 0)
+        and character.concentrating_on is None
+        for character in rebuilt.characters.values()
+    )
+
+
+def test_legacy_character_document_defaults_spellcasting_fields() -> None:
+    game = _full_game()
+    wizard = game.characters[game.party_ids[0]]
+    wizard.prepare_spells(cantrips=("fire_bolt",), prepared=("shield",))
+    wizard.use_slot(1, total=2)
+    wizard.start_concentration("bless")
+
+    legacy = game_to_row(game)
+    for character_document in legacy["state"]["characters"]:
+        for key in ("prepared_spells", "spell_slots_used", "concentrating_on"):
+            del character_document[key]
+            assert key not in character_document
+
+    rebuilt = game_from_row(legacy)
+    clone = rebuilt.characters[wizard.id]
+    assert clone.prepared_spells == frozenset()
+    assert clone.spell_slots_used == (0, 0, 0, 0, 0, 0, 0, 0, 0)
+    assert clone.concentrating_on is None
+
+
+def test_corrupt_spellcasting_values_raise_corrupt_state() -> None:
+    game = _full_game()
+
+    bad_prepared = game_to_row(game)
+    bad_prepared["state"]["characters"][0]["prepared_spells"] = [
+        42
+    ]  # non-string entry
+    with pytest.raises(ValidationError, match="corrupt persisted state"):
+        game_from_row(bad_prepared)
+
+    bad_slots = game_to_row(game)
+    bad_slots["state"]["characters"][0]["spell_slots_used"] = [0] * 8  # wrong length
+    with pytest.raises(ValidationError, match="corrupt persisted state"):
+        game_from_row(bad_slots)
+
+    negative_slots = game_to_row(game)
+    negative_slots["state"]["characters"][0]["spell_slots_used"] = [-1] + [0] * 8
+    with pytest.raises(ValidationError, match="corrupt persisted state"):
+        game_from_row(negative_slots)
+
+    bad_concentration = game_to_row(game)
+    bad_concentration["state"]["characters"][0]["concentrating_on"] = 7
+    with pytest.raises(ValidationError, match="corrupt persisted state"):
+        game_from_row(bad_concentration)
