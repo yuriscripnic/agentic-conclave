@@ -6,6 +6,7 @@ and entry, so bad data can never reach a running game.
 
 from __future__ import annotations
 
+import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,9 +17,31 @@ from domain.character.weapon import Weapon
 from domain.rules.classes import ClassData
 from domain.rules.dice import DIE_SIZES
 from domain.rules.errors import RulesetError, UnknownRuleEntry
+from domain.rules.spells import (
+    CASTER_TYPES,
+    CASTING_TIMES,
+    MAX_SPELL_LEVEL,
+    PREPARATION_MODES,
+    SAVE_SUCCESSES,
+    SPELL_EFFECTS,
+    SPELL_SAVE_ABILITIES,
+    SPELL_SCALING,
+    SlotTable,
+    SpellData,
+)
 from domain.rules.statblock import Statblock
 
 _DIAGONAL_RULES = frozenset({"5_10_5", "5_5_5"})
+
+_AOE_PATTERN = re.compile(
+    r"^(?:sphere|cube|cone)\((\d+)\)$|^line\((\d+),(\d+)\)$"
+)
+
+_DAMAGE_EFFECTS = frozenset(
+    {"spell_attack_damage", "save_damage", "auto_damage", "aoe_save_damage"}
+)
+_SAVE_EFFECTS = frozenset({"save_damage", "aoe_save_damage", "save_condition"})
+_CONDITION_EFFECTS = frozenset({"save_condition", "auto_condition"})
 
 
 @dataclass(frozen=True)
@@ -30,6 +53,9 @@ class TomlRuleset:
     _weapons: dict[str, Weapon]
     _statblocks: dict[str, Statblock]
     _classes: dict[str, ClassData]
+    _spells: dict[str, SpellData]
+    _slot_tables: dict[tuple[str, int], SlotTable]
+    _starting_spells: dict[str, tuple[str, ...]]
 
     @property
     def ruleset_id(self) -> str:
@@ -56,6 +82,40 @@ class TomlRuleset:
             return self._classes[class_id]
         except KeyError:
             raise UnknownRuleEntry("class", class_id) from None
+
+    def spell(self, spell_id: str) -> SpellData:
+        try:
+            return self._spells[spell_id]
+        except KeyError:
+            raise UnknownRuleEntry("spell", spell_id) from None
+
+    def spells_for(self, class_id: str) -> tuple[SpellData, ...]:
+        """Active spells the class list contains; deferred rows are excluded."""
+        class_data = self.character_class(class_id)
+        if class_data.caster_type == "none":
+            raise RulesetError(
+                f"class {class_id!r} is caster_type 'none' and has no spell list"
+            )
+        return tuple(
+            spell
+            for spell in self._spells.values()
+            if not spell.is_deferred and class_id in spell.classes
+        )
+
+    def slot_table(self, caster_type: str, level: int) -> SlotTable:
+        try:
+            return self._slot_tables[(caster_type, level)]
+        except KeyError:
+            raise RulesetError(
+                f"no slot table for caster_type {caster_type!r} at level {level}"
+            ) from None
+
+    def starting_spells(self, class_id: str) -> tuple[str, ...]:
+        """Deterministic starter spell ids (cantrips then prepared) for a class."""
+        try:
+            return self._starting_spells[class_id]
+        except KeyError:
+            raise UnknownRuleEntry("starting spell list", class_id) from None
 
 
 def _read_table(directory: Path, name: str) -> Any:
@@ -170,16 +230,415 @@ def _classes(directory: Path) -> dict[str, ClassData]:
         class_id = _string(row, "class_id", where)
         if class_id in classes:
             raise RulesetError(f"duplicate class id {class_id!r}")
+        caster_type = _caster_type(row, where)
+        if caster_type == "none":
+            # Non-casters must leave the spellcasting fields empty; ClassData
+            # enforces the pairing, the loader only reads what is there.
+            classes[class_id] = ClassData(
+                class_id=class_id,
+                name=_string(row, "name", where),
+                hit_die_size=_positive(row, "hit_die_size", where),
+                caster_type=caster_type,
+            )
+            continue
         classes[class_id] = ClassData(
             class_id=class_id,
             name=_string(row, "name", where),
             hit_die_size=_positive(row, "hit_die_size", where),
+            caster_type=caster_type,
+            spellcasting_ability=_spellcasting_ability(row, where),
+            preparation=_optional_choice(
+                row, "preparation", where, sorted(PREPARATION_MODES), default=""
+            ),
+            cantrips_known=_level_array(row, "cantrips_known", where),
+            prepared_count=_level_array(row, "prepared_count", where),
         )
     return classes
 
 
+def _spell_rows(document: Any, name: str, key: str) -> list[dict[str, Any]]:
+    """Rows of one array-of-tables inside spells.toml (which holds two kinds)."""
+    rows = document.get(key)
+    if rows is None:
+        raise RulesetError(f"{name} must carry a [{key}] array of tables")
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise RulesetError(f"{name} [{key}] must be an array of tables")
+    return rows
+
+
+def _string_list(row: dict[str, Any], key: str, where: str) -> tuple[str, ...]:
+    value = row.get(key)
+    if not isinstance(value, list) or not value:
+        raise RulesetError(f"{where} {key} must be a non-empty array of strings")
+    if not all(isinstance(item, str) and item.strip() for item in value):
+        raise RulesetError(f"{where} {key} entries must be non-empty strings")
+    if len(set(value)) != len(value):
+        raise RulesetError(f"{where} {key} entries must be unique")
+    return tuple(value)
+
+
+def _optional_choice(
+    row: dict[str, Any], key: str, where: str, choices: list[str] | tuple[str, ...], default: str
+) -> str:
+    value = row.get(key, default)
+    if not isinstance(value, str) or value not in choices:
+        raise RulesetError(
+            f"{where} {key} must be one of {list(choices)}, got {value!r}"
+        )
+    return value
+
+
+def _caster_type(row: dict[str, Any], where: str) -> str:
+    return _optional_choice(row, "caster_type", where, sorted(CASTER_TYPES), default="none")
+
+
+def _spellcasting_ability(row: dict[str, Any], where: str) -> str:
+    value = row.get("spellcasting_ability", "")
+    if not isinstance(value, str):
+        raise RulesetError(f"{where} spellcasting_ability must be a string")
+    if value and value not in {ability.value for ability in AbilityType}:
+        raise RulesetError(
+            f"{where} spellcasting_ability {value!r} is not an AbilityType value"
+        )
+    return value
+
+
+def _level_array(row: dict[str, Any], key: str, where: str) -> tuple[int, ...]:
+    value = row.get(key, ())
+    if not isinstance(value, list):
+        raise RulesetError(f"{where} {key} must be an array of ints")
+    if any(
+        not isinstance(item, int) or isinstance(item, bool) or item < 0 for item in value
+    ):
+        raise RulesetError(f"{where} {key} entries must be non-negative ints")
+    return tuple(value)
+
+
+def _validate_aoe(value: str, where: str) -> str:
+    if not value:
+        return value
+    match = _AOE_PATTERN.match(value)
+    sizes = [int(group) for group in match.groups() if group is not None] if match else []
+    if match is None or not sizes or min(sizes) < 1:
+        raise RulesetError(
+            f"{where} aoe must be empty or one of sphere(n), cube(n), "
+            f"line(n,n), cone(n) with n a positive int, got {value!r}"
+        )
+    return value
+
+
+def _slot_tables(directory: Path) -> dict[tuple[str, int], SlotTable]:
+    document = _read_table(directory, "spells.toml")
+    tables: dict[tuple[str, int], SlotTable] = {}
+    for row in _spell_rows(document, "spells.toml", "slot_table"):
+        where = (
+            f"spells.toml slot_table caster_type={row.get('caster_type')!r} "
+            f"level={row.get('level')!r}"
+        )
+        caster_type = _optional_choice(
+            row, "caster_type", where, tuple(sorted(CASTER_TYPES)), default=""
+        )
+        level = _positive(row, "level", where)
+        if level > 20:
+            raise RulesetError(f"{where} level must be between 1 and 20, got {level}")
+        slots = row.get("slots")
+        if (
+            not isinstance(slots, list)
+            or len(slots) != 9
+            or any(
+                not isinstance(item, int) or isinstance(item, bool) or item < 0
+                for item in slots
+            )
+        ):
+            raise RulesetError(
+                f"{where} slots must be nine non-negative ints (spell levels 1..9)"
+            )
+        if (caster_type, level) in tables:
+            raise RulesetError(
+                f"duplicate slot table for caster_type {caster_type!r} level {level}"
+            )
+        tables[(caster_type, level)] = SlotTable(
+            caster_type=caster_type, level=level, slots=tuple(slots)
+        )
+    return tables
+
+
+def _starting_spells(
+    directory: Path, classes: dict[str, ClassData], spells: dict[str, SpellData]
+) -> dict[str, tuple[str, ...]]:
+    starting: dict[str, tuple[str, ...]] = {}
+    for row in _rows(_read_table(directory, "starting_spells.toml"), "starting_spells.toml"):
+        where = f"starting_spells.toml class {row.get('class_id')!r}"
+        class_id = _string(row, "class_id", where)
+        if class_id in starting:
+            raise RulesetError(f"duplicate starting-spells row for class {class_id!r}")
+        class_data = classes.get(class_id)
+        if class_data is None:
+            raise RulesetError(
+                f"{where} names class {class_id!r}, which classes.toml does not define"
+            )
+        if class_data.caster_type != "full":
+            raise RulesetError(
+                f"{where} names class {class_id!r}, which is not a caster"
+            )
+        cantrips = _spell_id_list(row, "cantrips", where)
+        prepared = _spell_id_list(row, "prepared", where)
+        for spell_id in cantrips:
+            _validate_starting_spell(spell_id, class_id, spells, where, expect_level=0)
+        for spell_id in prepared:
+            _validate_starting_spell(spell_id, class_id, spells, where, expect_level=1)
+        starting[class_id] = cantrips + prepared
+    return starting
+
+
+def _spell_id_list(row: dict[str, Any], key: str, where: str) -> tuple[str, ...]:
+    value = row.get(key, ())
+    if not isinstance(value, list) or not all(
+        isinstance(item, str) and item.strip() for item in value
+    ):
+        raise RulesetError(f"{where} {key} must be an array of spell ids")
+    if len(set(value)) != len(value):
+        raise RulesetError(f"{where} {key} entries must be unique")
+    return tuple(value)
+
+
+def _validate_starting_spell(
+    spell_id: str,
+    class_id: str,
+    spells: dict[str, SpellData],
+    where: str,
+    expect_level: int,
+) -> None:
+    spell = spells.get(spell_id)
+    if spell is None:
+        raise RulesetError(
+            f"{where} names spell {spell_id!r}, which spells.toml does not define"
+        )
+    if spell.is_deferred:
+        raise RulesetError(
+            f"{where} names spell {spell_id!r}, which is deferred and uncastable"
+        )
+    if class_id not in spell.classes:
+        raise RulesetError(
+            f"{where} names spell {spell_id!r}, which the {class_id!r} spell "
+            f"list does not contain"
+        )
+    if expect_level == 0 and spell.level != 0:
+        raise RulesetError(f"{where} names spell {spell_id!r}, which is not a cantrip")
+    if expect_level == 1 and spell.level < 1:
+        raise RulesetError(f"{where} names spell {spell_id!r}, which is a cantrip")
+
+
+def _cross_validate_spell_classes(
+    spells: dict[str, SpellData], classes: dict[str, ClassData]
+) -> None:
+    for spell in spells.values():
+        for class_id in spell.classes:
+            if class_id not in classes:
+                raise RulesetError(
+                    f"spell {spell.spell_id!r} names class {class_id!r}, which "
+                    f"classes.toml does not define"
+                )
+
+
+def _spells(directory: Path) -> dict[str, SpellData]:
+    document = _read_table(directory, "spells.toml")
+    spells: dict[str, SpellData] = {}
+    for row in _spell_rows(document, "spells.toml", "spell"):
+        where = f"spells.toml spell {row.get('spell_id')!r}"
+        spell_id = _string(row, "spell_id", where)
+        if spell_id in spells:
+            raise RulesetError(f"duplicate spell id {spell_id!r} in spells.toml")
+        spells[spell_id] = _spell(row, where, spell_id)
+    return spells
+
+
+def _spell(row: dict[str, Any], where: str, spell_id: str) -> SpellData:
+    level = _non_negative(row, "level", where, default=0)
+    if level > MAX_SPELL_LEVEL:
+        raise RulesetError(
+            f"{where} level must be between 0 and {MAX_SPELL_LEVEL}, got {level}"
+        )
+    status = _optional_choice(row, "status", where, ["active", "deferred"], default="active")
+    classes = _string_list(row, "classes", where)
+    if status == "deferred":
+        # Deferred rows validate identity only (R9 spec §3): they load cleanly
+        # but are excluded from the castable registry.
+        return SpellData(
+            spell_id=spell_id,
+            name=_string(row, "name", where),
+            level=level,
+            classes=classes,
+            casting_time="",
+            range_ft=0,
+            aoe="",
+            concentration=False,
+            ritual=False,
+            effect="",
+            damage_die_count=0,
+            damage_die_size=0,
+            damage_type="",
+            scaling="none",
+            save_ability="",
+            save_success="",
+            condition="",
+            duration_rounds=0,
+            status=status,
+            deferred_reason=_string(row, "deferred_reason", where),
+        )
+    die_count, die_size = _damage_dice(row, where, spell_id)
+    return SpellData(
+        spell_id=spell_id,
+        name=_string(row, "name", where),
+        level=level,
+        classes=classes,
+        casting_time=_casting_time(row, where),
+        range_ft=_non_negative(row, "range_ft", where, default=0),
+        aoe=_validate_aoe(_optional_string(row, "aoe", where), where),
+        concentration=_bool(row, "concentration", where),
+        ritual=_bool(row, "ritual", where),
+        effect=_effect(row, where),
+        damage_die_count=die_count,
+        damage_die_size=die_size,
+        damage_bonus=_damage_bonus(row, where, spell_id),
+        damage_type=_damage_type(row, where, spell_id),
+        scaling=_scaling(row, where, level),
+        save_ability=_save_ability(row, where, spell_id),
+        save_success=_save_success(row, where, spell_id),
+        condition=_condition(row, where, spell_id),
+        duration_rounds=_non_negative(row, "duration_rounds", where, default=0),
+        status=status,
+    )
+
+
+def _row_effect(row: dict[str, Any]) -> str:
+    effect = row.get("effect", "")
+    if not isinstance(effect, str):
+        raise RulesetError(
+            f"spells.toml spell {row.get('spell_id')!r} effect must be a string"
+        )
+    return effect
+
+
+def _optional_string(row: dict[str, Any], key: str, where: str) -> str:
+    value = row.get(key, "")
+    if not isinstance(value, str):
+        raise RulesetError(f"{where} {key} must be a string")
+    return value
+
+
+def _bool(row: dict[str, Any], key: str, where: str) -> bool:
+    value = row.get(key, False)
+    if not isinstance(value, bool):
+        raise RulesetError(f"{where} {key} must be a boolean")
+    return value
+
+
+def _casting_time(row: dict[str, Any], where: str) -> str:
+    value = _optional_string(row, "casting_time", where)
+    if value not in CASTING_TIMES:
+        raise RulesetError(
+            f"{where} casting_time must be one of {sorted(CASTING_TIMES)}, "
+            f"got {value!r}"
+        )
+    return value
+
+
+def _effect(row: dict[str, Any], where: str) -> str:
+    value = _optional_string(row, "effect", where)
+    if value not in SPELL_EFFECTS:
+        raise RulesetError(
+            f"{where} effect must be one of {sorted(SPELL_EFFECTS)}, got {value!r}"
+        )
+    return value
+
+
+def _scaling(row: dict[str, Any], where: str, level: int) -> str:
+    value = _optional_string(row, "scaling", where)
+    if not value:
+        value = "cantrip" if level == 0 else "none"
+    if value not in SPELL_SCALING:
+        raise RulesetError(
+            f"{where} scaling must be one of {sorted(SPELL_SCALING)}, got {value!r}"
+        )
+    if level == 0 and value != "cantrip":
+        raise RulesetError(f"{where} cantrips never scale, got scaling {value!r}")
+    if level > 0 and value == "cantrip":
+        raise RulesetError(f"{where} scaling 'cantrip' is only legal at level 0")
+    return value
+
+
+def _damage_dice(row: dict[str, Any], where: str, spell_id: str) -> tuple[int, int]:
+    count = _non_negative(row, "damage_die_count", where, default=0)
+    size = _non_negative(row, "damage_die_size", where, default=0)
+    if _row_effect(row) in _DAMAGE_EFFECTS:
+        if count < 1:
+            raise RulesetError(f"{where} damage_die_count must be >= 1, got {count}")
+        if size not in DIE_SIZES:
+            raise RulesetError(
+                f"{where} damage_die_size must be one of {DIE_SIZES}, got d{size}"
+            )
+    elif count != 0 or size != 0:
+        raise RulesetError(
+            f"{where} damage dice must be 0 for a non-damage effect"
+        )
+    return count, size
+
+
+def _damage_bonus(row: dict[str, Any], where: str, spell_id: str) -> int:
+    bonus = _non_negative(row, "damage_bonus", where, default=0)
+    if _row_effect(row) not in _DAMAGE_EFFECTS and bonus != 0:
+        raise RulesetError(f"{where} damage_bonus must be 0 for a non-damage effect")
+    return bonus
+
+
+def _damage_type(row: dict[str, Any], where: str, spell_id: str) -> str:
+    value = _optional_string(row, "damage_type", where)
+    if _row_effect(row) in _DAMAGE_EFFECTS and not value:
+        raise RulesetError(f"{where} damage_type must be a non-empty string")
+    if _row_effect(row) not in _DAMAGE_EFFECTS and value:
+        raise RulesetError(f"{where} damage_type must be empty for a non-damage effect")
+    return value
+
+
+def _save_ability(row: dict[str, Any], where: str, spell_id: str) -> str:
+    value = _optional_string(row, "save_ability", where)
+    effect = _row_effect(row)
+    if effect in _SAVE_EFFECTS:
+        if value not in SPELL_SAVE_ABILITIES:
+            raise RulesetError(
+                f"{where} save_ability must be one of "
+                f"{sorted(SPELL_SAVE_ABILITIES)}, got {value!r}"
+            )
+    elif value:
+        raise RulesetError(f"{where} save_ability must be empty for effect {effect!r}")
+    return value
+
+
+def _save_success(row: dict[str, Any], where: str, spell_id: str) -> str:
+    value = _optional_string(row, "save_success", where)
+    effect = _row_effect(row)
+    if effect in _SAVE_EFFECTS:
+        if value and value not in SAVE_SUCCESSES:
+            raise RulesetError(
+                f"{where} save_success must be one of {sorted(SAVE_SUCCESSES)}, "
+                f"got {value!r}"
+            )
+    elif value:
+        raise RulesetError(f"{where} save_success must be empty for effect {effect!r}")
+    return value
+
+
+def _condition(row: dict[str, Any], where: str, spell_id: str) -> str:
+    value = _optional_string(row, "condition", where)
+    effect = _row_effect(row)
+    if effect not in _CONDITION_EFFECTS and value:
+        raise RulesetError(f"{where} condition must be empty for effect {effect!r}")
+    return value
+
+
 def load_ruleset(directory: Path) -> TomlRuleset:
-    """Load and cross-validate one ruleset directory (R2 spec §2)."""
+    """Load and cross-validate one ruleset directory (R2 spec §2, R9 §2)."""
     if not directory.is_dir():
         raise RulesetError(f"no ruleset directory at {directory}")
     ruleset_document = _read_table(directory, "ruleset.toml")
@@ -193,13 +652,22 @@ def load_ruleset(directory: Path) -> TomlRuleset:
             f"ruleset.toml [grid] diagonal_rule must be one of "
             f"{sorted(_DIAGONAL_RULES)}, got {diagonal_rule!r}"
         )
+    # Spells and classes load before the combat data: R9 data errors must
+    # surface first, and starting_spells cross-validates against both.
+    spells = _spells(directory)
+    slot_tables = _slot_tables(directory)
+    classes = _classes(directory)
+    _cross_validate_spell_classes(spells, classes)
+    starting_spells = _starting_spells(directory, classes, spells)
     weapons = _weapons(directory)
     statblocks = _statblocks(directory, weapons)
-    classes = _classes(directory)
     return TomlRuleset(
         _id=ruleset_id,
         _diagonal_rule=diagonal_rule,
         _weapons=weapons,
         _statblocks=statblocks,
         _classes=classes,
+        _spells=spells,
+        _slot_tables=slot_tables,
+        _starting_spells=starting_spells,
     )

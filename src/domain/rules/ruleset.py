@@ -6,6 +6,7 @@ from typing import Protocol
 
 from domain.character.weapon import Weapon
 from domain.rules.classes import ClassData
+from domain.rules.spells import SlotTable, SpellData
 from domain.rules.statblock import Statblock
 
 
@@ -23,3 +24,9 @@ class Ruleset(Protocol):
     def statblock(self, statblock_id: str) -> Statblock: ...
 
     def character_class(self, class_id: str) -> ClassData: ...
+
+    def spell(self, spell_id: str) -> SpellData: ...
+
+    def spells_for(self, class_id: str) -> tuple[SpellData, ...]: ...
+
+    def slot_table(self, caster_type: str, level: int) -> SlotTable: ...

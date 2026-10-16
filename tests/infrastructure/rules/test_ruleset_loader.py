@@ -72,6 +72,10 @@ def _minimal_ruleset(tmp_path: Path, overrides: dict[str, str] | None = None) ->
             "wisdom = 10\ncharisma = 10\narmor_class = 10\nspeed_ft = 30\n"
             'max_hp = 4\nweapon_id = "club"\n'
         ),
+        # R9: spell data and starter lists are part of every ruleset; an empty
+        # array is a legal minimal set.
+        "spells.toml": "spell = []\nslot_table = []\n",
+        "starting_spells.toml": "starting_spells = []\n",
     }
     files.update(overrides or {})
     for name, text in files.items():
@@ -84,6 +88,15 @@ def test_missing_required_file_is_a_load_error(tmp_path: Path) -> None:
     directory.mkdir()
     (directory / "ruleset.toml").write_text(
         'id = "test"\n[grid]\ndiagonal_rule = "5_10_5"\n', encoding="utf-8"
+    )
+    # R9: spells.toml is a required file like the rest.
+    with pytest.raises(RulesetError, match="spells.toml"):
+        load_ruleset(directory)
+    (directory / "spells.toml").write_text("spell = []\nslot_table = []\n", encoding="utf-8")
+    (directory / "starting_spells.toml").write_text("starting_spells = []\n", encoding="utf-8")
+    (directory / "classes.toml").write_text(
+        '[[class]]\nclass_id = "fighter"\nname = "Fighter"\nhit_die_size = 10\n',
+        encoding="utf-8",
     )
     with pytest.raises(RulesetError, match="weapons.toml"):
         load_ruleset(directory)

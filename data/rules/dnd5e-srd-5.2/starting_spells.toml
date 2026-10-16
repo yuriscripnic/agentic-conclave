@@ -1,0 +1,14 @@
+# Deterministic starting spell lists, one row per casting class (R9 spec §7).
+# Seeded into a caster's prepared_spells at creation; runtime re-preparation
+# after a long rest uses classes.toml counts plus the ability modifier.
+# Referenced ids must exist, be active, and belong to the class.
+
+[[starting_spells]]
+class_id = "wizard"
+cantrips = ["fire_bolt"]
+prepared = ["magic_missile", "thunderwave"]
+
+[[starting_spells]]
+class_id = "cleric"
+cantrips = ["sacred_flame"]
+prepared = ["guiding_bolt"]

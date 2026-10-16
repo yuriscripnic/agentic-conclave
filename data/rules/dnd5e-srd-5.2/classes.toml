@@ -1,21 +1,43 @@
-# The four playable classes (SRD 5.2); features arrive at R8.
+# The four playable classes (SRD 5.2); spellcasting data arrives at R9.
+# The exact cantrips_known/prepared_count tables are pinned by the R10
+# conformance suite.
 
 [[class]]
 class_id = "fighter"
 name = "Fighter"
 hit_die_size = 10
+caster_type = "none"
 
 [[class]]
 class_id = "rogue"
 name = "Rogue"
 hit_die_size = 8
+caster_type = "none"
 
 [[class]]
 class_id = "wizard"
 name = "Wizard"
 hit_die_size = 6
+caster_type = "full"
+spellcasting_ability = "intelligence"
+# known_list: the wizard's prepared list is their known list (spec §1).
+preparation = "known_list"
+# index = class level - 1 (SRD 5.2 full-caster table).
+cantrips_known = [3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5]
+# SRD prepared count is class level + intelligence modifier; this array
+# carries the level component, the runtime adds the ability modifier.
+prepared_count = [0, 2, 3, 4, 4, 4, 4, 5, 5, 5, 6, 6, 6, 6, 7, 7, 7, 8, 8, 8]
 
 [[class]]
 class_id = "cleric"
 name = "Cleric"
 hit_die_size = 8
+caster_type = "full"
+spellcasting_ability = "wisdom"
+# whole_list: the cleric prepares from their entire class spell list.
+preparation = "whole_list"
+# index = class level - 1 (SRD 5.2 full-caster table).
+cantrips_known = [3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5]
+# SRD prepared count is class level + wisdom modifier; this array carries
+# the level component, the runtime adds the ability modifier.
+prepared_count = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
