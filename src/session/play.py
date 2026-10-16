@@ -31,7 +31,7 @@ class InputOutcome:
     """The effect of one human input line, for the caller to render."""
 
     # "empty"|"command"|"unknown"|"attack"|"action"|"usage"|"say"|"travel"
-    # "no_target"|"unknown_exit"|"error"
+    # "no_target"|"unknown_exit"|"error"|"cast"
     kind: str
     argument: str = ""
     turn_report: TurnReport | None = None
@@ -55,6 +55,8 @@ def parse_input(raw: str) -> tuple[str, str]:
         return ("say", rest)
     if verb == "go" and len(parts) == 2:
         return ("travel", rest)
+    if verb == "cast" and len(parts) == 2:
+        return ("cast", rest)
     if verb in ("dash", "dodge", "disengage", "hide", "search"):
         return ("action", verb)
     if verb == "stabilize" and len(parts) == 2:
@@ -173,6 +175,62 @@ def _is_ability(token: str) -> bool:
     return True
 
 
+def _submit(
+    session: GameSession,
+    view: GameView,
+    *,
+    action_type: str,
+    argument: str,
+    target_id: str | None = None,
+    ability: str | None = None,
+    skill: str | None = None,
+    dc: int | None = None,
+    item_id: str | None = None,
+    trigger: str | None = None,
+    spell_id: str | None = None,
+    slot_level: int = 0,
+    origin: tuple[int, int] | None = None,
+    direction: str | None = None,
+) -> InputOutcome:
+    """One shared action submission (R3 verb routing; R9 adds spell fields)."""
+    combat = view.combat
+    if combat is None or combat.active_actor_id is None:
+        # Honest feedback instead of a silent no-op (CLAUDE.md §28).
+        return InputOutcome(
+            kind="error",
+            argument=argument,
+            error="No combat is active — there is nothing to do.",
+        )
+    actor_id = combat.active_actor_id
+    try:
+        report = session.game_service.submit_action(
+            SubmitActionCommand(
+                game_id=session.game_id,
+                actor_id=CharacterId(actor_id),
+                action_type=action_type,
+                target_id=CharacterId(target_id) if target_id else None,
+                ability=ability,
+                skill=skill,
+                dc=dc,
+                item_id=item_id,
+                trigger=trigger,
+                spell_id=spell_id,
+                slot_level=slot_level,
+                origin=origin,
+                direction=direction,
+            )
+        )
+    except DomainError as error:
+        return InputOutcome(kind="error", argument=argument, error=str(error))
+    gm_result = _gm_react(session, report, correlation_id=new_correlation_id())
+    return InputOutcome(
+        kind="action",
+        argument=argument,
+        turn_report=report,
+        gm_result=gm_result,
+    )
+
+
 def _is_skill(token: str) -> bool:
     try:
         SkillType(token)
@@ -220,6 +278,32 @@ def apply_input(session: GameSession, raw: str) -> InputOutcome:
         )
     if kind == "usage":
         return InputOutcome(kind="usage", argument=argument)
+    if kind == "cast":
+        # R9: `cast <spell> [target] [slot]` — the target resolves by name or
+        # id like an attack's; a trailing all-digit token is the slot level
+        # (upcast). An omitted slot stays 0 and the service boundary defaults
+        # it to the spell's base level.
+        tokens = argument.split()
+        spell_id = tokens[0]
+        slot_level = 0
+        rest = tokens[1:]
+        if rest and rest[-1].isdigit():
+            slot_level = int(rest[-1])
+            rest = rest[:-1]
+        if len(rest) > 1:
+            return InputOutcome(kind="usage", argument=argument)
+        target_id = _resolve_target(view, rest[0]) if rest else None
+        if rest and target_id is None:
+            return InputOutcome(kind="no_target", argument=rest[0])
+        return _submit(
+            session,
+            view,
+            action_type="cast_spell",
+            argument=argument,
+            spell_id=spell_id,
+            slot_level=slot_level,
+            target_id=target_id,
+        )
     # R3 verb routing: every non-attack verb resolves into one shared
     # submission through GameService.submit_action below. The attack path
     # keeps its outcome kind ("attack") so the CLI and evaluation runner
@@ -282,35 +366,26 @@ def apply_input(session: GameSession, raw: str) -> InputOutcome:
         if target_id is None:
             return InputOutcome(kind="no_target", argument=argument)
         action_type = "attack"
-    combat = view.combat
-    if combat is None or combat.active_actor_id is None:
-        # Honest feedback instead of a silent no-op (CLAUDE.md §28).
-        return InputOutcome(
-            kind="error",
-            argument=argument,
-            error="No combat is active — there is nothing to do.",
-        )
-    actor_id = combat.active_actor_id
-    try:
-        report = session.game_service.submit_action(
-            SubmitActionCommand(
-                game_id=session.game_id,
-                actor_id=CharacterId(actor_id),
-                action_type=action_type,
-                target_id=CharacterId(target_id) if target_id else None,
-                ability=ability,
-                skill=skill,
-                dc=dc,
-                item_id=item_id,
-                trigger=trigger,
-            )
-        )
-    except DomainError as error:
-        return InputOutcome(kind="error", argument=argument, error=str(error))
-    gm_result = _gm_react(session, report, correlation_id=new_correlation_id())
-    return InputOutcome(
-        kind="action" if kind != "attack" else "attack",
+    outcome = _submit(
+        session,
+        view,
+        action_type=action_type,
         argument=argument,
-        turn_report=report,
-        gm_result=gm_result,
+        target_id=target_id,
+        ability=ability,
+        skill=skill,
+        dc=dc,
+        item_id=item_id,
+        trigger=trigger,
     )
+    if kind == "attack" and outcome.kind == "action":
+        # The attack path keeps its outcome kind so the CLI and evaluation
+        # runner are unaffected; failures keep their own kinds.
+        outcome = InputOutcome(
+            kind="attack",
+            argument=outcome.argument,
+            turn_report=outcome.turn_report,
+            gm_result=outcome.gm_result,
+            error=outcome.error,
+        )
+    return outcome

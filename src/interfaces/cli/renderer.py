@@ -83,6 +83,7 @@ def _roster_table(title: str, members: Sequence[CharacterView]) -> Table:
     table.add_column("HP")
     table.add_column("AC")
     table.add_column("Conditions")
+    table.add_column("Spells")
     for member in members:
         table.add_row(
             member.name,
@@ -91,8 +92,19 @@ def _roster_table(title: str, members: Sequence[CharacterView]) -> Table:
             f"{member.hp_current}/{member.hp_max}",
             str(member.armor_class),
             ", ".join(member.conditions) or "-",
+            _spells_cell(member),
         )
     return table
+
+
+def _spells_cell(member: CharacterView) -> str:
+    """Compact spellcasting cell; '-' for non-casters (R9 spec §7)."""
+    if not member.prepared_spells and not any(member.spell_slots):
+        return "-"
+    parts = [f"{len(member.prepared_spells)} prep", f"{sum(member.spell_slots)} slots"]
+    if member.concentrating_on is not None:
+        parts.append(f"conc {member.concentrating_on}")
+    return ", ".join(parts)
 
 
 def _name_for(view: GameView, character_id: str) -> str:

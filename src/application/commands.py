@@ -73,6 +73,13 @@ class SubmitActionCommand:
     dc: int | None = None
     item_id: str | None = None
     trigger: str | None = None
+    # R9 cast_spell carry (spec §7): slot_level 0 means "the spell's base
+    # level" (the boundary resolves the default); origin is a board
+    # coordinate pair, parsed into a Square at the boundary.
+    spell_id: str | None = None
+    slot_level: int = 0
+    origin: tuple[int, int] | None = None
+    direction: str | None = None
 
 
 @dataclass(frozen=True)

@@ -21,6 +21,11 @@ class CharacterView:
     is_dead: bool = False
     xp: int = 0
     hit_dice_available: int = 0
+    # R9 spellcasting (spec §7): prepared ids sorted for a stable view; the
+    # slot pool is REMAINING slots per spell level 1..9 (zeros for non-casters).
+    prepared_spells: tuple[str, ...] = ()
+    spell_slots: tuple[int, ...] = ()
+    concentrating_on: str | None = None
 
 
 @dataclass(frozen=True)

@@ -186,7 +186,8 @@ def main(
                 continue
             if outcome.argument == "/help":
                 console.print(
-                    "Commands: attack <target>, dodge, disengage, hide, search, dash,"
+                    "Commands: attack <target>, cast <spell> [target] [slot], dodge,"
+                    " disengage, hide, search, dash,"
                     " help <ally>, use <item>, unequip [armor], ready <trigger>,"
                     " check <skill|ability> [dc],"
                     " save <ability> <dc>, stabilize <ally>, grapple <target>,"

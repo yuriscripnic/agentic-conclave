@@ -1,4 +1,6 @@
 # tests/application/test_game_service.py
+from pathlib import Path
+
 import pytest
 
 from application.commands import (
@@ -19,6 +21,7 @@ from domain.common.errors import (
     ValidationError,
 )
 from domain.common.ids import CharacterId, GameId
+from domain.rules.classes import ClassData
 from domain.rules.dice import DiceRoller
 from domain.space.board import Board, Spawns
 from domain.space.square import Square
@@ -304,7 +307,11 @@ def test_start_combat_places_combatants_on_the_encounter_map() -> None:
 
 
 class _FiveFiveRuleset:
-    """A Ruleset stub carrying only the diagonal rule the engine reads."""
+    """A Ruleset stub carrying only the diagonal rule the engine reads.
+
+    R9 widened the view path (spell slots per character), so character_class
+    answers with a non-caster row — every other spell accessor is unused here.
+    """
 
     ruleset_id = "test-5_5_5"
     diagonal_rule = "5_5_5"
@@ -315,7 +322,19 @@ class _FiveFiveRuleset:
     def statblock(self, statblock_id: str) -> object:
         raise AssertionError("not used in this test")
 
-    def character_class(self, class_id: str) -> object:
+    def character_class(self, class_id: str) -> ClassData:
+        return ClassData(class_id=class_id, name=class_id.title(), hit_die_size=10)
+
+    def spell(self, spell_id: str) -> object:
+        raise AssertionError("not used in this test")
+
+    def spells_for(self, class_id: str) -> object:
+        raise AssertionError("not used in this test")
+
+    def starting_spells(self, class_id: str) -> object:
+        raise AssertionError("not used in this test")
+
+    def slot_table(self, caster_type: str, level: int) -> object:
         raise AssertionError("not used in this test")
 
 
@@ -1232,6 +1251,275 @@ def test_character_view_carries_xp_and_available_hit_dice() -> None:
     hero = view.party[0]
     assert hero.xp == 450
     assert hero.hit_dice_available == 1
+
+
+# --- Spellcasting service paths (R9 task 7) -----------------------------------
+
+DATA_RULES = Path("data/rules/dnd5e-srd-5.2")
+
+
+def _spell_service() -> GameService:
+    """A service wired to the real SRD 5.2 ruleset (cast_spell needs it)."""
+    from infrastructure.rules.loader import load_ruleset
+
+    event_store = InMemoryEventRepository()
+    return GameService(
+        InMemoryGameRepository(event_store),
+        event_store,
+        ruleset=load_ruleset(DATA_RULES),
+    )
+
+
+def _wizard_command(
+    name: str = "Wiz", level: int = 1, intelligence: int = 16
+) -> AddCharacterCommand:
+    return AddCharacterCommand(
+        name=name,
+        character_type="player",
+        character_class="wizard",
+        level=level,
+        strength=10,
+        dexterity=13,
+        constitution=12,
+        intelligence=intelligence,
+        wisdom=10,
+        charisma=10,
+        armor_class=11,
+        speed_ft=30,
+        max_hp=8,
+    )
+
+
+def _spell_game(
+    seed: int = 1,
+) -> tuple[GameService, GameId, CharacterId, CharacterId]:
+    """A started combat: wizard vs goblin, no board (fire_bolt needs none)."""
+    service = _spell_service()
+    game_id = service.create_game(CreateGameCommand(seed=seed, campaign_name="Ruins"))
+    wiz_id = service.add_character(game_id, _wizard_command())
+    gob_id = service.add_character(game_id, _goblin_command())
+    service.start_combat(game_id)
+    return service, game_id, wiz_id, gob_id
+
+
+def _party_member(service: GameService, game_id: GameId, name: str):
+    view = service.get_view(game_id)
+    return next(member for member in view.party if member.name == name)
+
+
+def test_wizard_creation_auto_prepares_starters() -> None:
+    # starting_spells.toml seeds the caster's prepared list at creation; the
+    # view exposes it with the remaining slot pool and concentration state.
+    service = _spell_service()
+    game_id = service.create_game(CreateGameCommand(seed=1, campaign_name="Ruins"))
+    service.add_character(game_id, _wizard_command())
+    service.add_character(game_id, _fighter_command())
+
+    wiz = _party_member(service, game_id, "Wiz")
+    fighter = _party_member(service, game_id, "Arin")
+
+    assert wiz.prepared_spells == ("fire_bolt", "magic_missile", "thunderwave")
+    assert wiz.spell_slots == (2, 0, 0, 0, 0, 0, 0, 0, 0)
+    assert wiz.concentrating_on is None
+    # A non-caster shows an empty list and a zero pool.
+    assert fighter.prepared_spells == ()
+    assert fighter.spell_slots == (0, 0, 0, 0, 0, 0, 0, 0, 0)
+    assert fighter.concentrating_on is None
+
+
+def test_cast_spell_through_service() -> None:
+    service, game_id, wiz_id, gob_id = _spell_game(seed=1)
+    view = service.get_view(game_id)
+    assert view.combat is not None
+    # Seed 1: initiative d20s 4 and 3 -> wizard 5 vs goblin 5, goblin's +2 dex
+    # wins the tie. Dodge past the goblin's turn to seat the wizard.
+    if view.combat.active_actor_id != str(wiz_id):
+        service.yield_turn(game_id)
+        view = service.get_view(game_id)
+        assert view.combat is not None
+    assert view.combat.active_actor_id == str(wiz_id)
+
+    report = service.submit_action(
+        SubmitActionCommand(
+            game_id=game_id,
+            actor_id=wiz_id,
+            action_type="cast_spell",
+            spell_id="fire_bolt",
+            target_id=gob_id,
+        )
+    )
+
+    assert report.accepted is True
+    types = [e.event_type for e in report.events]
+    assert "spell_cast" in types
+    assert "attack_resolved" in types
+    # Seed 1's fire_bolt roll misses — a legal outcome; no damage event.
+    assert "damage_applied" not in types
+    # A cantrip spends no slot.
+    assert "slot_spent" not in types
+
+
+def test_cast_spell_spends_a_slot_and_the_view_shows_it() -> None:
+    service, game_id, wiz_id, gob_id = _spell_game(seed=1)
+    if service.get_view(game_id).combat.active_actor_id != str(wiz_id):
+        service.yield_turn(game_id)
+
+    report = service.submit_action(
+        SubmitActionCommand(
+            game_id=game_id,
+            actor_id=wiz_id,
+            action_type="cast_spell",
+            spell_id="magic_missile",
+            target_id=gob_id,
+        )
+    )
+
+    assert report.accepted is True
+    types = [e.event_type for e in report.events]
+    assert "slot_spent" in types
+    spent = [e for e in report.events if e.event_type == "slot_spent"][0]
+    assert spent.payload["level"] == 1
+    assert spent.payload["remaining"] == 1
+    wiz = _party_member(service, game_id, "Wiz")
+    assert wiz.spell_slots == (1, 0, 0, 0, 0, 0, 0, 0, 0)
+
+
+def test_cast_spell_defaults_the_slot_level_to_the_spell_base() -> None:
+    # The command carries slot_level=0 for a leveled spell: the boundary
+    # resolves the default to the spell's base level (1 for magic_missile),
+    # so the cast consumes a first-level slot instead of being rejected.
+    service, game_id, wiz_id, gob_id = _spell_game(seed=1)
+    if service.get_view(game_id).combat.active_actor_id != str(wiz_id):
+        service.yield_turn(game_id)
+
+    proposal = service._proposal_from(
+        SubmitActionCommand(
+            game_id=game_id,
+            actor_id=wiz_id,
+            action_type="cast_spell",
+            spell_id="magic_missile",
+            target_id=gob_id,
+        )
+    )
+
+    assert proposal.slot_level == 1
+
+
+def test_cast_spell_passes_origin_and_direction_through() -> None:
+    from domain.space.square import Square
+
+    service, game_id, wiz_id, gob_id = _spell_game(seed=1)
+
+    proposal = service._proposal_from(
+        SubmitActionCommand(
+            game_id=game_id,
+            actor_id=wiz_id,
+            action_type="cast_spell",
+            spell_id="thunderwave",
+            origin=(2, 5),
+            direction="e",
+        )
+    )
+
+    assert proposal.origin == Square(2, 5)
+    assert proposal.direction == "e"
+
+
+def test_cast_spell_requires_a_spell_id() -> None:
+    service, game_id, wiz_id, _ = _spell_game(seed=1)
+    with pytest.raises(InvalidActionError):
+        service.submit_action(
+            SubmitActionCommand(
+                game_id=game_id, actor_id=wiz_id, action_type="cast_spell"
+            )
+        )
+
+
+def test_prepare_spells_validates_count_and_membership() -> None:
+    service, game_id, wiz_id, _ = _spell_game(seed=1)
+
+    # A cleric spell is not on the wizard list.
+    with pytest.raises(InvalidActionError, match="sacred_flame"):
+        service.prepare_spells(game_id, wiz_id, ["sacred_flame", "fire_bolt"])
+    # An unknown id is not castable at all.
+    with pytest.raises(InvalidActionError, match="unknown spell"):
+        service.prepare_spells(game_id, wiz_id, ["fire_bolt", "nope"])
+    # prepared_count[0] = 0 plus the ability modifier: a level-1 wizard with
+    # intelligence 10 (mod +0) may prepare NO leveled spell.
+    fresh = _spell_service()
+    fresh_id = fresh.create_game(CreateGameCommand(seed=1, campaign_name="Ruins"))
+    dim_id = fresh.add_character(fresh_id, _wizard_command("Dim", intelligence=10))
+    with pytest.raises(InvalidActionError, match="prepared"):
+        fresh.prepare_spells(fresh_id, dim_id, ["fire_bolt", "magic_missile"])
+    # A non-caster cannot prepare anything.
+    fresh.add_character(fresh_id, _fighter_command())
+    fighter_id = next(
+        cid
+        for cid in fresh._game(fresh_id).party_ids
+        if fresh._game(fresh_id).characters[cid].character_class.value == "fighter"
+    )
+    with pytest.raises(InvalidActionError, match="cannot prepare"):
+        fresh.prepare_spells(fresh_id, fighter_id, ["fire_bolt"])
+
+    wiz = service._game(game_id).characters[wiz_id]
+    assert wiz.prepared_spells == frozenset(
+        {"fire_bolt", "magic_missile", "thunderwave"}
+    ), "failed preparations must not change the seeded list"
+
+
+def test_prepare_spells_replaces_the_list_within_the_caps() -> None:
+    # A legal re-preparation swaps the list: 3 cantrips max, 3 prepared max
+    # (0 + int 16's +3). fireball is too high-level to prepare at level 1? No —
+    # preparation lists spells, capacity to CAST them is the slot table; but
+    # the count cap is what this test pins.
+    service, game_id, wiz_id, _ = _spell_game(seed=1)
+
+    service.prepare_spells(
+        game_id, wiz_id, ["fire_bolt", "magic_missile", "thunderwave"]
+    )
+
+    wiz = service._game(game_id).characters[wiz_id]
+    assert wiz.knows_spell("magic_missile")
+    assert wiz.knows_spell("thunderwave")
+    assert wiz.knows_spell("fire_bolt")
+
+
+def test_prepare_spells_rejects_an_unknown_character() -> None:
+    service, game_id, _, _ = _spell_game(seed=1)
+    with pytest.raises(InvalidActionError):
+        service.prepare_spells(game_id, CharacterId.generate(), ["fire_bolt"])
+
+
+def test_prepare_spells_requires_a_ruleset() -> None:
+    # Without ruleset data the service cannot validate membership or counts.
+    service, game_id, arin_id, _ = _quiet_game()
+    with pytest.raises(InvalidActionError, match="ruleset"):
+        service.prepare_spells(game_id, arin_id, ["fire_bolt"])
+
+
+def test_long_rest_refills_the_slot_pool_in_the_view() -> None:
+    from domain.combat.state import CombatStatus
+
+    service, game_id, wiz_id, gob_id = _spell_game(seed=1)
+    if service.get_view(game_id).combat.active_actor_id != str(wiz_id):
+        service.yield_turn(game_id)
+    service.submit_action(
+        SubmitActionCommand(
+            game_id=game_id,
+            actor_id=wiz_id,
+            action_type="cast_spell",
+            spell_id="magic_missile",
+            target_id=gob_id,
+        )
+    )
+    wiz = service._game(game_id).characters[wiz_id]
+    assert wiz.spell_slots_used[0] == 1
+
+    service._combats[game_id].status = CombatStatus.ENDED
+    service.long_rest(game_id)
+
+    assert service._game(game_id).characters[wiz_id].spell_slots_used == (0,) * 9
+    assert _party_member(service, game_id, "Wiz").spell_slots == (2, 0, 0, 0, 0, 0, 0, 0, 0)
 
 
 def test_loot_can_move_an_item_and_the_gold_together() -> None:

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import secrets
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 
 from application.commands import (
     AddCharacterCommand,
@@ -53,18 +53,26 @@ from domain.events.events import (
     LongRestCompleted,
     ShortRestCompleted,
 )
+from domain.events.repository import EventRepository
+from domain.rules.actions import (
+    ActionType,
+    AttackProposal,
+    GenericActionProposal,
+    SpellCastProposal,
+)
 from domain.rules.conditions import ConditionType
+from domain.rules.dice import DiceRoller
+from domain.rules.errors import RulesetError, UnknownRuleEntry
 from domain.rules.progression import (
     CLASS_HIT_DIE,
     MAX_LEVEL,
     average_hit_die,
     level_from_xp,
 )
-from domain.rules.skills import SkillType
-from domain.events.repository import EventRepository
-from domain.rules.actions import ActionType, AttackProposal, GenericActionProposal
-from domain.rules.dice import DiceRoller
 from domain.rules.ruleset import Ruleset
+from domain.rules.skills import SkillType
+from domain.rules.spells import slot_totals
+from domain.space.square import Square
 from domain.world.game import Game, GameStatus
 from domain.world.locations import WorldMap
 from domain.world.travel import TravelProposal, TravelService
@@ -131,7 +139,9 @@ class GameService:
         diagonal = (
             self._ruleset.diagonal_rule if self._ruleset is not None else "5_10_5"
         )
-        return CombatEngine(dice, diagonal_rule=diagonal)
+        # R9: the loaded ruleset reaches the engine so SpellCastResolver can
+        # read spell data; without one, cast_spell validates to invalid_action.
+        return CombatEngine(dice, diagonal_rule=diagonal, ruleset=self._ruleset)
 
     def _persist(self, game: Game) -> list[EventEnvelope]:
         drained = self._collector(game).drain()
@@ -188,7 +198,7 @@ class GameService:
                 f"unknown character type: {command.character_type}"
             )
         weapon = None if command.weapon is None else _weapon_from_spec(command.weapon)
-        return Character(
+        character = Character(
             id=CharacterId.generate(),
             name=command.name,
             character_type=character_type,
@@ -215,6 +225,36 @@ class GameService:
             # the domain default stays 0 for legacy/persistence documents).
             hit_dice_total=command.level,
         )
+        self._seed_starting_spells(character)
+        return character
+
+    def _seed_starting_spells(self, character: Character) -> None:
+        """Auto-prepare the class's starter list at creation (R9 spec §7).
+
+        Deterministic defaults from ``starting_spells.toml``: cantrips and
+        prepared spells are split on spell level, and the (already
+        default-zero) slot pool is left untouched — capacity comes from the
+        slot table at cast time. Without a ruleset, or for a class with no
+        starter row, the caster simply starts unprepared (``prepare_spells``
+        fills the list later); the loader already validated every starter id.
+        """
+        if self._ruleset is None or character.character_class is None:
+            return
+        class_data = self._ruleset.character_class(character.character_class.value)
+        if class_data.caster_type != "full":
+            return
+        try:
+            starters = self._ruleset.starting_spells(class_data.class_id)
+        except UnknownRuleEntry:
+            return
+        cantrips: list[str] = []
+        prepared: list[str] = []
+        for spell_id in starters:
+            if self._ruleset.spell(spell_id).level == 0:
+                cantrips.append(spell_id)
+            else:
+                prepared.append(spell_id)
+        character.prepare_spells(cantrips, prepared)
 
     def start_combat(self, game_id: GameId) -> GameView:
         game = self._game(game_id)
@@ -316,7 +356,7 @@ class GameService:
 
     def _proposal_from(
         self, command: SubmitActionCommand
-    ) -> AttackProposal | GenericActionProposal:
+    ) -> AttackProposal | SpellCastProposal | GenericActionProposal:
         if command.action_type == "attack":
             if command.target_id is None:
                 raise InvalidActionError("an attack requires a target")
@@ -324,6 +364,34 @@ class GameService:
                 actor_id=command.actor_id,
                 target_id=command.target_id,
                 weapon_id=command.weapon_id,
+            )
+        if command.action_type == "cast_spell":
+            # R9 spec §7: the boundary translates the command carry into the
+            # domain proposal; range/geometry semantics stay with the resolver
+            # (a target is required only for spells the resolver demands one
+            # for). slot_level 0 resolves to the spell's base level — the
+            # "default slot" reading — so a leveled spell needs no explicit
+            # slot from the CLI; an explicit level upcasts.
+            if command.spell_id is None:
+                raise InvalidActionError("casting a spell requires a spell_id")
+            slot_level = command.slot_level
+            if slot_level == 0 and self._ruleset is not None:
+                try:
+                    slot_level = self._ruleset.spell(command.spell_id).level
+                except UnknownRuleEntry:
+                    pass  # the resolver rejects the unknown spell
+            origin: Square | None = None
+            if command.origin is not None:
+                # Square validates bounds/non-negativity; a malformed pair is
+                # a ValidationError the caller (CLI) renders as a domain error.
+                origin = Square(command.origin[0], command.origin[1])
+            return SpellCastProposal(
+                actor_id=command.actor_id,
+                spell_id=command.spell_id,
+                slot_level=slot_level,
+                target_id=command.target_id,
+                origin=origin,
+                direction=command.direction,
             )
         if command.action_type not in self._GENERIC_ACTION_TYPES:
             raise InvalidActionError(f"unsupported action type: {command.action_type}")
@@ -523,6 +591,7 @@ class GameService:
         # R8: a long rest also returns spent hit dice until half the total
         # (minimum one) is available again. No separate event — the pool is
         # visible state and LongRestCompleted already marks the rest.
+        # R9: the long rest refills every spell slot pool the same way.
         for character_id in game.party_ids:
             character = game.characters[character_id]
             if character.is_dead():
@@ -531,6 +600,7 @@ class GameService:
             character.restore_hit_dice(
                 max(0, target_available - character.available_hit_dice())
             )
+            character.restore_all_slots()
         collector.record(LongRestCompleted(character_ids=tuple(healed)))
         events = self._persist(game)
         return TurnReport(
@@ -599,6 +669,75 @@ class GameService:
         game = self._game(game_id)
         character = self._require_character(game, character_id)
         character.apply_asi(bumps)
+        self._persist(game)
+
+    # -- spellcasting (R9) --------------------------------------------------
+
+    def prepare_spells(
+        self, game_id: GameId, character_id: CharacterId, spell_ids: Iterable[str]
+    ) -> None:
+        """Replace a caster's prepared-spell list (R9 spec §4, §7).
+
+        Service-owned validation (the domain method only checks id shape and
+        duplicates): every id must be a known, active spell on the class's
+        list; the cantrip count is capped by ``cantrips_known[level-1]`` and
+        the prepared count by ``prepared_count[level-1]`` plus the
+        spellcasting-ability modifier. Any failure rejects the WHOLE list and
+        nothing changes. Decision: NO event — the prepared list is visible
+        state, like gold.
+        """
+        game = self._game(game_id)
+        character = self._require_character(game, character_id)
+        if self._ruleset is None:
+            raise InvalidActionError(
+                "no ruleset is loaded; spells cannot be prepared"
+            )
+        if character.character_class is None:
+            raise InvalidActionError(
+                f"'{character.name}' has no class to prepare spells for"
+            )
+        class_data = self._ruleset.character_class(character.character_class.value)
+        if class_data.caster_type == "none":
+            raise InvalidActionError(
+                f"'{character.name}' is a {class_data.name} and cannot prepare spells"
+            )
+        cantrips: list[str] = []
+        prepared: list[str] = []
+        class_list = {
+            spell.spell_id: spell
+            for spell in self._ruleset.spells_for(class_data.class_id)
+        }
+        for spell_id in spell_ids:
+            spell = class_list.get(spell_id)
+            if spell is None:
+                try:
+                    self._ruleset.spell(spell_id)
+                except UnknownRuleEntry:
+                    raise InvalidActionError(
+                        f"unknown spell '{spell_id}'"
+                    ) from None
+                raise InvalidActionError(
+                    f"'{spell_id}' is not on the {class_data.name} spell list"
+                )
+            (cantrips if spell.level == 0 else prepared).append(spell_id)
+        cantrip_cap = class_data.cantrips_known[character.level - 1]
+        if len(cantrips) > cantrip_cap:
+            raise InvalidActionError(
+                f"cantrips_known caps a level-{character.level} "
+                f"{class_data.name} at {cantrip_cap}; {len(cantrips)} requested"
+            )
+        ability = AbilityType(class_data.spellcasting_ability)
+        prepared_cap = class_data.prepared_count[character.level - 1] + (
+            character.ability_scores.modifier(ability)
+        )
+        if len(prepared) > prepared_cap:
+            raise InvalidActionError(
+                f"prepared spells cap a level-{character.level} "
+                f"{class_data.name} at {prepared_cap} "
+                f"({class_data.prepared_count[character.level - 1]} + the "
+                f"{ability.value} modifier); {len(prepared)} requested"
+            )
+        character.prepare_spells(cantrips, prepared)
         self._persist(game)
 
     def short_rest(self, game_id: GameId, hit_dice_spent: int) -> TurnReport:
@@ -1004,6 +1143,31 @@ class GameService:
             is_dead=character.is_dead(),
             xp=character.xp,
             hit_dice_available=character.available_hit_dice(),
+            prepared_spells=tuple(sorted(character.prepared_spells)),
+            spell_slots=self._remaining_slots(character),
+            concentrating_on=character.concentrating_on,
+        )
+
+    def _remaining_slots(self, character: Character) -> tuple[int, ...]:
+        """Remaining slots per spell level 1..9; zeros for non-casters.
+
+        Capacity is ruleset data (the slot table for the character's caster
+        type and class level); the character tracks only what it has spent.
+        """
+        zeros = (0, 0, 0, 0, 0, 0, 0, 0, 0)
+        if self._ruleset is None or character.character_class is None:
+            return zeros
+        try:
+            class_data = self._ruleset.character_class(character.character_class.value)
+            if class_data.caster_type == "none":
+                return zeros
+            totals = slot_totals(class_data.caster_type, character.level, self._ruleset)
+        except (UnknownRuleEntry, RulesetError):
+            # An unknown class row means no slot data: show an empty pool.
+            return zeros
+        return tuple(
+            max(total - used, 0)
+            for total, used in zip(totals, character.spell_slots_used, strict=True)
         )
 
     def get_events(self, game_id: GameId) -> list[EventEnvelope]:
