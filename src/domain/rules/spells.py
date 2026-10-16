@@ -8,9 +8,16 @@ row can load with placeholder effect fields.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from domain.common.errors import ValidationError
 from domain.rules.progression import MAX_LEVEL, MIN_LEVEL
+
+if TYPE_CHECKING:
+    from domain.rules.ruleset import Ruleset
+
+#: Lowest slot level (cantrips are level 0 and spend no slot).
+MIN_SLOT_LEVEL = 1
 
 #: Highest spell level (cantrips are level 0).
 MAX_SPELL_LEVEL = 9
@@ -153,3 +160,73 @@ class SlotTable:
                 f"slot table for {self.caster_type!r} level {self.level} must "
                 f"carry nine non-negative slot counts (spell levels 1..9)"
             )
+
+
+# -- spell math (R9 spec §4-§5) -------------------------------------------------
+
+
+def spell_save_dc(ability_mod: int, proficiency: int) -> int:
+    """Spell save DC: 8 + spellcasting-ability modifier + proficiency bonus.
+
+    Pure math over caller-supplied ints (R9 spec §4); the character's
+    spellcasting ability and level are the caller's concern, so this module
+    stays independent of :mod:`domain.character`.
+    """
+    if proficiency < 0:
+        raise ValidationError(
+            f"proficiency bonus must be non-negative, got {proficiency}"
+        )
+    return 8 + ability_mod + proficiency
+
+
+def spell_attack_bonus(ability_mod: int, proficiency: int) -> int:
+    """Spell attack bonus: spellcasting-ability modifier + proficiency bonus."""
+    if proficiency < 0:
+        raise ValidationError(
+            f"proficiency bonus must be non-negative, got {proficiency}"
+        )
+    return ability_mod + proficiency
+
+
+def spell_damage_dice(spell: SpellData, slot_level: int) -> tuple[int, int]:
+    """Damage dice for casting ``spell`` in a slot of ``slot_level``.
+
+    Scaling rule (R9 spec §5): ``"cantrip"`` and ``"none"`` never scale;
+    ``"slot_level"`` adds one of the spell's own dice per slot level above
+    its base level. A ``slot_level`` below the spell's base level is a
+    domain ``ValidationError`` — the resolver must never build such a cast.
+    """
+    if not MIN_SLOT_LEVEL <= slot_level <= MAX_SPELL_LEVEL:
+        raise ValidationError(
+            f"slot level must be between {MIN_SLOT_LEVEL} and {MAX_SPELL_LEVEL}, "
+            f"got {slot_level}"
+        )
+    if slot_level < spell.level:
+        raise ValidationError(
+            f"spell {spell.spell_id!r} has base level {spell.level}; cannot "
+            f"cast it in a lower slot level {slot_level}"
+        )
+    if spell.scaling == "slot_level":
+        count = spell.damage_die_count + (slot_level - spell.level)
+    else:
+        count = spell.damage_die_count
+    return (count, spell.damage_die_size)
+
+
+def slot_totals(
+    caster_type: str, level: int, ruleset: Ruleset
+) -> tuple[int, ...]:
+    """Slots of spell levels 1..9 for ``caster_type`` at class ``level``.
+
+    Reads the ruleset's slot table (R9 spec §2); class levels below 1
+    (cantrip-only NPCs, or the pre-first level edge) yield nine zeros rather
+    than consulting the table. The protocol import is type-only: the caller
+    passes any object satisfying the Ruleset port.
+    """
+    if level < MIN_SLOT_LEVEL:
+        return (0, 0, 0, 0, 0, 0, 0, 0, 0)
+    if not level <= MAX_LEVEL:
+        raise ValidationError(
+            f"level must be between {MIN_LEVEL} and {MAX_LEVEL}, got {level}"
+        )
+    return tuple(ruleset.slot_table(caster_type, level).slots)
