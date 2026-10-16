@@ -114,6 +114,9 @@ class SpellCastResolver:
         slots = self._slot_check(actor, spell, proposal)
         if slots is not None:
             return slots
+        economy = self._casting_time_check(spell)
+        if economy is not None:
+            return economy
         geometry = self._geometry_check(game, combat, spell, proposal)
         if geometry is not None:
             return geometry
@@ -147,12 +150,7 @@ class SpellCastResolver:
     def _slot_check(
         self, actor, spell: SpellData, proposal: SpellCastProposal
     ) -> ValidationResult | None:
-        """Casting-time and slot capacity (cantrips skip slot spending)."""
-        if spell.casting_time != "action":
-            return ValidationResult.reject(
-                f"casting_time {spell.casting_time!r} is not castable as an action",
-                "invalid_action",
-            )
+        """Slot capacity (spec §5 order); cantrips take no slot."""
         if spell.level == 0:
             if proposal.slot_level != 0:
                 return ValidationResult.reject(
@@ -172,6 +170,15 @@ class SpellCastResolver:
             )
         return None
 
+    def _casting_time_check(self, spell: SpellData) -> ValidationResult | None:
+        """Only action-cast spells are castable this task (9c adds bonus actions)."""
+        if spell.casting_time != "action":
+            return ValidationResult.reject(
+                f"casting_time {spell.casting_time!r} is not castable as an action",
+                "invalid_action",
+            )
+        return None
+
     def _geometry_check(
         self,
         game: Game,
@@ -179,10 +186,12 @@ class SpellCastResolver:
         spell: SpellData,
         proposal: SpellCastProposal,
     ) -> ValidationResult | None:
-        """Range and line of sight to the target's square (spec §8 codes)."""
-        board = combat.board
-        if board is None:
-            return None
+        """Range and line of sight to the target's square (spec §8 codes).
+
+        Target identity is checked before the board exists (attack.py's
+        order): a nonexistent, dead, own-side, or hidden target is invalid
+        with or without a grid.
+        """
         if spell.range_ft == 0:
             return None  # self-cast: no target square to reach
         if proposal.target_id is None:
@@ -205,6 +214,9 @@ class SpellCastResolver:
             )
         if proposal.target_id in combat.hidden:
             return ValidationResult.reject("target is hidden", "invalid_target")
+        board = combat.board
+        if board is None:
+            return None
         if target.id not in combat.positions:
             return ValidationResult.reject(
                 "target is not part of this encounter", "invalid_target"
@@ -373,9 +385,21 @@ class SpellCastResolver:
         self, game, combat, collector, actor, target, spell: SpellData, proposal
     ) -> None:
         """Attack roll vs AC with the spell attack bonus; crit doubles dice."""
+        target_ac = effective_ac(target)
+        if combat.board is not None:
+            # Cover bumps add to the effective AC (attack.py's rule).
+            cover = cover_between(
+                combat.board,
+                combat.positions[actor.id],
+                combat.positions[target.id],
+            )
+            if cover is CoverLevel.HALF:
+                target_ac += 2
+            elif cover is CoverLevel.THREE_QUARTERS:
+                target_ac += 5
         roll = self._checks.attack_roll(
             self._attack_bonus(actor),
-            effective_ac(target),
+            target_ac,
             mode=self._attack_mode(game, combat, proposal),
         )
         collector.record(

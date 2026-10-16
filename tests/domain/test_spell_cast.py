@@ -16,7 +16,7 @@ from domain.rules.actions.base import SpellCastProposal
 from domain.rules.classes import ClassData
 from domain.rules.dice import DiceRoller
 from domain.rules.spells import SlotTable, SpellData, slot_totals
-from domain.space.board import Board, Spawns
+from domain.space.board import Board, CoverLevel, Spawns
 from domain.space.square import Square
 from domain.world.game import Game
 from infrastructure.rules.loader import load_ruleset
@@ -35,15 +35,6 @@ def _payloads(collector: EventCollector, event_type: str) -> list[dict]:
 
 def _types(collector: EventCollector) -> list[str]:
     return [e.event_type for e in collector.events]
-
-
-def _seed_with_rolls(rolls: list[int]) -> int:
-    """Find a seed whose d20 sequence equals `rolls` (deterministic helper)."""
-    for seed in range(100_000):
-        roller = DiceRoller(seed=seed)
-        if [roller.roll_d20().natural for _ in rolls] == rolls:
-            return seed
-    raise AssertionError("no seed produced the requested rolls")
 
 
 def _wizard() -> Character:
@@ -571,3 +562,53 @@ def test_engine_without_ruleset_rejects_cast_spell():
     assert not result.valid
     assert result.error_code == "invalid_action"
     assert "ruleset" in result.reason
+
+
+def test_boardless_combat_still_rejects_a_nonexistent_target(ruleset):
+    """Target identity is checked before the board exists (attack.py's order)."""
+    engine, combat, collector, game, wizard, goblin = _spell_setup(ruleset)
+    proposal = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="magic_missile",
+        target_id=CharacterId.generate(),
+        slot_level=1,
+    )
+
+    result = engine.validate(game, combat, proposal)
+
+    assert not result.valid
+    assert result.error_code == "invalid_target"
+    assert _payloads(collector, "damage_applied") == []
+
+
+def test_half_cover_flips_a_spell_hit_into_a_miss(ruleset):
+    """Half cover adds +2 to the covered target's AC (attack.py's rule).
+
+    Fire bolt +5 vs AC 13: a natural 9 (total 14) hits bare but misses the
+    covered 15 — the same seed must flip on the board alone.
+    """
+    seed = _seed_wizard_then(9)
+
+    bare_engine, bare_combat, bare_collector, game, wizard, goblin = _spell_setup(
+        ruleset, seed
+    )
+    bare = bare_engine.validate(
+        game, bare_combat,
+        SpellCastProposal(actor_id=wizard.id, spell_id="fire_bolt", target_id=goblin.id),
+    )
+    assert bare.valid
+
+    covered_engine, covered_combat, collector, game2, wizard2, goblin2 = _spell_setup(
+        ruleset, seed, board=Board(width=5, height=1, cover={Square(4, 0): CoverLevel.HALF}),
+        spawns=Spawns(party=(Square(0, 0),), enemies=(Square(4, 0),)),
+    )
+    proposal = SpellCastProposal(
+        actor_id=wizard2.id, spell_id="fire_bolt", target_id=goblin2.id
+    )
+    result = covered_engine.resolve(game2, covered_combat, proposal, collector)
+
+    assert result.valid, "cover is not a rejection"
+    resolved = _payloads(collector, "attack_resolved")
+    assert resolved[0]["target_ac"] == 15  # 13 + 2 for half cover
+    assert resolved[0]["hit"] is False
+    assert _payloads(collector, "damage_applied") == []
