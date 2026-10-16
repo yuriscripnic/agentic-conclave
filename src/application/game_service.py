@@ -241,6 +241,8 @@ class GameService:
         if self._ruleset is None or character.character_class is None:
             return
         class_data = self._ruleset.character_class(character.character_class.value)
+        # Full casters only: half-casters (9c) will seed through their own
+        # path when their slot table exists.
         if class_data.caster_type != "full":
             return
         try:
@@ -720,14 +722,29 @@ class GameService:
                     f"'{spell_id}' is not on the {class_data.name} spell list"
                 )
             (cantrips if spell.level == 0 else prepared).append(spell_id)
-        cantrip_cap = class_data.cantrips_known[character.level - 1]
+        # The arrays carry one entry per class level; a short list is a data
+        # defect, so index access is guarded rather than trusted.
+        try:
+            cantrip_cap = class_data.cantrips_known[character.level - 1]
+            prepared_base = class_data.prepared_count[character.level - 1]
+        except IndexError:
+            raise InvalidActionError(
+                f"class data for the {class_data.name} does not cover "
+                f"level {character.level}"
+            ) from None
         if len(cantrips) > cantrip_cap:
             raise InvalidActionError(
                 f"cantrips_known caps a level-{character.level} "
                 f"{class_data.name} at {cantrip_cap}; {len(cantrips)} requested"
             )
-        ability = AbilityType(class_data.spellcasting_ability)
-        prepared_cap = class_data.prepared_count[character.level - 1] + (
+        try:
+            ability = AbilityType(class_data.spellcasting_ability)
+        except ValueError as error:
+            raise InvalidActionError(
+                f"class {class_data.class_id!r} has an unusable "
+                f"spellcasting_ability {class_data.spellcasting_ability!r}"
+            ) from error
+        prepared_cap = prepared_base + (
             character.ability_scores.modifier(ability)
         )
         if len(prepared) > prepared_cap:

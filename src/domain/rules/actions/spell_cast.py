@@ -60,7 +60,7 @@ from domain.rules.spells import (
 from domain.space.board import CoverLevel
 from domain.space.geometry import cover_between, distance_ft, line_of_sight
 from domain.space.square import Square
-from domain.space.templates import template_squares
+from domain.space.templates import CONE_DIRECTIONS, template_squares
 from domain.world.game import Game
 
 if TYPE_CHECKING:
@@ -549,6 +549,15 @@ class SpellCastResolver:
                     "target is not part of this encounter", "invalid_target"
                 )
         origin = self._origin_square(game, combat, spell, proposal)
+        if spell.aoe.startswith("cone") and proposal.direction not in CONE_DIRECTIONS:
+            # Reject at validate time: template_squares would raise a
+            # ValidationError inside resolve otherwise, crashing the turn
+            # instead of rejecting the proposal (R9 review).
+            return ValidationResult.reject(
+                "a cone spell needs a direction in "
+                f"{sorted(CONE_DIRECTIONS)}",
+                "invalid_action",
+            )
         if not board.in_bounds(origin):
             return ValidationResult.reject(
                 "the spell's origin is outside the board", "invalid_target"

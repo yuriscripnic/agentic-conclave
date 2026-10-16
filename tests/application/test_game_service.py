@@ -1468,10 +1468,10 @@ def test_prepare_spells_validates_count_and_membership() -> None:
 
 
 def test_prepare_spells_replaces_the_list_within_the_caps() -> None:
-    # A legal re-preparation swaps the list: 3 cantrips max, 3 prepared max
-    # (0 + int 16's +3). fireball is too high-level to prepare at level 1? No —
-    # preparation lists spells, capacity to CAST them is the slot table; but
-    # the count cap is what this test pins.
+    # A legal re-preparation swaps the list: a level-1 wizard may hold 3
+    # cantrips and 3 prepared spells (prepared_count[0] = 0 + int 16's +3).
+    # Preparing fireball would be legal here too — preparation lists spells;
+    # the slot table governs what can actually be cast.
     service, game_id, wiz_id, _ = _spell_game(seed=1)
 
     service.prepare_spells(

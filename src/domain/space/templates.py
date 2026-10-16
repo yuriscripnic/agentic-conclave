@@ -47,6 +47,9 @@ _DIRECTIONS: dict[str, tuple[int, int]] = {
     "w": (-1, 0),
 }
 
+#: The direction tokens a cone template accepts (public for resolver checks).
+CONE_DIRECTIONS = frozenset(_DIRECTIONS)
+
 
 def _parse(spec: str) -> tuple[str, tuple[int, ...]]:
     """Split an ``aoe`` string into a shape name and its numeric parameters."""

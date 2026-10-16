@@ -39,6 +39,10 @@ class InputOutcome:
     error: str | None = None
 
 
+#: Cone directions the cast verb accepts after `dir` (R9 templates n|e|s|w).
+_CAST_DIRECTIONS = frozenset({"n", "e", "s", "w"})
+
+
 def parse_input(raw: str) -> tuple[str, str]:
     """Classify one raw input line (moved verbatim from interfaces.cli.app)."""
     stripped = raw.strip()
@@ -279,10 +283,11 @@ def apply_input(session: GameSession, raw: str) -> InputOutcome:
     if kind == "usage":
         return InputOutcome(kind="usage", argument=argument)
     if kind == "cast":
-        # R9: `cast <spell> [target] [slot]` — the target resolves by name or
-        # id like an attack's; a trailing all-digit token is the slot level
-        # (upcast). An omitted slot stays 0 and the service boundary defaults
-        # it to the spell's base level.
+        # R9: `cast <spell> [target] [slot] [at x,y [dir d]]` — the target
+        # resolves by name or id like an attack's; a trailing all-digit token
+        # is the slot level (upcast); `at x,y` carries the AoE origin and
+        # `dir d` (d in n|e|s|w) the cone direction. An omitted slot stays 0
+        # and the service boundary defaults it to the spell's base level.
         tokens = argument.split()
         spell_id = tokens[0]
         slot_level = 0
@@ -290,7 +295,28 @@ def apply_input(session: GameSession, raw: str) -> InputOutcome:
         if rest and rest[-1].isdigit():
             slot_level = int(rest[-1])
             rest = rest[:-1]
-        if len(rest) > 1:
+        origin: tuple[int, int] | None = None
+        direction: str | None = None
+        if (
+            len(rest) >= 2
+            and rest[-1].lower() in _CAST_DIRECTIONS
+            and rest[-2].lower() == "dir"
+        ):
+            direction = rest[-1].lower()
+            rest = rest[:-2]
+        if len(rest) >= 2 and rest[-2].lower() == "at":
+            # `at x,y` (with the optional `dir d` already consumed): the pair
+            # is the token before `at` in source order, i.e. rest[-1] now.
+            pair = rest[-1].split(",")
+            if len(pair) != 2 or not all(part.isdigit() for part in pair):
+                return InputOutcome(kind="usage", argument=argument)
+            origin = (int(pair[0]), int(pair[1]))
+            rest = rest[:-2]
+        elif len(rest) == 1 and rest[0].lower() == "at":
+            return InputOutcome(kind="usage", argument=argument)
+        if len(rest) > 1 or (direction is not None and origin is None):
+            # Leftover tokens beyond spell/target, or a direction without the
+            # `at` origin clause — both usage errors.
             return InputOutcome(kind="usage", argument=argument)
         target_id = _resolve_target(view, rest[0]) if rest else None
         if rest and target_id is None:
@@ -303,6 +329,8 @@ def apply_input(session: GameSession, raw: str) -> InputOutcome:
             spell_id=spell_id,
             slot_level=slot_level,
             target_id=target_id,
+            origin=origin,
+            direction=direction,
         )
     # R3 verb routing: every non-attack verb resolves into one shared
     # submission through GameService.submit_action below. The attack path

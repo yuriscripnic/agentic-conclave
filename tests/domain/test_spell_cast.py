@@ -207,6 +207,27 @@ class _FakeRuleset:
                 duration_rounds=0,
                 status="active",
             ),
+            "test_cone": SpellData(
+                spell_id="test_cone",
+                name="Test Cone",
+                level=1,
+                classes=("wizard",),
+                casting_time="action",
+                range_ft=15,
+                aoe="cone(15)",
+                concentration=False,
+                ritual=False,
+                effect="aoe_save_damage",
+                damage_die_count=1,
+                damage_die_size=6,
+                damage_type="fire",
+                scaling="none",
+                save_ability="dex",
+                save_success="half",
+                condition="",
+                duration_rounds=0,
+                status="active",
+            ),
         }
         self._classes = {
             "wizard": ClassData(
@@ -526,6 +547,54 @@ def test_non_action_casting_time_rejected():
 
     assert not result.valid
     assert result.error_code == "invalid_action"
+
+
+def test_cone_without_a_direction_rejects_at_validate_time():
+    # A cone proposal without a direction must be a clean invalid_action at
+    # validate — template_squares would raise inside resolve otherwise,
+    # crashing the turn instead of rejecting the proposal (R9 review).
+    board = Board(width=10, height=10)
+    spawns = Spawns(party=(Square(2, 2),), enemies=(Square(4, 2),))
+    engine, combat, collector, game, wizard, goblin = _spell_setup(
+        _FakeRuleset(), board=board, spawns=spawns
+    )
+    wizard.prepare_spells(cantrips=(), prepared=("test_cone",))
+    proposal = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="test_cone",
+        slot_level=1,
+        origin=Square(2, 2),
+    )
+
+    result = engine.validate(game, combat, proposal)
+
+    assert not result.valid
+    assert result.error_code == "invalid_action"
+    assert "direction" in result.reason
+
+
+def test_cone_with_a_direction_validates_and_resolves():
+    board = Board(width=10, height=10)
+    spawns = Spawns(party=(Square(2, 2),), enemies=(Square(4, 2),))
+    seed = _seed_wizard_then(5)
+    engine, combat, collector, game, wizard, goblin = _spell_setup(
+        _FakeRuleset(), seed=seed, board=board, spawns=spawns
+    )
+    wizard.prepare_spells(cantrips=(), prepared=("test_cone",))
+    proposal = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="test_cone",
+        slot_level=1,
+        origin=Square(2, 2),
+        direction="e",
+    )
+
+    result = engine.resolve(game, combat, proposal, collector)
+
+    assert result.valid
+    saves = _payloads(collector, "spell_save_resolved")
+    assert len(saves) == 1
+    assert saves[0]["spell_id"] == "test_cone"
 
 
 def test_second_cast_is_action_unavailable(ruleset):

@@ -296,6 +296,77 @@ def test_attack_outside_combat_reports_feedback(tmp_path) -> None:
     assert "combat" in (outcome.error or "").lower()
 
 
+# --- cast verb (R9 task 7 + review) --------------------------------------------
+
+
+def test_cast_verb_carries_origin_and_direction_to_the_service() -> None:
+    # The CLI populates the AoE carry: `at x,y` becomes the origin pair and
+    # `dir e` the direction, reaching submit_action on the command. The cast
+    # itself is rejected downstream (the default party member is a fighter),
+    # which is fine — the pin is on what the CLI path sends.
+    session = open_session(SessionConfig(seed=42))
+    _drain(session)
+    captured: dict[str, object] = {}
+    original = session.game_service.submit_action
+
+    def spy(command):
+        captured["command"] = command
+        return original(command)
+
+    session.game_service.submit_action = spy
+
+    outcome = apply_input(session, "cast thunderwave at 2,2 dir e")
+
+    assert outcome.kind == "action"
+    command = captured["command"]
+    assert command.spell_id == "thunderwave"
+    assert command.origin == (2, 2)
+    assert command.direction == "e"
+
+
+def test_cast_verb_rejects_a_direction_without_an_origin_cleanly() -> None:
+    # `dir` is only legal inside the `at x,y [dir d]` clause: without the
+    # origin the verb is a usage error, never a crash.
+    session = open_session(SessionConfig(seed=42))
+    _drain(session)
+
+    outcome = apply_input(session, "cast thunderwave dir e")
+
+    assert outcome.kind == "usage"
+    assert outcome.turn_report is None
+
+
+def test_cast_verb_rejects_a_malformed_origin_pair() -> None:
+    session = open_session(SessionConfig(seed=42))
+    _drain(session)
+
+    outcome = apply_input(session, "cast thunderwave at oops")
+
+    assert outcome.kind == "usage"
+
+
+def test_cast_verb_passes_a_target_and_slot_through() -> None:
+    session = open_session(SessionConfig(seed=42))
+    _drain(session)
+    captured: dict[str, object] = {}
+    original = session.game_service.submit_action
+
+    def spy(command):
+        captured["command"] = command
+        return original(command)
+
+    session.game_service.submit_action = spy
+
+    outcome = apply_input(session, "cast fire_bolt arin 3")
+
+    assert outcome.kind == "action"
+    command = captured["command"]
+    assert command.spell_id == "fire_bolt"
+    assert command.slot_level == 3
+    assert command.target_id is not None
+    assert command.origin is None and command.direction is None
+
+
 def test_advance_auto_passes_a_dying_human_actor() -> None:
     # R5 task 5: when the human's character is dying, advance() hands the
     # turn over itself — the death save rolls at the turn's end — instead of
