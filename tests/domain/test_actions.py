@@ -1400,10 +1400,14 @@ def test_critical_hit_on_a_dying_target_records_two_failures() -> None:
 
 
 def test_massive_damage_kills_instantly_without_dying() -> None:
-    # Seed 6: initiative d20s, attack 16 (hit) + damage 8 >= the goblin's
-    # 7 hp maximum: instant death, no dying entry.
+    # Seed 6: initiative d20s, attack 16 (hit) + damage 8. The goblin is
+    # staged to 1 hp first, so the REMAINING damage (8 - 1 = 7) equals its
+    # 7 hp maximum: instant death, no dying entry. (R10 correction: the
+    # SRD's massive-damage rule counts the damage remaining after the hit
+    # reduces the target to 0, not the raw damage against full hp.)
     game, engine, combat, collector, actor_id, enemy_id = _action_setup(seed=6)
     target = game.characters[enemy_id]
+    target.apply_damage(target.hit_points.current - 1)  # 7 -> 1 hp
 
     result = engine.resolve(
         game, combat, AttackProposal(actor_id=actor_id, target_id=enemy_id), collector

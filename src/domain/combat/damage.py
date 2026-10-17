@@ -58,10 +58,13 @@ def apply_damage_and_drop(
     if target.concentrating_on is not None:
         concentration_damage_save(game, target, collector, dice, damage)
     # R5 drop path (Task 3): every hit that leaves the target at 0 hp is a
-    # drop. Task 4's branches come first: massive damage kills outright,
-    # and damage to an already-0-hp target is automatic death-save
-    # failures (two on a critical).
-    if damage >= target.hit_points.maximum:
+    # drop. Task 4's branches come first: massive damage (the damage that
+    # REMAINS after the target is down — SRD 5.2: "damage reduces you to 0
+    # hit points... the remaining damage equals or exceeds your Hit Point
+    # maximum") kills outright, and damage to an already-0-hp target is
+    # automatic death-save failures (two on a critical).
+    remaining = damage - hp_before
+    if remaining >= target.hit_points.maximum:
         confirm_death(game, combat, collector, target.id)
     elif target.hit_points.current == 0:
         if target.id in combat.dying:

@@ -79,7 +79,7 @@ class CharacterAgent:
     ) -> str:
         me = perception.self_view
         conditions = (
-            ", ".join(c.type.value for c in me.conditions) if me.conditions else "none"
+            ", ".join(me.conditions) if me.conditions else "none"
         )
         lines = [
             f"Round {perception.round_number}. It is your turn.",

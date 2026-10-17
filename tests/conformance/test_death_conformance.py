@@ -164,9 +164,9 @@ def _scene(seed: int, *members: Character, first: Character | None = None):
 def _drop(game, combat, collector, target: Character, damage: int = 6) -> None:
     """Setup, not assertion: drop a character through the shared R5 path.
 
-    The target is first staged down to `damage` hp (a single wound below
-    the massive-damage threshold cannot drop a full-hp character), so the
-    final hit lands it at exactly 0 hp."""
+    The target is first staged down to `damage` hp, so the final hit —
+    whose wound is smaller than a full-hp character's pool — lands it at
+    exactly 0 hp."""
     target.apply_damage(target.hit_points.current - damage)
     apply_damage_and_drop(game, combat, collector, target, damage, dice=DiceRoller(seed=0))
     assert target.hit_points.current == 0
@@ -290,15 +290,36 @@ def test_massive_damage_kills_instantly() -> None:
     """SRD 5.2, ch. 9 Instant Death: "massive damage can kill you
     instantly... when damage reduces you to 0 hp and there is damage
     remaining, you die if the remaining damage equals or exceeds your hit
-    point maximum." A 20-hp goblin takes 20 damage: dead outright, no
-    dying tracker, no unconscious condition, no death saves."""
+    point maximum." Both sides of the boundary:
+    (a) a full-HP 20-hp goblin takes exactly 20 damage — the remaining
+        damage is 0, so it DIES NOT: it drops dying at 0 hp with the
+        death-save machinery engaged;
+    (b) a goblin staged to 5 hp takes 30 damage — the remaining 25 exceeds
+        the 20 maximum: dead outright, no dying tracker, no unconscious
+        condition, no death saves."""
     fighter = _fighter()
     goblin = _goblin(hp=20)
     seed = _seed_with_rolls([15, 3])
     game, engine, combat, collector = _scene(seed, fighter, goblin, first=fighter)
 
+    # (a) exactly-max damage on a full-HP creature: dying, not dead.
     apply_damage_and_drop(game, combat, collector, goblin, 20, dice=DiceRoller(seed=0))
+    assert goblin.hit_points.current == 0
+    assert goblin.is_dead() is False
+    assert goblin.has_condition(ConditionType.UNCONSCIOUS)
+    assert goblin.id in combat.dying  # death saves engaged
+    assert "character_defeated" not in [e.event_type for e in collector.events]
+    collector.drain()
 
+    # (b) remaining damage >= hit point maximum: instant death. A fresh
+    # play: the goblin is staged to 5 hp, then takes 30 — the remaining 25
+    # exceeds the 20 maximum.
+    fighter = _fighter()
+    goblin = _goblin(hp=20)
+    game, engine, combat, collector = _scene(seed, fighter, goblin, first=fighter)
+    goblin.apply_damage(15)  # 20 -> 5 hp (staging, not assertion)
+    collector.drain()
+    apply_damage_and_drop(game, combat, collector, goblin, 30, dice=DiceRoller(seed=0))
     assert goblin.hit_points.current == 0
     assert goblin.is_dead() is True
     assert not goblin.has_condition(ConditionType.UNCONSCIOUS)

@@ -650,14 +650,17 @@ def test_incapacitation_breaks_concentration(ruleset):
 
 
 def test_death_breaks_concentration(ruleset):
-    # Massive damage (30 >= hp 20) kills the cleric outright; the con save
-    # succeeds first (bless d4 2 + 12 + 1 = 15 >= DC 15), so death is the
-    # break reason.
+    # Massive damage kills the cleric outright: staged to 5 hp, then 30
+    # damage — the remaining 25 exceeds the 20 hp maximum (SRD 5.2 counts
+    # the damage remaining after the hit reduces the target to 0; R10
+    # correction). The con save succeeds first (bless d4 2 + 12 + 1 = 15
+    # >= DC 15), so death is the break reason.
     seed = _seed_cleric_then((4, 2), (20, 12))
     engine, combat, collector, game, cleric, goblin = _conc_setup(ruleset, seed, hp=20)
     engine.resolve(game, combat, _bless_proposal(cleric, cleric), collector)
     mirror = _mirror_dice(seed)
 
+    cleric.apply_damage(15)  # 20 -> 5 hp (staging, not assertion)
     apply_damage_and_drop(game, combat, collector, cleric, 30, dice=mirror)
 
     assert cleric.is_dead()
