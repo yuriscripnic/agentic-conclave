@@ -278,7 +278,7 @@ def _turn_service(
     turn_service = AgentTurnService(service, runtime, _MODEL_CATALOG, catalog)
     for goblin_id in goblin_ids:
         turn_service.register(goblin_id, _GOBLIN_PROFILE)
-    service.defer_turns_to({str(g) for g in goblin_ids})
+    service.defer_turns_to(game_id, {str(g) for g in goblin_ids})
     return turn_service
 
 

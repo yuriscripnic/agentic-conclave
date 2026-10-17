@@ -414,6 +414,41 @@ def test_submit_dodge_advances_the_turn_and_runs_enemies() -> None:
     assert report.view.combat is not None
 
 
+def test_deferral_is_scoped_to_one_game() -> None:
+    """Deferral registered for game A must not stop game B's enemy chain,
+    even when both games happen to use the same actor id."""
+    service = _service()
+    game_a = service.create_game(CreateGameCommand(seed=42, campaign_name="A"))
+    arin_a = service.add_character(game_a, _fighter_command())
+    goblin_a = service.add_character(game_a, _goblin_command())
+    service.start_combat(game_a)
+    service.defer_turns_to(game_a, [str(goblin_a)])
+
+    game_b = service.create_game(CreateGameCommand(seed=42, campaign_name="B"))
+    arin_b = service.add_character(game_b, _fighter_command())
+    goblin_b = service.add_character(game_b, _goblin_command())
+    # Give game B the same actor ids as game A while the roster is still open.
+    game = service._game(game_b)
+    for new_id, old_id in ((arin_a, arin_b), (goblin_a, goblin_b)):
+        character = game.characters.pop(old_id)
+        character.id = new_id
+        game.characters[new_id] = character
+    game.party_ids = [arin_a]
+    game.enemy_ids = [goblin_a]
+    service.start_combat(game_b)
+
+    # Game B's goblin is NOT deferred: after the fighter dodges, the enemy
+    # chain consumes the goblin's turn (its attack resolves) and the turn
+    # comes back around to the fighter.
+    report = service.submit_action(
+        SubmitActionCommand(game_id=game_b, actor_id=arin_a, action_type="dodge")
+    )
+    types = [e.event_type for e in report.events]
+    assert "attack_resolved" in types
+    assert report.view.combat is not None
+    assert report.view.combat.active_actor_id == str(arin_a)
+
+
 def test_proposal_from_builds_generic_proposals() -> None:
     from domain.rules.actions import ActionType, GenericActionProposal
 
