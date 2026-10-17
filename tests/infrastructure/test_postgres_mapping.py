@@ -474,13 +474,15 @@ def test_spellcasting_fields_roundtrip() -> None:
     wizard = game.characters[game.party_ids[0]]
     wizard.prepared_spells = frozenset({"fire_bolt", "magic_missile", "shield"})
     wizard.spell_slots_used = (1, 0, 0, 0, 0, 0, 0, 0, 0)
-    wizard.start_concentration("hold_person")
+    ally_id = game.party_ids[-1]
+    wizard.start_concentration("hold_person", targets=(ally_id,))
 
     row = game_to_row(game)
     document = row["state"]["characters"][0]
     assert document["prepared_spells"] == ["fire_bolt", "magic_missile", "shield"]
     assert document["spell_slots_used"] == [1, 0, 0, 0, 0, 0, 0, 0, 0]
     assert document["concentrating_on"] == "hold_person"
+    assert document["concentration_targets"] == [str(ally_id)]
 
     rebuilt = game_from_row(row)
     clone = rebuilt.characters[wizard.id]
@@ -489,7 +491,9 @@ def test_spellcasting_fields_roundtrip() -> None:
     )
     assert clone.spell_slots_used == (1, 0, 0, 0, 0, 0, 0, 0, 0)
     assert clone.concentrating_on == "hold_person"
+    assert clone.concentration_targets == (ally_id,)
     assert clone.end_concentration() == "hold_person"
+    assert clone.concentration_targets == ()
 
 
 def test_spellcasting_fields_default_for_casters_without_spells() -> None:
@@ -553,3 +557,8 @@ def test_corrupt_spellcasting_values_raise_corrupt_state() -> None:
     bad_concentration["state"]["characters"][0]["concentrating_on"] = 7
     with pytest.raises(ValidationError, match="corrupt persisted state"):
         game_from_row(bad_concentration)
+
+    bad_targets = game_to_row(game)
+    bad_targets["state"]["characters"][0]["concentration_targets"] = [7]
+    with pytest.raises(ValidationError, match="corrupt persisted state"):
+        game_from_row(bad_targets)

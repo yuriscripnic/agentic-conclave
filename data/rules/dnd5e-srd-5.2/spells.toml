@@ -182,14 +182,17 @@ duration_rounds = 10
 status = "active"
 
 # R9 9b (Task 9): bless is the concentration buff — the cast records
-# SpellEffectApplied(kind="buff") and starts concentration, but carries no
-# mechanical rider in this task (no d4 anywhere); Task 10 wires the 1d4 to
-# blessed characters' attack rolls and saving throws via attack.py/checks.py.
+# SpellEffectApplied(kind="buff") and starts concentration; Task 10 wires
+# the 1d4 to the blessed ally's attack rolls and saving throws via
+# attack.py/checks.py (never to damage). duration_rounds is the SRD's
+# 1-minute cap, recorded on the row; the buff expires with concentration
+# (damage / new spell / incapacitation), the round cap itself is enforced
+# by the R4 duration machinery when buffs grow conditions of their own.
 [[spell]]
 spell_id = "bless"
 name = "Bless"
 level = 1
-classes = ["cleric", "wizard"]
+classes = ["cleric"]
 casting_time = "action"
 range_ft = 30
 aoe = ""
@@ -203,7 +206,7 @@ scaling = "none"
 save_ability = ""
 save_success = ""
 condition = ""
-duration_rounds = 0
+duration_rounds = 10
 status = "active"
 
 # The full-caster slot table (SRD 5.2), identical for wizard and cleric.

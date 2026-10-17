@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
-from typing import Iterable, Mapping
 
 from domain.character.abilities import AbilityScores, AbilityType
 from domain.character.inventory import Inventory, Item
@@ -102,6 +102,10 @@ class Character:
     prepared_spells: frozenset[str] = frozenset()
     spell_slots_used: tuple[int, ...] = (0, 0, 0, 0, 0, 0, 0, 0, 0)
     concentrating_on: str | None = None
+    # The characters a held concentration spell named (R9 9b: bless's
+    # allies). Cleared with the concentration itself, so an active-buff
+    # check reads this only while ``concentrating_on`` is set.
+    concentration_targets: tuple[CharacterId, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.name.strip():
@@ -133,6 +137,11 @@ class Character:
             raise ValidationError(
                 "concentrating_on must be None or a non-empty spell id"
             )
+        for target_id in self.concentration_targets:
+            if not isinstance(target_id, CharacterId):
+                raise ValidationError(
+                    "concentration_targets must hold CharacterId values"
+                )
 
     def is_defeated(self) -> bool:
         return self.hit_points.is_defeated
@@ -357,22 +366,29 @@ class Character:
         """Refill every slot level (a long rest; R5's ``long_rest`` extends)."""
         self.spell_slots_used = (0, 0, 0, 0, 0, 0, 0, 0, 0)
 
-    def start_concentration(self, spell_id: str) -> None:
-        """Hold concentration on a spell.
+    def start_concentration(
+        self, spell_id: str, targets: Sequence[CharacterId] = ()
+    ) -> None:
+        """Hold concentration on a spell, naming who it affects.
 
         Casting a second concentration spell auto-ends the first (SRD): the
         resolver reads :attr:`concentrating_on` first, records
         ``ConcentrationBroken(reason="new_spell")``, then calls this method —
-        so replacing the held id here is the documented behavior.
+        so replacing the held id here is the documented behavior. The named
+        targets (R9 9b: bless's allies) ride the same state and are cleared
+        by :meth:`end_concentration`, so an active-buff check expires with
+        the concentration through every break path.
         """
         if not isinstance(spell_id, str) or not spell_id.strip():
             raise ValidationError(
                 "concentration spell id must be a non-empty string"
             )
         self.concentrating_on = spell_id
+        self.concentration_targets = tuple(targets)
 
     def end_concentration(self) -> str | None:
-        """Drop concentration, returning the dropped spell id (or None)."""
+        """Drop concentration (and its named targets), returning the spell id."""
         dropped = self.concentrating_on
         self.concentrating_on = None
+        self.concentration_targets = ()
         return dropped

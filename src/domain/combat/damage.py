@@ -56,7 +56,7 @@ def apply_damage_and_drop(
         )
     )
     if target.concentrating_on is not None:
-        concentration_damage_save(target, collector, dice, damage)
+        concentration_damage_save(game, target, collector, dice, damage)
     # R5 drop path (Task 3): every hit that leaves the target at 0 hp is a
     # drop. Task 4's branches come first: massive damage kills outright,
     # and damage to an already-0-hp target is automatic death-save

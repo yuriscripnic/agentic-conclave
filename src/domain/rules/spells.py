@@ -11,10 +11,13 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from domain.common.errors import ValidationError
+from domain.common.ids import CharacterId
+from domain.rules.dice import DiceRoller
 from domain.rules.progression import MAX_LEVEL, MIN_LEVEL
 
 if TYPE_CHECKING:
     from domain.rules.ruleset import Ruleset
+    from domain.world.game import Game
 
 #: Lowest slot level (cantrips are level 0 and spend no slot).
 MIN_SLOT_LEVEL = 1
@@ -162,7 +165,38 @@ class SlotTable:
             )
 
 
-# -- spell math (R9 spec §4-§5) -------------------------------------------------
+# -- spell math (R9 spec §4-§6) -------------------------------------------------
+
+
+def active_blessed(game: Game, character_id: CharacterId) -> bool:
+    """True while ``character_id`` is a named ally of a held bless (R9 9b).
+
+    A character is blessed exactly while some caster in the game holds
+    concentration on bless and named them at cast time
+    (``Character.concentration_targets``). Because the named targets are
+    cleared by ``Character.end_concentration``, every break path (damage,
+    a new spell, incapacitation, death) expires the blessing with the
+    concentration — no separate cleanup exists to forget.
+    """
+    return any(
+        caster.concentrating_on == "bless"
+        and character_id in caster.concentration_targets
+        for caster in game.characters.values()
+    )
+
+
+def bless_d4_bonus(
+    game: Game, character_id: CharacterId, dice: DiceRoller
+) -> int:
+    """The bless rider's 1d4 for one roll, or 0 when not blessed (R9 9b).
+
+    The die is consumed only when the character is actually blessed, so a
+    non-blessed character's dice stream is untouched. The bonus rides
+    attack rolls and saving throws — callers must not add it to damage.
+    """
+    if not active_blessed(game, character_id):
+        return 0
+    return dice.roll(1, 4).total
 
 
 def spell_save_dc(ability_mod: int, proficiency: int) -> int:

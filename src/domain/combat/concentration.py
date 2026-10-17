@@ -23,6 +23,8 @@ from domain.events.events import (
 )
 from domain.rules.checks import CheckResolver
 from domain.rules.dice import DiceRoller
+from domain.rules.spells import bless_d4_bonus
+from domain.world.game import Game
 
 #: The closed reason set (R9 spec §6).
 BREAK_REASONS: frozenset[str] = frozenset({"damage", "new_spell", "incapacitated"})
@@ -46,6 +48,7 @@ def break_concentration(caster: Character, collector: EventCollector, reason: st
 
 
 def concentration_damage_save(
+    game: Game,
     caster: Character,
     collector: EventCollector,
     dice: DiceRoller,
@@ -54,12 +57,15 @@ def concentration_damage_save(
     """A concentrating caster's Constitution save after taking damage (SRD).
 
     DC is ``max(10, damage // 2)``; a failed save breaks concentration with
-    reason ``"damage"``. A caster holding nothing rolls nothing.
+    reason ``"damage"``. A caster holding nothing rolls nothing. A caster
+    an active bless names (R9 9b) adds a seeded 1d4 to the save.
     """
     if caster.concentrating_on is None:
         return
     dc = max(10, damage // 2)
     modifier = caster.ability_scores.modifier(AbilityType.CONSTITUTION)
+    # Bless (R9 9b): a blessed saver adds a seeded 1d4 to the roll.
+    modifier += bless_d4_bonus(game, caster.id, dice)
     collector.record(
         SavingThrowRequested(
             character_id=caster.id,

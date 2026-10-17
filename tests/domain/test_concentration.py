@@ -1,11 +1,17 @@
-"""R9 9b Task 9: concentration tracking and its deterministic break paths.
+"""R9 9b: concentration tracking (Task 9) and the bless buff (Task 10).
 
 Casting a ``concentration = true`` spell starts concentration (auto-ending a
 held one first, ``reason="new_spell"``); damage to the caster triggers a
 Constitution save against ``max(10, damage // 2)`` whose failure breaks
 concentration (``reason="damage"``); incapacitation or death breaks it
 (``reason="incapacitated"``). The hooks fire only when the caster actually
-holds a concentration spell. Seeded throughout; no LLM anywhere.
+holds a concentration spell.
+
+Task 10 adds the bless rider: the cast names a same-side ally on the
+proposal (``target_id``; the MVP names one ally); while the caster's
+concentration holds, that ally adds a seeded 1d4 to attack rolls and to
+saving throws -- never to damage -- and the bonus vanishes the moment
+concentration ends. Seeded throughout; no LLM anywhere.
 """
 
 from collections.abc import Sequence
@@ -13,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from domain.character.abilities import AbilityScores
+from domain.character.abilities import AbilityScores, AbilityType
 from domain.character.character import Character, CharacterClass, CharacterType
 from domain.character.vitals import HitPoints
 from domain.character.weapon import Weapon
@@ -21,9 +27,15 @@ from domain.combat.damage import apply_damage_and_drop
 from domain.combat.engine import CombatEngine
 from domain.common.ids import CampaignId, CharacterId, GameId
 from domain.events.collector import EventCollector
-from domain.rules.actions.base import AttackProposal, SpellCastProposal
+from domain.rules.actions.base import (
+    ActionType,
+    AttackProposal,
+    GenericActionProposal,
+    SpellCastProposal,
+)
 from domain.rules.conditions import ActiveCondition, ConditionType
 from domain.rules.dice import DiceRoller
+from domain.rules.spells import active_blessed
 from domain.world.game import Game
 from infrastructure.rules.loader import load_ruleset
 
@@ -43,31 +55,60 @@ def _events(collector: EventCollector, event_type: str) -> list[dict]:
     return _payloads(collector, event_type)
 
 
-def _wizard(hp: int = 10) -> Character:
-    """A level-3 wizard: DC 13, con modifier +1, slots (4, 2, 0, ...)."""
-    wizard = Character(
+def _cleric(hp: int = 10) -> Character:
+    """A level-3 cleric: DC 13 (WIS +3), con modifier +1, slots (4, 2, 0, ...)."""
+    cleric = Character(
         id=CharacterId.generate(),
-        name="Wex",
+        name="Cael",
         character_type=CharacterType.PLAYER_CHARACTER,
-        character_class=CharacterClass.WIZARD,
+        character_class=CharacterClass.CLERIC,
         level=3,
         ability_scores=AbilityScores(
-            strength=8,
-            dexterity=13,
+            strength=10,
+            dexterity=12,
             constitution=12,
-            intelligence=16,
-            wisdom=10,
+            intelligence=10,
+            wisdom=16,
             charisma=10,
         ),
-        armor_class=12,
+        armor_class=14,
         speed_ft=30,
         hit_points=HitPoints(current=hp, maximum=hp),
     )
-    wizard.prepare_spells(
-        cantrips=("fire_bolt", "sacred_flame"),
+    cleric.prepare_spells(
+        cantrips=("sacred_flame",),
         prepared=("hold_person", "bless"),
     )
-    return wizard
+    return cleric
+
+
+def _fighter() -> Character:
+    """A level-3 fighter: STR +2, proficiency +2 (attack bonus +4), AC 16."""
+    return Character(
+        id=CharacterId.generate(),
+        name="Brom",
+        character_type=CharacterType.PLAYER_CHARACTER,
+        character_class=CharacterClass.FIGHTER,
+        level=3,
+        ability_scores=AbilityScores(
+            strength=14,
+            dexterity=10,
+            constitution=12,
+            intelligence=10,
+            wisdom=10,
+            charisma=10,
+        ),
+        armor_class=16,
+        speed_ft=30,
+        hit_points=HitPoints(current=20, maximum=20),
+        equipped_weapon=Weapon(
+            weapon_id="longsword",
+            name="Longsword",
+            damage_die_count=1,
+            damage_die_size=8,
+            range_ft=5,
+        ),
+    )
 
 
 def _goblin() -> Character:
@@ -113,24 +154,43 @@ def _game(*members: Character) -> Game:
     return game
 
 
-def _seed_wizard_first() -> int:
-    """A seed whose initiative order seats the wizard before the goblin."""
+def _seed_cleric_first() -> int:
+    """A seed whose initiative order seats the cleric before the goblin."""
     for seed in range(100_000):
         roller = DiceRoller(seed=seed)
-        w, g = (roller.roll_d20().natural for _ in range(2))
-        if w + 1 > g + 2:
+        cleric, goblin = (roller.roll_d20().natural for _ in range(2))
+        if cleric + 1 > goblin + 2:
             return seed
-    raise AssertionError("no seed seats the wizard first")
+    raise AssertionError("no seed seats the cleric first")
 
 
-def _seed_wizard_then(*wanted: int) -> int:
-    """A seed seating the wizard first whose following d20s equal `wanted`."""
+def _rolls_match(roller: DiceRoller, pairs: Sequence[tuple[int, int]]) -> bool:
+    """Consume dice for each (die_size, value) pair, True when all match."""
+    for size, value in pairs:
+        if size == 20:
+            if roller.roll_d20().natural != value:
+                return False
+        else:
+            if roller.roll(1, size).total != value:
+                return False
+    return True
+
+
+def _seed_cleric_then(*pairs: tuple[int, int]) -> int:
+    """A seed seating the cleric first whose next dice match ``pairs``.
+
+    Each pair is (die_size, value): ``(20, n)`` pins a d20 natural and
+    ``(4, n)`` pins one of bless's d4s. Pairs are consumed in order after
+    the two initiative rolls.
+    """
     for seed in range(1_000_000):
         roller = DiceRoller(seed=seed)
-        w, g = (roller.roll_d20().natural for _ in range(2))
-        if w + 1 > g + 2 and [roller.roll_d20().natural for _ in wanted] == list(wanted):
+        cleric, goblin = (roller.roll_d20().natural for _ in range(2))
+        if not cleric + 1 > goblin + 2:
+            continue
+        if _rolls_match(roller, pairs):
             return seed
-    raise AssertionError("no seed seats the wizard then rolls the values")
+    raise AssertionError("no seed matches the pinned rolls")
 
 
 def _mirror_dice(seed: int) -> DiceRoller:
@@ -141,28 +201,93 @@ def _mirror_dice(seed: int) -> DiceRoller:
     return roller
 
 
+def _seed_trio_first() -> int:
+    """A seed seating the cleric before the fighter and the goblin."""
+    for seed in range(100_000):
+        roller = DiceRoller(seed=seed)
+        cleric, fighter, goblin = (roller.roll_d20().natural for _ in range(3))
+        if cleric + 1 > fighter and fighter > goblin + 2:
+            return seed
+    raise AssertionError("no seed seats the cleric first in the trio")
+
+
+def _seed_trio_then(d4: int, d20: int) -> int:
+    """A cleric-first trio whose next rolls are a d4 == ``d4``, then a d20."""
+    for seed in range(1_000_000):
+        roller = DiceRoller(seed=seed)
+        cleric, fighter, goblin = (roller.roll_d20().natural for _ in range(3))
+        if not (cleric + 1 > fighter and fighter > goblin + 2):
+            continue
+        if roller.roll(1, 4).total != d4:
+            continue
+        if roller.roll_d20().natural != d20:
+            continue
+        return seed
+    raise AssertionError("no seed matches the pinned d4/d20 pair")
+
+
+def _seed_trio_then_d20s(*wanted: int) -> int:
+    """A cleric-first trio whose next d20s equal ``wanted`` (no d4s first)."""
+    for seed in range(1_000_000):
+        roller = DiceRoller(seed=seed)
+        cleric, fighter, goblin = (roller.roll_d20().natural for _ in range(3))
+        if not (cleric + 1 > fighter and fighter > goblin + 2):
+            continue
+        if [roller.roll_d20().natural for _ in wanted] == list(wanted):
+            return seed
+    raise AssertionError("no seed matches the pinned d20s")
+
+
+def _mirror_trio_dice(seed: int) -> DiceRoller:
+    """A roller advanced past the trio's three initiative rolls."""
+    roller = DiceRoller(seed=seed)
+    for _ in range(3):
+        roller.roll_d20()
+    return roller
+
+
 def _conc_setup(ruleset, seed: int | None = None, hp: int = 10):
-    """Engine + started combat with the level-3 wizard seated first."""
-    wizard = _wizard(hp=hp)
+    """Engine + started combat with the level-3 cleric seated first."""
+    cleric = _cleric(hp=hp)
     goblin = _goblin()
-    game = _game(wizard, goblin)
-    dice = DiceRoller(seed=seed if seed is not None else _seed_wizard_first())
+    game = _game(cleric, goblin)
+    dice = DiceRoller(seed=seed if seed is not None else _seed_cleric_first())
     engine = CombatEngine(dice, ruleset=ruleset)
     collector = EventCollector(game_id=game.game_id)
     participants: Sequence[CharacterId] = (*game.party_ids, *game.enemy_ids)
     combat = engine.start(game, participants, collector)
-    assert combat.active_actor() == wizard.id
-    return engine, combat, collector, game, wizard, goblin
+    assert combat.active_actor() == cleric.id
+    return engine, combat, collector, game, cleric, goblin
 
 
-def _bless_proposal(wizard: Character) -> SpellCastProposal:
-    # Task 9's buff cast is targetless; Task 10 names bless's allies.
-    return SpellCastProposal(actor_id=wizard.id, spell_id="bless", slot_level=1)
+def _bless_setup(ruleset, seed: int | None = None):
+    """Cleric + fighter ally + goblin, with the cleric seated first."""
+    cleric = _cleric()
+    fighter = _fighter()
+    goblin = _goblin()
+    game = _game(cleric, fighter, goblin)
+    dice = DiceRoller(seed=seed if seed is not None else _seed_trio_first())
+    engine = CombatEngine(dice, ruleset=ruleset)
+    collector = EventCollector(game_id=game.game_id)
+    participants: Sequence[CharacterId] = (*game.party_ids, *game.enemy_ids)
+    combat = engine.start(game, participants, collector)
+    assert combat.active_actor() == cleric.id
+    return engine, combat, collector, game, cleric, fighter, goblin
 
 
-def _hold_proposal(wizard: Character, goblin: Character) -> SpellCastProposal:
+def _bless_proposal(caster: Character, target: Character) -> SpellCastProposal:
+    # Task 10: the caster names the blessed ally on the proposal (MVP: one).
     return SpellCastProposal(
-        actor_id=wizard.id,
+        actor_id=caster.id,
+        spell_id="bless",
+        target_id=target.id,
+        slot_level=1,
+    )
+
+
+def _hold_proposal(caster: Character, goblin: Character) -> SpellCastProposal:
+    return SpellCastProposal(
+        actor_id=caster.id,
         spell_id="hold_person",
         target_id=goblin.id,
         slot_level=2,
@@ -179,43 +304,53 @@ def test_bless_row_loads_as_a_concentration_buff(ruleset):
     assert spell.level == 1
     assert spell.casting_time == "action"
     assert spell.range_ft == 30
-    assert set(spell.classes) == {"cleric", "wizard"}
+    assert spell.duration_rounds == 10  # 1 minute (SRD)
+    # SRD 5.2 bless is cleric/paladin; paladin is not a supported class.
+    assert set(spell.classes) == {"cleric"}
 
 
 # -- starting concentration --------------------------------------------------------
 
 
-def test_casting_concentration_spell_starts_concentration(ruleset):
-    engine, combat, collector, game, wizard, goblin = _conc_setup(ruleset)
+def test_casting_bless_names_the_blessed_ally(ruleset):
+    # The buff cast names its ally: SpellCast carries the target, the buff
+    # marker lands on the blessed ally (not the caster), and the helper
+    # answers accordingly.
+    engine, combat, collector, game, cleric, fighter, goblin = _bless_setup(ruleset)
 
-    result = engine.resolve(game, combat, _bless_proposal(wizard), collector)
+    result = engine.resolve(game, combat, _bless_proposal(cleric, fighter), collector)
 
     assert result.valid
-    started = _events(collector, "concentration_started")
-    assert len(started) == 1
-    assert started[0]["character_id"] == str(wizard.id)
-    assert started[0]["spell_id"] == "bless"
-    assert wizard.concentrating_on == "bless"
+    casts = _events(collector, "spell_cast")
+    assert casts[-1]["target_ids"] == [str(fighter.id)]
     effects = _events(collector, "spell_effect_applied")
-    assert effects[-1]["kind"] == "buff"
-    assert effects[-1]["character_id"] == str(wizard.id)
-    assert effects[-1]["spell_id"] == "bless"
+    assert effects[-1] == {
+        "character_id": str(fighter.id),
+        "spell_id": "bless",
+        "kind": "buff",
+    }
+    started = _events(collector, "concentration_started")
+    assert started == [{"character_id": str(cleric.id), "spell_id": "bless"}]
+    assert cleric.concentrating_on == "bless"
+    assert active_blessed(game, fighter.id) is True
+    assert active_blessed(game, cleric.id) is False
+    assert active_blessed(game, goblin.id) is False
     spent = _events(collector, "slot_spent")
-    assert spent == [{"character_id": str(wizard.id), "level": 1, "remaining": 3}]
+    assert spent == [{"character_id": str(cleric.id), "level": 1, "remaining": 3}]
 
 
 def test_casting_second_concentration_ends_first(ruleset):
     # The hold_person save fails (5 - 1 = 4 < DC 13) so the condition lands;
-    # the wizard then recasts a concentration spell on their next turn.
-    seed = _seed_wizard_then(5)
-    engine, combat, collector, game, wizard, goblin = _conc_setup(ruleset, seed)
-    engine.resolve(game, combat, _hold_proposal(wizard, goblin), collector)
-    assert wizard.concentrating_on == "hold_person"
-    engine.advance_turn(game, combat, collector)  # the wizard's turn ends
+    # the cleric then recasts a concentration spell on their next turn.
+    seed = _seed_cleric_then((20, 5))
+    engine, combat, collector, game, cleric, goblin = _conc_setup(ruleset, seed)
+    engine.resolve(game, combat, _hold_proposal(cleric, goblin), collector)
+    assert cleric.concentrating_on == "hold_person"
+    engine.advance_turn(game, combat, collector)  # the cleric's turn ends
     engine.advance_turn(game, combat, collector)  # the goblin's turn ends
-    assert combat.active_actor() == wizard.id
+    assert combat.active_actor() == cleric.id
 
-    engine.resolve(game, combat, _bless_proposal(wizard), collector)
+    engine.resolve(game, combat, _bless_proposal(cleric, cleric), collector)
 
     events = collector.events
     assert events[-2].event_type == "concentration_broken"
@@ -223,9 +358,168 @@ def test_casting_second_concentration_ends_first(ruleset):
     assert events[-2].payload["reason"] == "new_spell"
     assert events[-1].event_type == "concentration_started"
     assert events[-1].payload["spell_id"] == "bless"
-    assert wizard.concentrating_on == "bless"
+    assert cleric.concentrating_on == "bless"
     broken = _events(collector, "concentration_broken")
     assert len(broken) == 1
+
+
+# -- the bless rider: attacks ------------------------------------------------------
+
+
+def test_bless_adds_d4_to_attack_total(ruleset):
+    # The blessed fighter's attack rolls the bless d4 first (3), then the
+    # d20 (14): total = 14 + 4 (attack bonus) + 3 = 21, a hit on AC 13.
+    seed = _seed_trio_then(3, 14)
+    engine, combat, collector, game, cleric, fighter, goblin = _bless_setup(
+        ruleset, seed
+    )
+    engine.resolve(game, combat, _bless_proposal(cleric, fighter), collector)
+    engine.advance_turn(game, combat, collector)  # the fighter's turn next
+    assert combat.active_actor() == fighter.id
+
+    engine.resolve(
+        game,
+        combat,
+        AttackProposal(actor_id=fighter.id, target_id=goblin.id),
+        collector,
+    )
+
+    mirror = _mirror_trio_dice(seed)
+    d4 = mirror.roll(1, 4).total
+    attack = mirror.roll_d20().natural
+    attacks = _events(collector, "attack_resolved")
+    assert attacks[-1]["attacker_id"] == str(fighter.id)
+    assert attacks[-1]["roll"] == attack
+    assert attacks[-1]["attack_bonus"] == 4 + d4
+    assert attacks[-1]["total"] == attack + 4 + d4
+    assert attacks[-1]["hit"] is True
+    assert attacks[-1]["critical"] is False
+
+
+def test_bless_does_not_touch_damage(ruleset):
+    # The d4 rides the attack total only: the damage is exactly the
+    # longsword's 1d8 + 2 (no extra die, no +d4), pinned by the mirror
+    # roller at the blessed run's own stream position.
+    seed = _seed_trio_then(3, 14)
+    engine, combat, collector, game, cleric, fighter, goblin = _bless_setup(
+        ruleset, seed
+    )
+    engine.resolve(game, combat, _bless_proposal(cleric, fighter), collector)
+    engine.advance_turn(game, combat, collector)  # the fighter's turn next
+    assert combat.active_actor() == fighter.id
+
+    engine.resolve(
+        game,
+        combat,
+        AttackProposal(actor_id=fighter.id, target_id=goblin.id),
+        collector,
+    )
+
+    mirror = _mirror_trio_dice(seed)
+    mirror.roll(1, 4)  # the bless d4
+    mirror.roll_d20()  # the attack roll
+    expected = mirror.roll(1, 8).total + 2
+    damage = _events(collector, "damage_applied")
+    assert damage[-1]["character_id"] == str(goblin.id)
+    assert damage[-1]["amount"] == expected
+
+
+def test_bless_ends_when_concentration_breaks(ruleset):
+    # Damage to the cleric breaks the bless (failed con save: 4 + 1 = 5 <
+    # DC 10); the fighter's next attack rolls no d4. The save runs on the
+    # mirror roller (the engine's stream is untouched by it), so the
+    # attack draws the same stream value the pinned save rolled.
+    seed = _seed_trio_then_d20s(4)
+    engine, combat, collector, game, cleric, fighter, goblin = _bless_setup(
+        ruleset, seed
+    )
+    engine.resolve(game, combat, _bless_proposal(cleric, fighter), collector)
+    assert active_blessed(game, fighter.id) is True
+    mirror = _mirror_trio_dice(seed)
+    apply_damage_and_drop(game, combat, collector, cleric, 8, dice=mirror)
+    assert cleric.concentrating_on is None
+    assert active_blessed(game, fighter.id) is False
+    engine.advance_turn(game, combat, collector)  # the fighter's turn next
+    assert combat.active_actor() == fighter.id
+
+    engine.resolve(
+        game,
+        combat,
+        AttackProposal(actor_id=fighter.id, target_id=goblin.id),
+        collector,
+    )
+
+    save_natural = _events(collector, "saving_throw_resolved")[-1]["roll"]
+    attacks = _events(collector, "attack_resolved")
+    assert attacks[-1]["attack_bonus"] == 4  # no bless d4
+    assert attacks[-1]["roll"] == save_natural
+    assert attacks[-1]["total"] == save_natural + 4
+
+
+# -- the bless rider: saving throws --------------------------------------------------
+
+
+def test_bless_adds_d4_to_saving_throw_total(ruleset):
+    # The blessed fighter's save rolls the bless d4 (2) then the d20 (11):
+    # modifier = d4 (dex +0), total = 11 + 2 = 13 >= DC 13.
+    seed = _seed_trio_then(2, 11)
+    engine, combat, collector, game, cleric, fighter, goblin = _bless_setup(
+        ruleset, seed
+    )
+    engine.resolve(game, combat, _bless_proposal(cleric, fighter), collector)
+    engine.advance_turn(game, combat, collector)  # the fighter's turn next
+    assert combat.active_actor() == fighter.id
+
+    engine.resolve(
+        game,
+        combat,
+        GenericActionProposal(
+            actor_id=fighter.id,
+            action_type=ActionType.SAVING_THROW,
+            ability=AbilityType.DEXTERITY,
+            dc=13,
+        ),
+        collector,
+    )
+
+    mirror = _mirror_trio_dice(seed)
+    d4 = mirror.roll(1, 4).total
+    saves = _events(collector, "saving_throw_resolved")
+    assert saves[-1]["character_id"] == str(fighter.id)
+    assert saves[-1]["modifier"] == d4  # dex +0, so the d4 is the whole bonus
+    assert saves[-1]["roll"] == 11
+    assert saves[-1]["total"] == 11 + d4
+    assert saves[-1]["success"] is True
+
+
+# -- bless targeting ------------------------------------------------------------------
+
+
+def test_bless_rejects_a_targetless_cast(ruleset):
+    engine, combat, collector, game, cleric, fighter, goblin = _bless_setup(ruleset)
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(actor_id=cleric.id, spell_id="bless", slot_level=1),
+        collector,
+    )
+
+    assert result.valid is False
+    assert result.error_code == "invalid_target"
+    assert cleric.concentrating_on is None
+    assert cleric.spell_slots_used[0] == 0  # no slot spent on a rejected cast
+
+
+def test_bless_rejects_an_enemy_target(ruleset):
+    engine, combat, collector, game, cleric, fighter, goblin = _bless_setup(ruleset)
+
+    result = engine.resolve(game, combat, _bless_proposal(cleric, goblin), collector)
+
+    assert result.valid is False
+    assert result.error_code == "invalid_target"
+    assert cleric.concentrating_on is None
+    assert active_blessed(game, goblin.id) is False
 
 
 # -- damage save -------------------------------------------------------------------
@@ -233,20 +527,22 @@ def test_casting_second_concentration_ends_first(ruleset):
 
 def test_damage_save_dc_is_max_of_ten_and_half(ruleset):
     # Two successful con saves: the first vs DC 10 (8 // 2, floored at 10),
-    # the second vs DC 15 (30 // 2). Concentration holds through both.
-    seed = _seed_wizard_then(9, 14)  # 9 + 1 = 10 >= 10; 14 + 1 = 15 >= 15
-    engine, combat, collector, game, wizard, goblin = _conc_setup(
+    # the second vs DC 15 (30 // 2). The cleric blesses themself here (the
+    # only same-side target in the pair), so each save rolls its bless d4
+    # before the d20. Concentration holds through both.
+    seed = _seed_cleric_then((4, 1), (20, 10), (4, 2), (20, 13))
+    engine, combat, collector, game, cleric, goblin = _conc_setup(
         ruleset,
         seed,
         hp=40,  # survives both hits without dropping
     )
-    engine.resolve(game, combat, _bless_proposal(wizard), collector)
+    engine.resolve(game, combat, _bless_proposal(cleric, cleric), collector)
     mirror = _mirror_dice(seed)
 
-    apply_damage_and_drop(game, combat, collector, wizard, 8, dice=mirror)
-    assert wizard.concentrating_on == "bless"
-    apply_damage_and_drop(game, combat, collector, wizard, 30, dice=mirror)
-    assert wizard.concentrating_on == "bless"
+    apply_damage_and_drop(game, combat, collector, cleric, 8, dice=mirror)
+    assert cleric.concentrating_on == "bless"
+    apply_damage_and_drop(game, combat, collector, cleric, 30, dice=mirror)
+    assert cleric.concentrating_on == "bless"
 
     saves = _events(collector, "saving_throw_resolved")
     assert [(s["dc"], s["success"]) for s in saves] == [(10, True), (15, True)]
@@ -254,30 +550,31 @@ def test_damage_save_dc_is_max_of_ten_and_half(ruleset):
 
 
 def test_failed_save_breaks_concentration(ruleset):
-    # The con save fails: 4 + 1 = 5 < DC 10.
-    seed = _seed_wizard_then(4)
-    engine, combat, collector, game, wizard, goblin = _conc_setup(ruleset, seed)
-    engine.resolve(game, combat, _bless_proposal(wizard), collector)
+    # The con save fails: the bless d4 (1) + 4 + 1 = 6 < DC 10.
+    seed = _seed_cleric_then((4, 1), (20, 4))
+    engine, combat, collector, game, cleric, goblin = _conc_setup(ruleset, seed)
+    engine.resolve(game, combat, _bless_proposal(cleric, cleric), collector)
     mirror = _mirror_dice(seed)
 
-    apply_damage_and_drop(game, combat, collector, wizard, 8, dice=mirror)
+    apply_damage_and_drop(game, combat, collector, cleric, 8, dice=mirror)
 
     broken = _events(collector, "concentration_broken")
     assert len(broken) == 1
-    assert broken[0]["character_id"] == str(wizard.id)
+    assert broken[0]["character_id"] == str(cleric.id)
     assert broken[0]["spell_id"] == "bless"
     assert broken[0]["reason"] == "damage"
-    assert wizard.concentrating_on is None
+    assert cleric.concentrating_on is None
+    assert active_blessed(game, cleric.id) is False
     saves = _events(collector, "saving_throw_resolved")
     assert saves[-1]["dc"] == 10 and saves[-1]["success"] is False
 
 
 def test_damage_to_a_non_concentrating_caster_rolls_no_save(ruleset):
-    seed = _seed_wizard_then(4)
-    engine, combat, collector, game, wizard, goblin = _conc_setup(ruleset, seed)
+    seed = _seed_cleric_then((20, 4))
+    engine, combat, collector, game, cleric, goblin = _conc_setup(ruleset, seed)
     mirror = _mirror_dice(seed)
 
-    apply_damage_and_drop(game, combat, collector, wizard, 8, dice=mirror)
+    apply_damage_and_drop(game, combat, collector, cleric, 8, dice=mirror)
 
     assert _events(collector, "saving_throw_requested") == []
     assert _events(collector, "saving_throw_resolved") == []
@@ -286,46 +583,44 @@ def test_damage_to_a_non_concentrating_caster_rolls_no_save(ruleset):
 
 
 def test_goblin_attack_runs_the_concentration_save_on_the_engine_path(ruleset):
-    # An engine-path proof: the goblin's scimitar hits the concentrating
-    # wizard on its turn and the failed con save breaks the bless.
+    # An engine-path proof: the goblin's scimitar hits the self-blessed
+    # cleric on its turn and the failed con save (d4 + d20) breaks the bless.
     seed = _seed_goblin_hit_breaks_bless()
-    engine, combat, collector, game, wizard, goblin = _conc_setup(ruleset, seed)
-    engine.resolve(game, combat, _bless_proposal(wizard), collector)
-    engine.advance_turn(game, combat, collector)  # the wizard's turn ends
+    engine, combat, collector, game, cleric, goblin = _conc_setup(ruleset, seed)
+    engine.resolve(game, combat, _bless_proposal(cleric, cleric), collector)
+    engine.advance_turn(game, combat, collector)  # the cleric's turn ends
     assert combat.active_actor() == goblin.id
 
     engine.resolve(
         game,
         combat,
-        AttackProposal(actor_id=goblin.id, target_id=wizard.id),
+        AttackProposal(actor_id=goblin.id, target_id=cleric.id),
         collector,
     )
 
-    assert wizard.hit_points.current < wizard.hit_points.maximum
-    assert wizard.concentrating_on is None
+    assert cleric.hit_points.current < cleric.hit_points.maximum
+    assert cleric.concentrating_on is None
     broken = _events(collector, "concentration_broken")
     assert broken[-1]["reason"] == "damage"
     assert broken[-1]["spell_id"] == "bless"
 
 
 def _seed_goblin_hit_breaks_bless() -> int:
-    """Wizard first in initiative; the goblin hits, deals < 10 damage, and the
-    wizard's con save (DC max(10, damage // 2)) fails."""
+    """Cleric first in initiative; the goblin hits the cleric (AC 14), deals
+    < 10 damage (DC stays 10), and the blessed con save (d4 + d20) fails."""
     for seed in range(1_000_000):
         roller = DiceRoller(seed=seed)
-        w, g = (roller.roll_d20().natural for _ in range(2))
-        if not w + 1 > g + 2:
+        cleric, goblin = (roller.roll_d20().natural for _ in range(2))
+        if not cleric + 1 > goblin + 2:
             continue
         attack = roller.roll_d20().natural
-        if attack + 2 < 12:  # goblin attack vs the wizard's AC 12
+        if not 12 <= attack <= 19:  # hits AC 14 without critting
             continue
-        damage = roller.roll(1, 6).total + 2
-        if damage >= 10:  # the wizard must stay standing
-            continue
+        roller.roll(1, 6)  # the scimitar's damage die (1d6 + 2 <= 8)
+        d4 = roller.roll(1, 4).total
         save = roller.roll_d20().natural
-        if save + 1 >= max(10, damage // 2):
-            continue
-        return seed
+        if save + 1 + d4 < 10:  # the blessed save fails
+            return seed
     raise AssertionError("no seed matched the goblin-hit pattern")
 
 
@@ -333,15 +628,15 @@ def _seed_goblin_hit_breaks_bless() -> int:
 
 
 def test_incapacitation_breaks_concentration(ruleset):
-    engine, combat, collector, game, wizard, goblin = _conc_setup(ruleset)
-    engine.resolve(game, combat, _bless_proposal(wizard), collector)
-    assert wizard.concentrating_on == "bless"
+    engine, combat, collector, game, cleric, goblin = _conc_setup(ruleset)
+    engine.resolve(game, combat, _bless_proposal(cleric, cleric), collector)
+    assert cleric.concentrating_on == "bless"
 
     result = engine.apply_condition(
         game,
         combat,
         collector,
-        wizard.id,
+        cleric.id,
         ActiveCondition(type=ConditionType.STUNNED),
     )
 
@@ -350,22 +645,24 @@ def test_incapacitation_breaks_concentration(ruleset):
     assert len(broken) == 1
     assert broken[0]["spell_id"] == "bless"
     assert broken[0]["reason"] == "incapacitated"
-    assert wizard.concentrating_on is None
+    assert cleric.concentrating_on is None
+    assert active_blessed(game, cleric.id) is False
 
 
 def test_death_breaks_concentration(ruleset):
-    # Massive damage (30 >= hp 20) kills the wizard outright; the con save
-    # succeeds first (14 + 1 = 15 >= DC 15), so death is the break reason.
-    seed = _seed_wizard_then(14)
-    engine, combat, collector, game, wizard, goblin = _conc_setup(ruleset, seed, hp=20)
-    engine.resolve(game, combat, _bless_proposal(wizard), collector)
+    # Massive damage (30 >= hp 20) kills the cleric outright; the con save
+    # succeeds first (bless d4 2 + 12 + 1 = 15 >= DC 15), so death is the
+    # break reason.
+    seed = _seed_cleric_then((4, 2), (20, 12))
+    engine, combat, collector, game, cleric, goblin = _conc_setup(ruleset, seed, hp=20)
+    engine.resolve(game, combat, _bless_proposal(cleric, cleric), collector)
     mirror = _mirror_dice(seed)
 
-    apply_damage_and_drop(game, combat, collector, wizard, 30, dice=mirror)
+    apply_damage_and_drop(game, combat, collector, cleric, 30, dice=mirror)
 
-    assert wizard.is_dead()
+    assert cleric.is_dead()
     broken = _events(collector, "concentration_broken")
     assert len(broken) == 1
     assert broken[0]["reason"] == "incapacitated"
     assert broken[0]["spell_id"] == "bless"
-    assert wizard.concentrating_on is None
+    assert cleric.concentrating_on is None

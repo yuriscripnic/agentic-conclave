@@ -27,6 +27,7 @@ from domain.rules.conditions_sight import fear_source_in_sight
 from domain.rules.dice import DiceRoller, RollMode
 from domain.rules.progression import proficiency_bonus
 from domain.rules.skills import SKILL_ABILITY, SKILL_TAGS, SkillType
+from domain.rules.spells import bless_d4_bonus
 from domain.world.game import Game
 
 
@@ -51,6 +52,9 @@ class _CheckResolverBase:
 
     def __init__(self, dice: DiceRoller) -> None:
         self._checks = CheckResolver(dice)
+        # The raw roller, for riders that consume their own die before a
+        # check (R9 9b's bless d4).
+        self._dice = dice
 
     def _check_mode(self, game: Game, combat: Combat, actor) -> RollMode:
         """The actor's conditions' effect on their ability checks.
@@ -196,6 +200,8 @@ class SavingThrowResolver(_CheckResolverBase):
             SavingThrowRequested(character_id=actor.id, ability=ability, dc=dc)
         )
         modifier = actor.ability_scores.modifier(ability)
+        # Bless (R9 9b): a blessed saver adds a seeded 1d4 to the roll.
+        modifier += bless_d4_bonus(game, actor.id, self._dice)
         # Auto-fail saves (e.g. paralyzed dex/str) still roll: the event
         # keeps its int fields, but success is forced False regardless of
         # the total (R4 spec Review Focus 2).

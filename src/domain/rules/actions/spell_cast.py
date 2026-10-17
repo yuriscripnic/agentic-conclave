@@ -7,12 +7,15 @@ condition through the shared R4 application rule (``domain.combat.conditions``
 ), carrying the spell's save ability and DC so the engine's end-of-turn
 recovery machinery rolls the repeat saves, plus the duration cap from
 ``duration_rounds``. A successful save applies nothing. The 9b ``buff``
-effect is also dispatched: a concentration buff records
-``SpellEffectApplied(kind="buff")`` and starts concentration, but carries no
-mechanical rider of its own (Task 10 wires bless's d4 into attack.py and
-checks.py). The heal/utility effects are 9c: until then a spell carrying one
-of those effects reaching this resolver is a data-programming defect and
-raises the ``ValidationError`` guard.
+effect is also dispatched: the cast names a living ally of the caster on
+the proposal (SRD bless names up to three; the MVP carries one), records
+``SpellEffectApplied(kind="buff")`` on that ally and starts concentration
+naming them — the mechanical rider (a seeded 1d4 on the ally's attack
+rolls and saving throws while concentration holds) is applied per roll by
+``domain.rules.spells.bless_d4_bonus``, consulted from attack.py and the
+saving_throw call sites. The heal/utility effects are 9c: until then a
+spell carrying one of those effects reaching this resolver is a
+data-programming defect and raises the ``ValidationError`` guard.
 
 Every ``concentration = true`` cast ends a held concentration first
 (``ConcentrationBroken(reason="new_spell")``) and then starts the new one
@@ -67,6 +70,7 @@ from domain.rules.errors import UnknownRuleEntry
 from domain.rules.progression import proficiency_bonus
 from domain.rules.spells import (
     SpellData,
+    bless_d4_bonus,
     slot_totals,
     spell_attack_bonus,
     spell_damage_dice,
@@ -218,13 +222,15 @@ class SpellCastResolver:
             return self._aoe_geometry_check(game, combat, spell, proposal)
         if spell.range_ft == 0:
             return None  # self-cast: no target square to reach
-        if spell.effect == "buff":
-            # A concentration buff cast is targetless in Task 9; Task 10
-            # names bless's allies on the proposal and adds their checks.
-            return None
         if proposal.target_id is None:
             return ValidationResult.reject("the spell needs a target", "invalid_target")
-        identity = self._identity_check(game, combat, proposal)
+        if spell.effect == "buff":
+            # A buff names an ally of the caster (Task 10): the blessed
+            # ally is validated as a same-side, living target instead of
+            # the enemy-facing identity check.
+            identity = self._bless_target_check(game, proposal)
+        else:
+            identity = self._identity_check(game, combat, proposal)
         if identity is not None:
             return identity
         if spell.effect == "save_condition":
@@ -261,6 +267,27 @@ class SpellCastResolver:
             is CoverLevel.TOTAL
         ):
             return ValidationResult.reject("target has total cover", "invalid_target")
+        return None
+
+    def _bless_target_check(
+        self, game: Game, proposal: SpellCastProposal
+    ) -> ValidationResult | None:
+        """A buff names a living ally of the caster (R9 9b Task 10).
+
+        SRD bless targets creatures of the caster's choice — the caster's
+        own side, themself included. The enemy-facing identity check is
+        inverted here: the blessed ally must be on the caster's side,
+        alive, and not down (a downed creature cannot benefit; the same
+        pre-slot rule the ``save_condition`` path applies). Range and line
+        of sight are checked by the shared board block that follows.
+        """
+        target = game.characters.get(proposal.target_id)
+        if target is None or target.is_defeated():
+            return ValidationResult.reject("invalid target", "invalid_target")
+        if game.side_of(target.id) != game.side_of(proposal.actor_id):
+            return ValidationResult.reject(
+                "cannot bless a member of the other side", "invalid_target"
+            )
         return None
 
     # -- resolution -----------------------------------------------------------------
@@ -326,7 +353,7 @@ class SpellCastResolver:
         elif spell.effect == "save_condition":
             self._save_condition(game, combat, collector, actor, target, spell)
         elif spell.effect == "buff":
-            self._buff(collector, actor, spell)
+            self._buff(collector, actor, target, spell)
         elif spell.effect == "aoe_save_damage":
             self._aoe_save_damage(
                 game, combat, collector, actor, spell, proposal, squares or ()
@@ -337,35 +364,48 @@ class SpellCastResolver:
             # data-programming defect guard.
             raise ValidationError(f"spell effect {spell.effect!r} has no resolver")
         if spell.concentration:
-            self._start_concentration(actor, collector, spell.spell_id)
+            targets_for_concentration = (
+                tuple(targets) if spell.effect == "buff" else ()
+            )
+            self._start_concentration(
+                actor, collector, spell.spell_id, targets_for_concentration
+            )
         return result
 
     def _start_concentration(
-        self, actor, collector: EventCollector, spell_id: str
+        self, actor, collector: EventCollector, spell_id: str, targets=()
     ) -> None:
         """Cast-time concentration (R9 spec §5): a held spell ends first.
 
         The SRD auto-end rule: casting a second concentration spell ends the
         first — ``break_concentration`` records
         ``ConcentrationBroken(reason="new_spell")`` when one is held and
-        records nothing otherwise — then the new spell starts.
+        records nothing otherwise — then the new spell starts. A buff cast
+        names its blessed allies on the held concentration (Task 10); other
+        concentration spells name none (their target is a victim, not a
+        beneficiary).
         """
         break_concentration(actor, collector, "new_spell")
-        actor.start_concentration(spell_id)
+        actor.start_concentration(spell_id, targets)
         collector.record(
             ConcentrationStarted(character_id=actor.id, spell_id=spell_id)
         )
 
-    def _buff(self, collector: EventCollector, actor, spell: SpellData) -> None:
-        """Record the buff effect (Task 9); Task 10 adds the d4 rider.
+    def _buff(
+        self, collector: EventCollector, actor, target, spell: SpellData
+    ) -> None:
+        """Record the buff marker on the blessed ally (R9 9b Task 10).
 
-        No mechanical rider here — the effect is a marker event only, and
-        the concentration state this cast starts is what Task 10's
-        attack.py/checks.py consult.
+        The mechanical rider is not applied here: while the concentration
+        this cast starts holds, the ally's attack rolls and saving throws
+        add a seeded 1d4 via ``spells.bless_d4_bonus`` (consulted per roll
+        by attack.py and the saving_throw call sites), so the bonus expires
+        with the concentration through every break path. The d4 never adds
+        to damage.
         """
         collector.record(
             SpellEffectApplied(
-                character_id=actor.id,
+                character_id=target.id,
                 spell_id=spell.spell_id,
                 kind="buff",
             )
@@ -386,11 +426,10 @@ class SpellCastResolver:
     ) -> tuple[CharacterId, ...]:
         """The cast's target ids (R9 9a: at most one).
 
-        A buff cast is targetless in Task 9 (Task 10 names allies), so its
-        ``SpellCast`` records no targets yet.
+        A buff's target is the blessed ally (Task 10): the proposal names
+        one ally for the MVP (SRD bless names up to three; the resolver's
+        single-target dispatch carries one today).
         """
-        if spell.effect == "buff":
-            return ()
         if spell.range_ft == 0 or proposal.target_id is None:
             return ()
         return (proposal.target_id,)
@@ -524,7 +563,11 @@ class SpellCastResolver:
         """One creature's save against the spell and its damage branch."""
         ability = _SAVE_ABILITY[spell.save_ability]
         check = self._checks.saving_throw(
-            modifier=target.ability_scores.modifier(ability),
+            modifier=(
+                target.ability_scores.modifier(ability)
+                # Bless (R9 9b): a blessed saver adds a seeded 1d4.
+                + bless_d4_bonus(game, target.id, self._dice)
+            ),
             dc=self._dc(actor),
         )
         collector.record(
@@ -568,7 +611,11 @@ class SpellCastResolver:
         ability = _SAVE_ABILITY[spell.save_ability]
         dc = self._dc(actor)
         check = self._checks.saving_throw(
-            modifier=target.ability_scores.modifier(ability),
+            modifier=(
+                target.ability_scores.modifier(ability)
+                # Bless (R9 9b): a blessed saver adds a seeded 1d4.
+                + bless_d4_bonus(game, target.id, self._dice)
+            ),
             dc=dc,
         )
         collector.record(

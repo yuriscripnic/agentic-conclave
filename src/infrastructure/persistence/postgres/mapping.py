@@ -150,6 +150,9 @@ def _character_document(character: Character) -> dict[str, object]:
         "prepared_spells": sorted(character.prepared_spells),
         "spell_slots_used": list(character.spell_slots_used),
         "concentrating_on": character.concentrating_on,
+        "concentration_targets": [
+            str(target_id) for target_id in character.concentration_targets
+        ],
         "inventory": _inventory_document(character.inventory),
         "equipped_weapon": (
             None if character.equipped_weapon is None
@@ -428,6 +431,20 @@ def _concentrating_on_from(document: Mapping[str, object]) -> str | None:
     return spell_id
 
 
+def _concentration_targets_from(
+    document: Mapping[str, object],
+) -> tuple[CharacterId, ...]:
+    """Optional key: legacy documents (pre-R9 9b) hold no named targets."""
+    raw = document.get("concentration_targets")
+    if raw is None:
+        return ()
+    values = _require_list(raw, "character.concentration_targets")
+    return tuple(
+        CharacterId(_as_id(value, "character.concentration_targets[]"))
+        for value in values
+    )
+
+
 def _character_from(document: Mapping[str, object]) -> Character:
     class_value = _require(document, "character_class")
     try:
@@ -492,6 +509,7 @@ def _character_from(document: Mapping[str, object]) -> Character:
         prepared_spells=_prepared_spells_from(document),
         spell_slots_used=_spell_slots_used_from(document),
         concentrating_on=_concentrating_on_from(document),
+        concentration_targets=_concentration_targets_from(document),
         equipped_armor=(
             None if armor_value is None
             else _item_from(

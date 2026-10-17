@@ -29,6 +29,7 @@ from domain.rules.conditions_sight import fear_source_in_sight
 from domain.rules.defense import effective_ac
 from domain.rules.dice import DiceRoller, RollMode
 from domain.rules.progression import proficiency_bonus
+from domain.rules.spells import bless_d4_bonus
 from domain.space.board import CoverLevel
 from domain.space.geometry import cover_between, distance_ft, line_of_sight
 from domain.world.game import Game
@@ -299,11 +300,16 @@ class AttackResolver:
         consume_action: bool,
     ) -> None:
         """One attack roll plus its damage and drop/death paths."""
+        recorded_bonus = attack_bonus
         if self._auto_crit(combat, actor, target, weapon):
             # No d20 is consumed: the auto-crit is deterministic (R4 spec).
             natural, total, hit, is_critical = 0, 0, True, True
         else:
-            roll = self._checks.attack_roll(attack_bonus, target_ac, mode=mode)
+            # Bless (R9 9b): a blessed attacker adds a seeded 1d4 to the
+            # attack roll — never to the damage below. The die is consumed
+            # before the d20 and rides the recorded attack bonus.
+            recorded_bonus = attack_bonus + bless_d4_bonus(game, actor.id, self._dice)
+            roll = self._checks.attack_roll(recorded_bonus, target_ac, mode=mode)
             natural = roll.roll
             total = roll.total
             hit = roll.hit
@@ -313,7 +319,7 @@ class AttackResolver:
                 attacker_id=actor.id,
                 target_id=target.id,
                 roll=natural,
-                attack_bonus=attack_bonus,
+                attack_bonus=recorded_bonus,
                 total=total,
                 target_ac=target_ac,
                 hit=hit,
