@@ -11,7 +11,7 @@ from ai.models.errors import ModelError
 from ai.models.profiles import ModelProfileCatalog
 from ai.models.types import LLMInvocation
 from application.agents.character_agent import (
-    ATTACK_DECISION_SCHEMA,
+    DECISION_SCHEMA,
     AgentDecision,
     CharacterAgent,
     InvalidAgentDecisionError,
@@ -30,6 +30,11 @@ from application.telemetry import TelemetrySink, new_correlation_id, stamp_invoc
 from application.views import TurnReport
 from domain.common.errors import PersistenceError
 from domain.common.ids import CharacterId, GameId
+from domain.rules.actions import (
+    AttackProposal,
+    MoveProposal,
+    SpellCastProposal,
+)
 
 _PARTY_CHATTER_LIMIT = 8
 
@@ -123,7 +128,7 @@ class AgentTurnService:
                         party_messages=self._board.recent(_PARTY_CHATTER_LIMIT),
                         memories=memories,
                     ),
-                    schema=ATTACK_DECISION_SCHEMA,
+                    schema=DECISION_SCHEMA,
                 )
                 invocations.append(response.invocation)
                 decision = agent.map_decision(response.data, perception)
@@ -188,14 +193,45 @@ class AgentTurnService:
     def _submit(
         self, game_id: GameId, actor_id: CharacterId, decision: AgentDecision
     ) -> TurnReport:
-        return self._game_service.submit_action(
-            SubmitActionCommand(
+        """One decision, one submit path (Review Focus 2): every proposal type
+        flows through submit_action, where the rules engine is the authority."""
+        proposal = decision.proposal
+        if isinstance(proposal, AttackProposal):
+            command = SubmitActionCommand(
                 game_id=game_id,
                 actor_id=actor_id,
                 action_type="attack",
-                target_id=decision.proposal.target_id,
+                target_id=proposal.target_id,
             )
-        )
+        elif isinstance(proposal, MoveProposal):
+            command = SubmitActionCommand(
+                game_id=game_id,
+                actor_id=actor_id,
+                action_type="move",
+                square=(proposal.square.x, proposal.square.y),
+            )
+        elif isinstance(proposal, SpellCastProposal):
+            command = SubmitActionCommand(
+                game_id=game_id,
+                actor_id=actor_id,
+                action_type="cast_spell",
+                spell_id=proposal.spell_id,
+                slot_level=proposal.slot_level,
+                target_id=proposal.target_id,
+                origin=(
+                    (proposal.origin.x, proposal.origin.y)
+                    if proposal.origin is not None
+                    else None
+                ),
+                direction=proposal.direction,
+            )
+        else:
+            command = SubmitActionCommand(
+                game_id=game_id,
+                actor_id=actor_id,
+                action_type=proposal.action_type.value,
+            )
+        return self._game_service.submit_action(command)
 
     def _fallback(
         self,

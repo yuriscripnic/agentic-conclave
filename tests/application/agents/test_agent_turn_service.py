@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Mapping
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -30,10 +31,14 @@ from application.commands import (
 from application.game_service import GameService
 from application.memory.memory_service import MemoryService
 from application.telemetry import TelemetrySink
+from application.world_catalog import BattleMap
 from domain.common.ids import CharacterId, GameId
+from domain.space.board import Board, Spawns
+from domain.space.square import Square
 from infrastructure.events.in_memory import InMemoryEventRepository
 from infrastructure.memory.in_memory import InMemoryMemoryRepository
 from infrastructure.persistence.in_memory import InMemoryGameRepository
+from infrastructure.rules.loader import load_ruleset
 
 _MODEL_CATALOG = ModelProfileCatalog(
     default_provider="fake",
@@ -860,3 +865,195 @@ def test_stranded_fallback_yields_the_turn() -> None:
     assert view.combat.active_actor_id != brix_id.value, (
         "a stranded agent must yield the turn, not deadlock the fight"
     )
+
+
+# --- Bridge Task 2: every action type submits through the service -------------
+
+
+_RULES_DATA = Path("data/rules/dnd5e-srd-5.2")
+
+
+def _wizard_command(name: str = "Wex") -> AddCharacterCommand:
+    return AddCharacterCommand(
+        name=name,
+        character_type="player",
+        character_class="wizard",
+        level=1,
+        strength=8,
+        dexterity=14,
+        constitution=12,
+        intelligence=16,
+        wisdom=12,
+        charisma=10,
+        armor_class=12,
+        speed_ft=30,
+        max_hp=8,
+        weapon=WeaponSpec(
+            weapon_id="quarterstaff",
+            name="Quarterstaff",
+            damage_die_count=1,
+            damage_die_size=6,
+        ),
+    )
+
+
+def _grid_service() -> GameService:
+    """A ruleset-backed battle-map game: fighter + wizard vs one goblin."""
+    event_store = InMemoryEventRepository()
+    return GameService(
+        InMemoryGameRepository(event_store),
+        event_store,
+        battle_map=BattleMap(
+            board=Board(width=20, height=20),
+            spawns=Spawns(
+                party=(Square(2, 8), Square(2, 2)), enemies=(Square(3, 8),)
+            ),
+        ),
+        ruleset=load_ruleset(_RULES_DATA),
+    )
+
+
+_WEX_PROFILE = AgentProfile(
+    name="wex",
+    character_name="Wex",
+    character_class="wizard",
+    persona="A precise evoker who keeps her distance.",
+    objective="Burn the goblin before it closes.",
+    model_profile="player",
+    stats=_BRIX_STATS,  # stats are irrelevant to prompts; reuse to keep the test short
+)
+
+
+def test_each_action_type_submits_through_the_service() -> None:
+    """Review Focus 2: every DECISION_SCHEMA action type flows through
+    submit_action -> engine validation — no second mutation path. Each case
+    asserts the engine's own resolution event; the final case is the
+    engine-side rejection path (a move onto the goblin's occupied square)."""
+    cases = [
+        (
+            "attack",
+            "attack_resolved",
+            lambda goblin: {
+                "action_type": "attack",
+                "target_id": goblin,
+                "public_message": "I strike.",
+            },
+        ),
+        (
+            "move",
+            "moved",
+            lambda _goblin: {
+                "action_type": "move",
+                "square": [2, 9],
+                "public_message": "I step back.",
+            },
+        ),
+        (
+            "cast_spell",
+            "spell_cast",
+            lambda goblin: {
+                "action_type": "cast_spell",
+                "spell_id": "fire_bolt",
+                "target_id": goblin,
+                "public_message": "Burn.",
+            },
+        ),
+        (
+            "dash",
+            "dash_resolved",
+            lambda _goblin: {"action_type": "dash", "public_message": "I double pace."},
+        ),
+        (
+            "dodge",
+            "dodge_resolved",
+            lambda _goblin: {"action_type": "dodge", "public_message": "I guard."},
+        ),
+        (
+            "disengage",
+            "disengage_resolved",
+            lambda _goblin: {
+                "action_type": "disengage",
+                "public_message": "I withdraw.",
+            },
+        ),
+    ]
+    for action_type, event_type, decision_of in cases:
+        game_service = _grid_service()
+        actor_id = brix_id = wex_id = goblin_id = None
+        game_id, brix_id, wex_id, goblin_id = _grid_game_by_name(
+            game_service, "wex" if action_type == "cast_spell" else "brix"
+        )
+        actor_id = wex_id if action_type == "cast_spell" else brix_id
+        fake = FakeModelGateway()
+        fake.enqueue_structured(decision_of(goblin_id.value))
+        service = _agent_service(game_service, fake)
+        service.register(brix_id, _BRIX)
+        service.register(wex_id, _WEX_PROFILE)
+
+        report = service.take_turn(game_id, actor_id)
+
+        assert report.accepted is True, (
+            f"{action_type}: {report.rejection_reasons} {report.fallback_reason}"
+        )
+        assert report.proposal_source == "model"
+        assert report.turn_report.accepted is True
+        assert any(
+            event.event_type == event_type for event in report.turn_report.events
+        ), f"{action_type}: no {event_type} in {[e.event_type for e in report.turn_report.events]}"
+
+    # Engine-side rejection path: a move onto the goblin's occupied square is
+    # rejected by the engine (no crash, no state change), the loop feeds the
+    # reason back, and the retried attack is accepted.
+    game_service = _grid_service()
+    game_id, brix_id, wex_id, goblin_id = _grid_game_by_name(game_service, "brix")
+    attempts = {"count": 0}
+
+    def _decision() -> dict[str, str]:
+        attempts["count"] += 1
+        if attempts["count"] == 1:
+            return {
+                "action_type": "move",
+                "square": [3, 8],
+                "public_message": "Into the fray.",
+            }
+        return {
+            "action_type": "attack",
+            "target_id": goblin_id.value,
+            "public_message": "Then I strike.",
+        }
+
+    service = _agent_service(
+        game_service, ScriptedAgentGateway(FakeModelGateway(), _decision)
+    )
+    service.register(brix_id, _BRIX)
+    service.register(wex_id, _WEX_PROFILE)
+
+    report = service.take_turn(game_id, brix_id)
+
+    assert report.accepted is True
+    assert report.action_attempts == 2
+    assert len(report.rejection_reasons) == 1
+    assert "occupied" in report.rejection_reasons[0]
+    assert any(
+        event.event_type == "attack_resolved" for event in report.turn_report.events
+    )
+
+
+def _grid_game_by_name(
+    game_service: GameService, first_name: str
+) -> tuple[GameId, CharacterId, CharacterId, CharacterId]:
+    for seed in range(1, 500):
+        game_id = game_service.create_game(CreateGameCommand(seed=seed))
+        brix_id = game_service.add_character(game_id, _fighter("Brix"))
+        wex_id = game_service.add_character(game_id, _wizard_command("Wex"))
+        goblin_id = game_service.add_character(game_id, _goblin())
+        game_service.prepare_spells(game_id, wex_id, ("fire_bolt",))
+        game_service.start_combat(game_id)
+        view = game_service.get_view(game_id)
+        if view.combat is None:
+            continue
+        active = view.combat.active_actor_id
+        wanted = wex_id.value if first_name == "wex" else brix_id.value
+        if active == wanted:
+            return game_id, brix_id, wex_id, goblin_id
+    raise AssertionError(f"no seed in 1..499 lets {first_name} act first")
