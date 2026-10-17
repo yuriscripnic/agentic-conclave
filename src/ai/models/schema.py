@@ -17,6 +17,8 @@ _SUPPORTED_KEYWORDS = {
     "additionalProperties",
     "enum",
     "items",
+    "minItems",
+    "maxItems",
     "minimum",
     "maximum",
 }
@@ -111,6 +113,14 @@ def _validate_object(data: Any, schema: Mapping[str, Any], path: str) -> None:
 def _validate_array(data: Any, schema: Mapping[str, Any], path: str) -> None:
     if not isinstance(data, list):
         return
+    if "minItems" in schema and len(data) < schema["minItems"]:
+        raise ModelInvalidResponseError(
+            f"{path}: {len(data)} item(s) is fewer than minItems {schema['minItems']}"
+        )
+    if "maxItems" in schema and len(data) > schema["maxItems"]:
+        raise ModelInvalidResponseError(
+            f"{path}: {len(data)} item(s) is more than maxItems {schema['maxItems']}"
+        )
     items = schema.get("items")
     if isinstance(items, Mapping):
         for index, value in enumerate(data):

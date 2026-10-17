@@ -159,6 +159,16 @@ def test_schema_accepts_a_valid_decision() -> None:
     )  # does not raise
 
 
+def test_schema_rejects_wrong_length_square() -> None:
+    """``square`` and ``origin`` are [x, y] pairs: the schema pins length 2
+    so a 3-element array is invalid before any mapping runs (no gateway)."""
+    properties = DECISION_SCHEMA["properties"]
+    for name in ("square", "origin"):
+        bounds = properties[name]
+        assert bounds["minItems"] == 2
+        assert bounds["maxItems"] == 2
+
+
 def test_schema_rejects_extra_keys_and_unknown_actions() -> None:
     with pytest.raises(ModelInvalidResponseError):
         validate_against_schema(
