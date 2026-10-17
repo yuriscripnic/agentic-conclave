@@ -12,19 +12,36 @@ from pathlib import Path
 
 import pytest
 
+from conformance._helpers import (
+    fighter as _fighter,
+)
+from conformance._helpers import (
+    goblin as _goblin,
+)
+from conformance._helpers import (
+    scene as _scene,
+)
+from conformance._helpers import (
+    seed_after as _seed_after,
+)
+from conformance._helpers import (
+    seed_with_rolls as _seed_with_rolls,
+)
+from conformance._helpers import (
+    types as _types,
+)
+from conformance._helpers import (
+    weapon as _weapon,
+)
 from domain.character.abilities import AbilityScores, AbilityType
 from domain.character.character import Character, CharacterClass, CharacterType
 from domain.character.inventory import Item, ItemCategory
 from domain.character.vitals import HitPoints
-from domain.character.weapon import Weapon
 from domain.combat.damage import apply_damage_and_drop
-from domain.combat.engine import CombatEngine
-from domain.common.ids import CampaignId, CharacterId, GameId
-from domain.events.collector import EventCollector
+from domain.common.ids import CharacterId
 from domain.rules.actions import (
     ACTION_CATEGORY,
     ActionCategory,
-    ActionEconomy,
     ActionType,
     AttackProposal,
     GenericActionProposal,
@@ -33,8 +50,6 @@ from domain.rules.actions import (
 from domain.rules.conditions import ActiveCondition, ConditionType
 from domain.rules.dice import DiceRoller
 from domain.rules.ruleset import Ruleset
-from domain.space.board import Board, Spawns
-from domain.space.square import Square
 from domain.world.game import Game
 
 DATA = Path("data/rules/dnd5e-srd-5.2")
@@ -44,81 +59,6 @@ def _ruleset() -> Ruleset:
     from infrastructure.rules.loader import load_ruleset
 
     return load_ruleset(DATA)
-
-
-def _seed_with_rolls(rolls: list[int]) -> int:
-    """Find a seed whose d20 sequence equals `rolls` (deterministic helper)."""
-    for seed in range(1_000_000):
-        roller = DiceRoller(seed=seed)
-        if [roller.roll_d20().natural for _ in rolls] == rolls:
-            return seed
-    raise AssertionError("no seed produced the requested rolls")
-
-
-def _seed_after(prefix: int, rolls: list[int]) -> int:
-    """Find a seed whose d20 sequence equals `rolls` after `prefix` rolls
-    (the prefix is consumed by initiative; only the tail is pinned)."""
-    for seed in range(1_000_000):
-        roller = DiceRoller(seed=seed)
-        for _ in range(prefix):
-            roller.roll_d20()
-        if [roller.roll_d20().natural for _ in rolls] == rolls:
-            return seed
-    raise AssertionError("no seed produced the requested rolls")
-
-
-def _weapon(weapon_id: str, die_size: int, range_ft: int = 5) -> Weapon:
-    return Weapon(
-        weapon_id=weapon_id,
-        name=weapon_id.replace("_", " ").title(),
-        damage_die_count=1,
-        damage_die_size=die_size,
-        range_ft=range_ft,
-    )
-
-
-def _fighter() -> Character:
-    return Character(
-        id=CharacterId.generate(),
-        name="Arin",
-        character_type=CharacterType.PLAYER_CHARACTER,
-        character_class=CharacterClass.FIGHTER,
-        level=1,
-        ability_scores=AbilityScores(
-            strength=16,
-            dexterity=13,
-            constitution=15,
-            intelligence=10,
-            wisdom=12,
-            charisma=9,
-        ),
-        armor_class=16,
-        speed_ft=30,
-        hit_points=HitPoints(current=12, maximum=12),
-        equipped_weapon=_weapon("longsword", 8),
-    )
-
-
-def _goblin(wisdom: int = 8) -> Character:
-    return Character(
-        id=CharacterId.generate(),
-        name="Goblin",
-        character_type=CharacterType.MONSTER,
-        character_class=None,
-        level=1,
-        ability_scores=AbilityScores(
-            strength=8,
-            dexterity=14,
-            constitution=10,
-            intelligence=10,
-            wisdom=wisdom,
-            charisma=8,
-        ),
-        armor_class=13,
-        speed_ft=30,
-        hit_points=HitPoints(current=7, maximum=7),
-        equipped_weapon=_weapon("scimitar", 6),
-    )
 
 
 def _cleric() -> Character:
@@ -165,59 +105,6 @@ def _wizard() -> Character:
     )
     wizard.prepare_spells(["fire_bolt"], [])
     return wizard
-
-
-def _game(*members: Character) -> Game:
-    game = Game(
-        game_id=GameId.generate(),
-        campaign_id=CampaignId.generate(),
-        campaign_name="Conformance",
-        seed=1,
-    )
-    for member in members:
-        if member.character_type is CharacterType.MONSTER:
-            game.add_enemy(member)
-        else:
-            game.add_party_member(member)
-    return game
-
-
-def _seat_first(combat, game: Game, character_id: CharacterId) -> None:
-    """Seat character_id first in the initiative order (order is content)."""
-    index = next(i for i, entry in enumerate(combat.entries) if entry.character_id == character_id)
-    combat.entries.insert(0, combat.entries.pop(index))
-    combat.turn_index = 0
-    combat.economy = ActionEconomy(movement_budget_ft=game.characters[character_id].speed_ft)
-
-
-def _scene(
-    seed: int,
-    *members: Character,
-    first: Character | None = None,
-    ruleset: Ruleset | None = None,
-):
-    """A seeded fight on an open 10x10 board; `first` is seated to act."""
-    game = _game(*members)
-    engine = CombatEngine(DiceRoller(seed=seed), ruleset=ruleset)
-    collector = EventCollector(game_id=game.game_id)
-    combat = engine.start(
-        game,
-        (*game.party_ids, *game.enemy_ids),
-        collector,
-        board=Board(10, 10),
-        spawns=Spawns(
-            party=tuple(Square(0, i) for i in range(len(game.party_ids))),
-            enemies=tuple(Square(1, i) for i in range(len(game.enemy_ids))),
-        ),
-    )
-    if first is not None:
-        _seat_first(combat, game, first.id)
-    collector.drain()  # discard the setup events
-    return game, engine, combat, collector
-
-
-def _types(collector: EventCollector) -> list[str]:
-    return [e.event_type for e in collector.events]
 
 
 # --- every ActionType resolves through its resolver with its event -----------
