@@ -10,7 +10,8 @@ import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from types import MappingProxyType
+from typing import Any, Mapping
 
 from domain.character.abilities import AbilityType
 from domain.character.weapon import Weapon
@@ -94,9 +95,12 @@ class TomlRuleset:
         except KeyError:
             raise UnknownRuleEntry("spell", spell_id) from None
 
-    def spells(self) -> dict[str, SpellData]:
-        """The full spell registry, active and deferred, keyed by spell id."""
-        return self._spells
+    def spells(self) -> Mapping[str, SpellData]:
+        """The full spell registry, active and deferred, keyed by spell id.
+
+        Read-only: mutating the returned mapping is not possible.
+        """
+        return MappingProxyType(self._spells)
 
     def spells_for(self, class_id: str) -> tuple[SpellData, ...]:
         """Active spells the class list contains; deferred rows are excluded."""

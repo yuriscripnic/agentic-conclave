@@ -449,6 +449,15 @@ def test_ruleset_spells_accessor_matches_private_registry() -> None:
     assert ruleset.spells()["wish"] is ruleset.spell("wish")
 
 
+def test_spells_accessor_is_read_only() -> None:
+    """Mutating through the public accessor must not touch the registry."""
+    ruleset = load_srd_ruleset()
+    wish = ruleset.spell("wish")
+    with pytest.raises(TypeError):
+        ruleset.spells()["wish"] = ruleset.spell("cure_wounds")  # type: ignore[index]
+    assert ruleset.spell("wish") is wish
+
+
 def _blessed_death_save_roll(blessed: bool) -> int:
     """The death save of an ally dropped to 0 hp, blessed or not."""
     from domain.combat.damage import apply_damage_and_drop
