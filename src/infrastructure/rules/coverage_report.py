@@ -1,0 +1,361 @@
+"""The rules-coverage report (R10 spec §5).
+
+A pure function over the loaded ``TomlRuleset`` plus the domain registries
+that renders ``docs/rules-coverage.md``: what the deterministic core covers
+against SRD 5.2, and what it deliberately does not (the documented-deviations
+register, spec §3). The output is deterministic markdown; the freshness test
+(``tests/docs/test_rules_coverage.py``) regenerates it and fails on drift.
+
+Infrastructure code: it may import the domain and the ruleset loader; it
+must not import ``ai``, ``application``, or ``interfaces``.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+
+from domain.character.character import CharacterClass
+from domain.rules.actions import ActionResolver
+from domain.rules.actions.base import ActionType
+from domain.rules.classes import ClassData
+from domain.rules.conditions import ConditionType
+from domain.rules.skills import SkillType
+from domain.rules.spells import SpellData
+from infrastructure.rules.loader import TomlRuleset, spell_coverage
+
+__all__ = ["build_coverage_report"]
+
+# --- SRD 5.2 reference lists (pinned as data, with the SRD table named) --------
+
+# SRD 5.2, Appendix A: Conditions.
+SRD_CONDITIONS: tuple[str, ...] = (
+    "blinded",
+    "charmed",
+    "deafened",
+    "exhaustion",
+    "frightened",
+    "grappled",
+    "incapacitated",
+    "invisible",
+    "paralyzed",
+    "petrified",
+    "poisoned",
+    "prone",
+    "restrained",
+    "stunned",
+    "unconscious",
+)
+
+# SRD 5.2, ch. 2 ability-check skills (full list).
+SRD_SKILLS: tuple[str, ...] = (
+    "acrobatics",
+    "animal_handling",
+    "arcana",
+    "athletics",
+    "deception",
+    "history",
+    "insight",
+    "intimidation",
+    "investigation",
+    "medicine",
+    "nature",
+    "perception",
+    "performance",
+    "persuasion",
+    "religion",
+    "slight_of_hand",
+    "stealth",
+    "survival",
+)
+
+# --- actions -------------------------------------------------------------------
+# Each resolver class carries a class-level ``action_type``; this map is derived
+# from the resolver registry the CombatEngine registers (R3). MOVE has no
+# resolver by design: movement spends the turn's movement budget, not the
+# action pool (R3 spec §1).
+
+
+def _resolver_classes() -> tuple[type[ActionResolver], ...]:
+    from domain.rules.actions import (
+        AbilityCheckResolver,
+        AttackResolver,
+        DashResolver,
+        DisengageResolver,
+        DodgeResolver,
+        EscapeResolver,
+        GrappleResolver,
+        HelpResolver,
+        HideResolver,
+        ReadyResolver,
+        SavingThrowResolver,
+        SearchResolver,
+        ShoveResolver,
+        SpellCastResolver,
+        StabilizeResolver,
+        UnequipArmorResolver,
+        UseItemResolver,
+    )
+
+    return (
+        AttackResolver,
+        AbilityCheckResolver,
+        SavingThrowResolver,
+        DashResolver,
+        DodgeResolver,
+        DisengageResolver,
+        HelpResolver,
+        HideResolver,
+        ReadyResolver,
+        SearchResolver,
+        UseItemResolver,
+        StabilizeResolver,
+        GrappleResolver,
+        ShoveResolver,
+        EscapeResolver,
+        UnequipArmorResolver,
+        SpellCastResolver,
+    )
+
+
+_RESOLVER_CLASSES: tuple[type[ActionResolver], ...] = _resolver_classes()
+
+
+def _resolver_map() -> dict[ActionType, str]:
+    return {resolver.action_type: resolver.__name__ for resolver in _RESOLVER_CLASSES}
+
+
+def _actions_section() -> list[str]:
+    resolvers = _resolver_map()
+    lines = [
+        "## Actions",
+        "",
+        "Every `ActionType` member and the resolver that owns it. All 18 members",
+        "resolve; none is deferred. `move` is exempt from resolver dispatch by",
+        "design (R3 spec §1): movement spends the turn's movement budget, not the",
+        "action pool, so no resolver consumes an action for it.",
+        "",
+        "| ActionType | Resolver |",
+        "|---|---|",
+    ]
+    for member in ActionType:
+        if member is ActionType.MOVE:
+            lines.append("| move | movement budget (not an action — no resolver) |")
+        else:
+            lines.append(f"| {member.value} | {resolvers[member]} |")
+    return lines
+
+
+# --- conditions ----------------------------------------------------------------
+
+
+def _conditions_section() -> list[str]:
+    implemented = {member.value for member in ConditionType}
+    missing = [name for name in SRD_CONDITIONS if name not in implemented]
+    lines = [
+        "## Conditions",
+        "",
+        f"Implemented: {len(implemented)} of the {len(SRD_CONDITIONS)} SRD 5.2 "
+        "conditions (SRD 5.2, Appendix A).",
+        "",
+        "Implemented: " + ", ".join(sorted(implemented)) + ".",
+        "",
+        "Not implemented: " + ", ".join(missing) + ".",
+        "`petrified` is a documented deviation (see below); `charmed` and",
+        "`exhaustion` are vocabulary gaps — no spell or effect shipped so far",
+        "applies them mechanically.",
+    ]
+    return lines
+
+
+# --- skills --------------------------------------------------------------------
+
+
+def _skills_section() -> list[str]:
+    implemented = {member.value for member in SkillType}
+    missing = [name for name in SRD_SKILLS if name not in implemented]
+    lines = [
+        "## Skills",
+        "",
+        f"Implemented: {len(implemented)} of the {len(SRD_SKILLS)} SRD 5.2 "
+        "skills (SRD 5.2, ch. 2 ability checks).",
+        "",
+        "Implemented: " + ", ".join(sorted(implemented)) + ".",
+    ]
+    if missing:
+        lines.append("Not implemented: " + ", ".join(missing) + ".")
+    else:
+        lines.append("Not implemented: none — the SRD 5.2 skill list is fully covered.")
+    return lines
+
+
+# --- classes -------------------------------------------------------------------
+
+# Shipped class features (R8): the conformance suite pins each of these.
+_CLASS_FEATURES: dict[CharacterClass, str] = {
+    CharacterClass.FIGHTER: (
+        "Extra Attack at level 5 (two attacks; the level-17 third attack is a documented deviation)"
+    ),
+    CharacterClass.ROGUE: (
+        "Sneak Attack dice (ceil(level/2)d6), advantage-only trigger (documented deviation)"
+    ),
+    CharacterClass.WIZARD: (
+        "full-caster spellcasting (slots, DC/attack, upcast, concentration, AoE templates)"
+    ),
+    CharacterClass.CLERIC: (
+        "full-caster spellcasting (slots, DC/attack, upcast, concentration, AoE templates)"
+    ),
+}
+
+
+def _classes_section(ruleset: TomlRuleset) -> list[str]:
+    lines = [
+        "## Classes",
+        "",
+        "Supported classes and the features shipped for each (pinned by the R8",
+        "progression conformance cases).",
+        "",
+    ]
+    for class_id in (member.value for member in CharacterClass):
+        data: ClassData = ruleset.character_class(class_id)
+        features = _CLASS_FEATURES[CharacterClass(class_id)]
+        if data.caster_type == "none":
+            features += "; no spellcasting (caster_type 'none')"
+        else:
+            features += (
+                f"; caster_type '{data.caster_type}' "
+                f"({data.spellcasting_ability}-based preparation '{data.preparation}')"
+            )
+        lines.append(f"- **{data.name}** (`{class_id}`): {features}.")
+    return lines
+
+
+# --- spells --------------------------------------------------------------------
+
+# The vocabulary gap each deferred-reason bucket represents (R9 curation).
+_DEFERRED_GAPS: dict[str, str] = {
+    "effect is not in implemented vocabulary": (
+        "the spell's mechanical effect has no implemented effect verb"
+    ),
+    "effect not in implemented vocabulary": (
+        "the spell's mechanical effect has no implemented effect verb"
+    ),
+    "multi-target or sustained effect is not in implemented vocabulary": (
+        "no multi-target selection or round-over-round sustained effect support"
+    ),
+    "condition or forced behavior is not in implemented vocabulary": (
+        "the condition or forced behavior it applies is outside the condition registry"
+    ),
+    "cylinder template is not in implemented vocabulary": ("no cylinder AoE template on the grid"),
+    "wall or barrier template is not in implemented vocabulary": (
+        "no wall/barrier template that creates blocking terrain"
+    ),
+    "summoning a creature or object is not in implemented vocabulary": (
+        "no runtime creature/object summoning"
+    ),
+    "raising or creating undead is not in implemented vocabulary": (
+        "no undead creation (a summoning gap plus an NPC-spawning gap)"
+    ),
+    "transformation or terrain change is not in implemented vocabulary": (
+        "no polymorph-style transformation or terrain mutation"
+    ),
+    "travel or planar effect is not in implemented vocabulary": (
+        "no travel/planar movement mechanics"
+    ),
+}
+
+
+def _spells_section(ruleset: TomlRuleset) -> list[str]:
+    active, deferred = spell_coverage(ruleset)
+    deferred_spells: list[SpellData] = [
+        spell for spell in ruleset._spells.values() if spell.is_deferred
+    ]
+    buckets = Counter(spell.deferred_reason for spell in deferred_spells)
+    lines = [
+        "## Spells",
+        "",
+        f"The registry holds {active} active and {deferred} deferred spells "
+        f"({active + deferred} total); the SRD 5.2 wizard/cleric list is the "
+        "only spell data shipped. Deferred spells are uncastable; each carries",
+        "a `deferred_reason` naming the engine vocabulary gap it waits on.",
+        "",
+        "Deferred spells by first deferred reason:",
+        "",
+        "| Reason | Count | Vocabulary gap |",
+        "|---|---|---|",
+    ]
+    for reason in sorted(buckets):
+        gap = _DEFERRED_GAPS.get(reason, "unmapped vocabulary gap")
+        lines.append(f"| {reason} | {buckets[reason]} | {gap} |")
+    return lines
+
+
+# --- documented deviations (spec §3 register, extended by R9 tasks) -------------
+
+_DEVIATIONS: tuple[str, ...] = (
+    "- thunderwave push is unimplemented (R9 Task 6): the spell damages but nobody moves;",
+    '- "creatures of your choice" AoE targeting resolves to'
+    " everyone-but-caster, with per-creature independent damage rolls"
+    " (R9 Task 6);",
+    "- bless's d4 does not apply to death saving throws (R9 Task 10);",
+    "- guiding bolt's advantage-on-next-attack rider is deferred; it resolves"
+    " as plain spell_attack_damage (R9 Task 1);",
+    "- cantrips never scale with character level — cantrip damage is pinned at base dice (R9);",
+    "- cover +2/+5 is not applied to spell saving throws; sacred flame's"
+    " cover-bypass is therefore unimplemented (R9);",
+    "- dropped riders: sunburst's blindness and ray_of_sickness's poison are not applied (R9);",
+    "- thunderwave's cube anchors east by default (R9 Task 4);",
+    "- magic missile rolls one damage roll for all darts, not one per dart (R9);",
+    '- corner-touch exemption in `_cell_blocks` vs the "no corner-peeking"'
+    " template docstring (R9 Task 4);",
+    "- even line widths and origin-walled sphere/cube asymmetry are pinned by"
+    " the property cases rather than left ambiguous (R9 Task 4);",
+    "- petrified is not shipped in the condition registry (R4);",
+    "- paralyzed/stunned STR/DEX save auto-fail is unreachable through public entry points (R4);",
+    "- unarmored AC is the authored statblock state, not a computed 10 + Dex (R7);",
+    "- Extra Attack's third attack at fighter level 17 is not shipped (R8);",
+    "- Sneak Attack triggers only on advantage-mode hits, not on the"
+    " other-adjacent-enemy rule (R8);",
+    "- the armor item data file is missing: AC comes from authored statblocks"
+    " and the don/doff armor flow works off `weapons.toml`-adjacent data only"
+    " (R7).",
+)
+
+
+def _deviations_section() -> list[str]:
+    return [
+        "## Documented deviations",
+        "",
+        "SRD 5.2 deviations the R1-R9 programmes deliberately shipped, pinned by",
+        "the conformance suite (R10 spec §3). The report documents them rather",
+        "than hides them:",
+        "",
+        *_DEVIATIONS,
+    ]
+
+
+# --- the report ----------------------------------------------------------------
+
+
+def build_coverage_report(ruleset: TomlRuleset) -> str:
+    """Render the deterministic rules-coverage report (R10 spec §5)."""
+    sections = [
+        "# Rules coverage — dnd5e-srd-5.2",
+        "",
+        "Generated by `src/infrastructure/rules/coverage_report.py` (R10 spec §5).",
+        "Regenerating must reproduce this file byte-for-byte; the freshness test",
+        "(`tests/docs/test_rules_coverage.py`) enforces it.",
+        "",
+        *_actions_section(),
+        "",
+        *_conditions_section(),
+        "",
+        *_skills_section(),
+        "",
+        *_classes_section(ruleset),
+        "",
+        *_spells_section(ruleset),
+        "",
+        *_deviations_section(),
+        "",
+    ]
+    return "\n".join(sections)
