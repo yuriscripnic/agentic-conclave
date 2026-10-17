@@ -169,6 +169,7 @@ def _condition_document(condition: ActiveCondition) -> object:
         condition.source_id is None
         and condition.save_ability is None
         and condition.save_dc is None
+        and condition.rounds_remaining is None
     ):
         return condition.type.value
     document: dict[str, object] = {"type": condition.type.value}
@@ -178,6 +179,8 @@ def _condition_document(condition: ActiveCondition) -> object:
         document["save_ability"] = condition.save_ability.value
     if condition.save_dc is not None:
         document["save_dc"] = condition.save_dc
+    if condition.rounds_remaining is not None:
+        document["rounds_remaining"] = condition.rounds_remaining
     return document
 
 
@@ -339,6 +342,7 @@ def _condition_from(value: object, label: str) -> ActiveCondition:
         ) from error
     source_id_value = document.get("source_id")
     save_dc_value = document.get("save_dc")
+    rounds_value = document.get("rounds_remaining")
     return ActiveCondition(
         type=condition_type,
         source_id=(
@@ -349,6 +353,11 @@ def _condition_from(value: object, label: str) -> ActiveCondition:
         save_ability=save_ability,
         save_dc=(
             None if save_dc_value is None else _as_int(save_dc_value, f"{label}.save_dc")
+        ),
+        rounds_remaining=(
+            None
+            if rounds_value is None
+            else _as_int(rounds_value, f"{label}.rounds_remaining")
         ),
     )
 

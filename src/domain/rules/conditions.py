@@ -32,6 +32,9 @@ class ActiveCondition:
     source_id: CharacterId | None = None   # frightened's fear source
     save_ability: AbilityType | None = None
     save_dc: int | None = None
+    # Rounds left before a timed condition expires (R9 9b): None means the
+    # condition has no duration cap and only its recovery save can end it.
+    rounds_remaining: int | None = None
 
 
 @dataclass(frozen=True)

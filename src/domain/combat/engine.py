@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from domain.character.character import Character
+from domain.combat.conditions import apply_condition
 from domain.combat.death import confirm_death
 from domain.combat.healing import heal_and_wake
 from domain.combat.state import Combat, CombatStatus, roll_initiative
@@ -14,7 +14,6 @@ from domain.events.collector import EventCollector
 from domain.events.events import (
     CombatEnded,
     CombatStarted,
-    ConditionApplied,
     ConditionRemoved,
     DeathSaveResolved,
     InitiativeRolled,
@@ -406,50 +405,66 @@ class CombatEngine:
     def _roll_recovery_saves(
         self, game: Game, collector: EventCollector, actor_id: CharacterId
     ) -> None:
-        """End-of-turn recovery saves for the actor's save-carrying conditions.
+        """End-of-turn recovery saves and duration ticks for the actor's conditions.
 
         Recovery rolls are FRESH rolls (R4 binding ruling): the condition's own
         auto-fail effects (e.g. paralyzed STR/DEX) do not apply to them, and no
-        roll-mode modifier is carried over. Conditions without both
-        `save_ability` and `save_dc` set persist silently. Success removes the
-        condition; failure leaves it in place.
+        roll-mode modifier is carried over. Success removes the condition;
+        failure leaves it in place. A condition carrying a duration (R9 9b's
+        ``rounds_remaining``) ticks down after its failed save — or, when it
+        has no save machinery, on its own — and expires at zero with reason
+        ``"removed"``: the duration cap ends the effect where the SRD's
+        "up to N rounds" wording does. Conditions with neither save machinery
+        nor a duration persist silently.
         """
         actor = game.characters[actor_id]
         for condition in list(actor.conditions):
-            if condition.save_ability is None or condition.save_dc is None:
-                continue
-            ability = condition.save_ability
-            dc = condition.save_dc
-            collector.record(
-                RecoverySaveRequested(
-                    character_id=actor_id,
-                    condition_type=condition.type.value,
-                    ability=ability.value,
-                    dc=dc,
-                )
-            )
-            modifier = actor.ability_scores.modifier(ability)
-            check = self._checks.ability_check(modifier, dc=dc)
-            collector.record(
-                RecoverySaveResolved(
-                    character_id=actor_id,
-                    condition_type=condition.type.value,
-                    roll=check.roll,
-                    modifier=check.modifier,
-                    total=check.total,
-                    dc=dc,
-                    success=check.success,
-                )
-            )
-            if check.success:
-                actor.remove_condition(condition.type)
+            has_save = condition.save_ability is not None and condition.save_dc is not None
+            if has_save:
+                ability = condition.save_ability
+                dc = condition.save_dc
                 collector.record(
-                    ConditionRemoved(
+                    RecoverySaveRequested(
                         character_id=actor_id,
                         condition_type=condition.type.value,
-                        reason="recovered",
+                        ability=ability.value,
+                        dc=dc,
                     )
                 )
+                modifier = actor.ability_scores.modifier(ability)
+                check = self._checks.ability_check(modifier, dc=dc)
+                collector.record(
+                    RecoverySaveResolved(
+                        character_id=actor_id,
+                        condition_type=condition.type.value,
+                        roll=check.roll,
+                        modifier=check.modifier,
+                        total=check.total,
+                        dc=dc,
+                        success=check.success,
+                    )
+                )
+                if check.success:
+                    actor.remove_condition(condition.type)
+                    collector.record(
+                        ConditionRemoved(
+                            character_id=actor_id,
+                            condition_type=condition.type.value,
+                            reason="recovered",
+                        )
+                    )
+                    continue
+            if condition.rounds_remaining is not None:
+                actor.decrement_condition(condition.type)
+                if find(actor, condition.type).rounds_remaining <= 0:
+                    actor.remove_condition(condition.type)
+                    collector.record(
+                        ConditionRemoved(
+                            character_id=actor_id,
+                            condition_type=condition.type.value,
+                            reason="removed",
+                        )
+                    )
 
     def apply_condition(
         self,
@@ -459,25 +474,9 @@ class CombatEngine:
         target_id: CharacterId,
         condition: ActiveCondition,
     ) -> ValidationResult:
-        invalid = self._condition_target_check(game, combat, target_id)
-        if invalid is not None:
-            return invalid
-        target = game.characters[target_id]
-        already_present = target.has_condition(condition.type)
-        if not already_present:
-            target.add_condition(condition)
-            collector.record(
-                ConditionApplied(
-                    character_id=target_id,
-                    condition_type=condition.type.value,
-                    source_id=(
-                        str(condition.source_id)
-                        if condition.source_id is not None
-                        else None
-                    ),
-                )
-            )
-        return ValidationResult.ok()
+        return apply_condition(
+            game, combat, collector, target_id, condition
+        )
 
     def remove_condition(
         self,
@@ -545,18 +544,6 @@ class CombatEngine:
             )
         heal_and_wake(target, combat, collector, amount)
         return ValidationResult.ok()
-
-    def _condition_target_check(
-        self, game: Game, combat: Combat, target_id: CharacterId
-    ) -> ValidationResult | None:
-        if combat.status is not CombatStatus.ACTIVE:
-            return ValidationResult.reject(
-                "combat is not active", "combat_not_active"
-            )
-        target: Character | None = game.characters.get(target_id)
-        if target is None or target.is_defeated():
-            return ValidationResult.reject("invalid target", "invalid_target")
-        return None
 
     def _end(self, combat: Combat, collector: EventCollector, winner_side: str) -> None:
         combat.status = CombatStatus.ENDED

@@ -1,12 +1,14 @@
-"""SpellCastResolver — single-target spell effects (R9 9a, spec §5-§6).
+"""SpellCastResolver — single-target spell effects (R9 9a/9b, spec §5-§6).
 
 Dispatches the 9a damage effects (``spell_attack_damage``, ``save_damage``,
-``auto_damage``) and the area effect ``aoe_save_damage`` after the §5
-validation order: the template squares come from ``template_squares`` (walls
-already excluded) and each living creature in them saves and takes damage;
-the caster is spared their own area. The condition/heal/buff/utility effects
-are 9b/9c: until then a spell carrying one of those effects reaching this
-resolver is a data-programming defect and raises the ``ValidationError``
+``auto_damage``), the area effect ``aoe_save_damage``, and — since 9b — the
+control effect ``save_condition``: a failed save applies the spell's
+condition through the shared R4 application rule (``domain.combat.conditions``
+), carrying the spell's save ability and DC so the engine's end-of-turn
+recovery machinery rolls the repeat saves, plus the duration cap from
+``duration_rounds``. A successful save applies nothing. The heal/buff/utility
+effects are 9b/9c: until then a spell carrying one of those effects reaching
+this resolver is a data-programming defect and raises the ``ValidationError``
 guard.
 
 The resolver reads spell/class/slot data through the ``Ruleset`` port, which
@@ -22,6 +24,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from domain.character.abilities import AbilityType
+from domain.combat.conditions import apply_condition
 from domain.combat.damage import apply_damage_and_drop
 from domain.common.errors import ValidationError
 from domain.common.ids import CharacterId
@@ -31,6 +34,7 @@ from domain.events.events import (
     AttackResolved,
     SlotSpent,
     SpellCast,
+    SpellEffectApplied,
     SpellSaveResolved,
 )
 from domain.rules.actions.base import (
@@ -42,6 +46,7 @@ from domain.rules.actions.protocol import validate_turn
 from domain.rules.checks import CheckResolver
 from domain.rules.conditions import (
     EFFECTS,
+    ActiveCondition,
     ConditionType,
     combine_modes,
 )
@@ -77,9 +82,11 @@ _SAVE_ABILITY: dict[str, AbilityType] = {
     "cha": AbilityType.CHARISMA,
 }
 
-#: The 9a effects this resolver dispatches; all need a named target.
+#: The 9a effects this resolver dispatches; all need a named target. The
+#: 9b ``save_condition`` effect joins them: a failed save lands the
+#: spell's condition on the named target.
 _TARGETED_EFFECTS: frozenset[str] = frozenset(
-    {"spell_attack_damage", "save_damage", "auto_damage"}
+    {"spell_attack_damage", "save_damage", "auto_damage", "save_condition"}
 )
 
 
@@ -206,6 +213,15 @@ class SpellCastResolver:
         identity = self._identity_check(game, combat, proposal)
         if identity is not None:
             return identity
+        if spell.effect == "save_condition":
+            # A condition cannot land on a creature that is down (R4's
+            # apply_condition would refuse it after the slot was spent).
+            # Checked before the board block: it is identity, not geometry.
+            target = game.characters[proposal.target_id]
+            if target.is_defeated():
+                return ValidationResult.reject(
+                    "invalid target", "invalid_target"
+                )
         board = combat.board
         if board is None:
             return None
@@ -293,6 +309,8 @@ class SpellCastResolver:
             self._save_damage(game, combat, collector, actor, target, spell, proposal)
         elif spell.effect == "auto_damage":
             self._auto_damage(game, combat, collector, target, spell, proposal)
+        elif spell.effect == "save_condition":
+            self._save_condition(game, combat, collector, actor, target, spell)
         elif spell.effect == "aoe_save_damage":
             self._aoe_save_damage(
                 game, combat, collector, actor, spell, proposal, squares or ()
@@ -465,6 +483,70 @@ class SpellCastResolver:
         if check.success:
             damage = damage // 2
         apply_damage_and_drop(game, combat, collector, target, max(0, damage))
+
+    def _save_condition(
+        self, game, combat, collector, actor, target, spell: SpellData
+    ) -> None:
+        """A failed save lands the spell's condition (R9 9b, spec §5).
+
+        The target saves against the spell DC (``SpellSaveResolved``); on a
+        failure the condition is applied through the shared R4 rule,
+        carrying the spell's save (ability + DC), so R4's end-of-turn
+        recovery machinery rolls the SRD's repeat saves, plus the duration
+        cap from ``duration_rounds``. A successful save applies nothing.
+        """
+        try:
+            condition_type = ConditionType(spell.condition)
+        except ValueError as error:
+            raise ValidationError(
+                f"spell {spell.spell_id!r} names unknown condition "
+                f"{spell.condition!r}"
+            ) from error
+        ability = _SAVE_ABILITY[spell.save_ability]
+        dc = self._dc(actor)
+        check = self._checks.saving_throw(
+            modifier=target.ability_scores.modifier(ability),
+            dc=dc,
+        )
+        collector.record(
+            SpellSaveResolved(
+                character_id=target.id,
+                spell_id=spell.spell_id,
+                ability=spell.save_ability,
+                total=check.total,
+                dc=check.dc,
+                success=check.success,
+            )
+        )
+        if check.success:
+            return
+        applied = apply_condition(
+            game,
+            combat,
+            collector,
+            target.id,
+            ActiveCondition(
+                type=condition_type,
+                source_id=actor.id,
+                save_ability=ability,
+                save_dc=dc,
+                rounds_remaining=spell.duration_rounds or None,
+            ),
+        )
+        if not applied.valid:
+            # validate_turn and the target identity check rule out both
+            # rejection causes before the slot is spent.
+            raise ValidationError(
+                f"condition for {spell.spell_id!r} could not be applied: "
+                f"{applied.reason}"
+            )
+        collector.record(
+            SpellEffectApplied(
+                character_id=target.id,
+                spell_id=spell.spell_id,
+                kind="condition",
+            )
+        )
 
     def _aoe_save_damage(
         self, game, combat, collector, actor, spell: SpellData, proposal, squares

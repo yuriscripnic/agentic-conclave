@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Iterable, Mapping
 
@@ -191,6 +191,26 @@ class Character:
 
     def has_condition(self, condition_type: ConditionType) -> bool:
         return any(c.type is condition_type for c in self.conditions)
+
+    def decrement_condition(self, condition_type: ConditionType) -> None:
+        """Reduce a timed condition's remaining rounds by one (R9 9b).
+
+        The condition must be present and carry a duration (``rounds_remaining``
+        is not None); the engine reads the new value to decide expiry.
+        """
+        condition = next(
+            (c for c in self.conditions if c.type is condition_type), None
+        )
+        if condition is None or condition.rounds_remaining is None:
+            raise ValidationError(
+                f"character does not have a timed condition '{condition_type}'"
+            )
+        self.conditions = tuple(
+            replace(condition, rounds_remaining=condition.rounds_remaining - 1)
+            if c.type is condition_type
+            else c
+            for c in self.conditions
+        )
 
     # -- progression (R8) ---------------------------------------------------------
 

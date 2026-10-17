@@ -197,3 +197,23 @@ def test_weapon_missing_damage_type_is_a_load_error(tmp_path: Path) -> None:
     )
     with pytest.raises(RulesetError, match="damage_type"):
         load_ruleset(directory)
+
+
+def test_unknown_spell_condition_is_a_load_error(tmp_path: Path) -> None:
+    directory = _minimal_ruleset(
+        tmp_path,
+        {
+            "spells.toml": (
+                '[[spell]]\nspell_id = "bad_hold"\nname = "Bad Hold"\nlevel = 2\n'
+                'classes = ["wizard"]\ncasting_time = "action"\nrange_ft = 60\n'
+                'effect = "save_condition"\ndamage_die_count = 0\n'
+                'damage_die_size = 0\ndamage_type = ""\nscaling = "none"\n'
+                'save_ability = "wis"\nsave_success = "none"\n'
+                'condition = "levitation"\nduration_rounds = 10\n'
+                "slot_table = []\n"
+            ),
+            "starting_spells.toml": "starting_spells = []\n",
+        },
+    )
+    with pytest.raises(RulesetError, match="condition"):
+        load_ruleset(directory)

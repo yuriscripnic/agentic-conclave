@@ -156,6 +156,31 @@ duration_rounds = 0
 status = "deferred"
 deferred_reason = "effect not in implemented vocabulary"
 
+# R9 9b: hold person is the save_condition spell — a failed Wisdom save
+# paralyzes the target; the paralyzed condition carries the spell's save,
+# so the target repeats the save at each of its turn ends (R4 machinery),
+# and the 1-minute duration caps the effect at 10 rounds.
+[[spell]]
+spell_id = "hold_person"
+name = "Hold Person"
+level = 2
+classes = ["cleric", "wizard"]
+casting_time = "action"
+range_ft = 60
+aoe = ""
+concentration = true
+ritual = false
+effect = "save_condition"
+damage_die_count = 0
+damage_die_size = 0
+damage_type = ""
+scaling = "none"
+save_ability = "wis"
+save_success = "none"
+condition = "paralyzed"
+duration_rounds = 10
+status = "active"
+
 # The full-caster slot table (SRD 5.2), identical for wizard and cleric.
 # slots = spell slots of levels 1..9; index = spell level - 1.
 # Exact tables are pinned by the R10 conformance suite.

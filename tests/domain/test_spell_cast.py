@@ -5,15 +5,18 @@ from pathlib import Path
 
 import pytest
 
-from domain.character.abilities import AbilityScores
+from domain.character.abilities import AbilityScores, AbilityType
 from domain.character.character import Character, CharacterClass, CharacterType
 from domain.character.vitals import HitPoints
 from domain.character.weapon import Weapon
+from domain.combat.conditions import apply_condition
 from domain.combat.engine import CombatEngine
+from domain.combat.state import CombatStatus, DeathSaveTracker
 from domain.common.ids import CampaignId, CharacterId, GameId
 from domain.events.collector import EventCollector
 from domain.rules.actions.base import SpellCastProposal
 from domain.rules.classes import ClassData
+from domain.rules.conditions import ActiveCondition, ConditionType, find
 from domain.rules.dice import DiceRoller
 from domain.rules.spells import SlotTable, SpellData, slot_totals
 from domain.space.board import Board, CoverLevel, Spawns
@@ -860,3 +863,192 @@ def test_aoe_origin_defaults_to_target_square(ruleset):
     assert len(damage) == 1
     # The goblin beside the caster is ~55 ft from the target square: outside.
     assert goblins[1].hit_points.current == goblins[1].hit_points.maximum
+
+
+# -- save_condition effects (9b) ---------------------------------------------------
+
+
+def _hold_setup(ruleset, seed: int):
+    """A level-3 wizard with hold_person prepared, seated before the goblin.
+
+    The wizard's spell DC is 8 + int (+3) + prof (+2) = 13; the goblin's
+    Wisdom save modifier is -1, so a natural <= 13 fails and >= 14 saves.
+    """
+    wizard = _wizard()
+    wizard.level = 3
+    wizard.prepare_spells(
+        cantrips=("fire_bolt", "sacred_flame"),
+        prepared=("magic_missile", "hold_person"),
+    )
+    goblin = _goblin()
+    game = _game(wizard, goblin)
+    engine = CombatEngine(DiceRoller(seed=seed), ruleset=ruleset)
+    collector = EventCollector(game_id=game.game_id)
+    combat = engine.start(game, (*game.party_ids, *game.enemy_ids), collector)
+    assert combat.active_actor() == wizard.id
+    return engine, combat, collector, game, wizard, goblin
+
+
+def _hold_proposal(wizard, goblin) -> SpellCastProposal:
+    return SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="hold_person",
+        target_id=goblin.id,
+        slot_level=2,
+    )
+
+
+def test_hold_person_data_row_loads(ruleset):
+    spell = ruleset.spell("hold_person")
+
+    assert spell.name == "Hold Person"
+    assert spell.level == 2
+    assert spell.effect == "save_condition"
+    assert spell.save_ability == "wis"
+    assert spell.save_success == "none"
+    assert spell.condition == "paralyzed"
+    assert spell.duration_rounds == 10
+    assert spell.concentration is True
+    assert spell.range_ft == 60
+    assert spell.damage_die_count == 0 and spell.damage_die_size == 0
+    assert "cleric" in spell.classes and "wizard" in spell.classes
+
+
+def test_hold_person_paralyzes_on_failed_save(ruleset):
+    # 5 - 1 = 4 < DC 13: the Wisdom save fails.
+    seed = _seed_where_after_init(2, [5])
+    engine, combat, collector, game, wizard, goblin = _hold_setup(ruleset, seed)
+
+    result = engine.resolve(game, combat, _hold_proposal(wizard, goblin), collector)
+
+    assert result.valid
+    assert goblin.has_condition(ConditionType.PARALYZED)
+    condition = find(goblin, ConditionType.PARALYZED)
+    assert condition.save_ability is AbilityType.WISDOM
+    assert condition.save_dc == 13
+    assert condition.rounds_remaining == 10
+    assert condition.source_id == wizard.id
+    saves = _payloads(collector, "spell_save_resolved")
+    assert saves[0]["spell_id"] == "hold_person"
+    assert saves[0]["ability"] == "wis"
+    assert saves[0]["dc"] == 13
+    assert saves[0]["success"] is False
+    applied = _payloads(collector, "spell_effect_applied")
+    assert applied == [
+        {
+            "character_id": str(goblin.id),
+            "spell_id": "hold_person",
+            "kind": "condition",
+        }
+    ]
+    assert _payloads(collector, "condition_applied")[0]["condition_type"] == "paralyzed"
+    assert _payloads(collector, "damage_applied") == []
+    spent = _payloads(collector, "slot_spent")
+    assert spent[0]["level"] == 2 and spent[0]["remaining"] == 1
+    assert wizard.spell_slots_used[1] == 1
+
+
+def test_hold_person_successful_save_applies_nothing(ruleset):
+    # 15 - 1 = 14 >= DC 13: the Wisdom save succeeds.
+    seed = _seed_where_after_init(2, [15])
+    engine, combat, collector, game, wizard, goblin = _hold_setup(ruleset, seed)
+
+    result = engine.resolve(game, combat, _hold_proposal(wizard, goblin), collector)
+
+    assert result.valid
+    assert not goblin.has_condition(ConditionType.PARALYZED)
+    saves = _payloads(collector, "spell_save_resolved")
+    assert saves[0]["success"] is True
+    assert _payloads(collector, "spell_effect_applied") == []
+    assert _payloads(collector, "condition_applied") == []
+
+
+def _seed_hold_person_recovery(first: int, fail_all: bool) -> int:
+    """A seed seating the wizard first whose cast-save d20 is `first` and
+    whose next ten d20s (the recovery saves) all fail (or, with
+    ``fail_all=False``, whose first recovery save succeeds)."""
+    for seed in range(1_000_000):
+        roller = DiceRoller(seed=seed)
+        w, g = (roller.roll_d20().natural for _ in range(2))
+        if not (w + 1 > g + 2 and roller.roll_d20().natural == first):
+            continue
+        recoveries = [roller.roll_d20().natural for _ in range(10)]
+        if fail_all and all(natural <= 13 for natural in recoveries):
+            return seed
+        if not fail_all and recoveries[0] >= 14:
+            return seed
+    raise AssertionError("no seed matched the hold-person recovery pattern")
+
+
+def test_hold_person_condition_expires_after_duration(ruleset):
+    # The cast save fails and all ten recovery saves fail: only the duration
+    # can end the condition.
+    seed = _seed_hold_person_recovery(5, fail_all=True)
+    engine, combat, collector, game, wizard, goblin = _hold_setup(ruleset, seed)
+    engine.resolve(game, combat, _hold_proposal(wizard, goblin), collector)
+
+    for _ in range(19):  # nine goblin turn-ends: nine failed recovery saves
+        engine.advance_turn(game, combat, collector)
+    assert goblin.has_condition(ConditionType.PARALYZED)
+    assert find(goblin, ConditionType.PARALYZED).rounds_remaining == 1
+
+    engine.advance_turn(game, combat, collector)  # the tenth turn-end expires it
+    assert not goblin.has_condition(ConditionType.PARALYZED)
+    removed = _payloads(collector, "condition_removed")
+    assert removed[-1]["condition_type"] == "paralyzed"
+    assert removed[-1]["reason"] == "removed"
+
+
+def test_hold_person_recovery_save_ends_condition_early(ruleset):
+    # The cast save fails (5), then the goblin's first recovery save
+    # succeeds: the R4 repeat-save machinery removes the condition at once.
+    seed = _seed_hold_person_recovery(5, fail_all=False)
+    engine, combat, collector, game, wizard, goblin = _hold_setup(ruleset, seed)
+    engine.resolve(game, combat, _hold_proposal(wizard, goblin), collector)
+    assert goblin.has_condition(ConditionType.PARALYZED)
+
+    engine.advance_turn(game, combat, collector)  # the wizard's turn ends
+    engine.advance_turn(game, combat, collector)  # the goblin's turn ends
+
+    assert not goblin.has_condition(ConditionType.PARALYZED)
+    recoveries = _payloads(collector, "recovery_save_resolved")
+    assert recoveries[-1]["condition_type"] == "paralyzed"
+    assert recoveries[-1]["success"] is True
+    removed = _payloads(collector, "condition_removed")
+    assert removed[-1]["condition_type"] == "paralyzed"
+    assert removed[-1]["reason"] == "recovered"
+
+
+def test_hold_person_cannot_target_a_dying_creature(ruleset):
+    seed = _seed_where_after_init(2, [5])
+    engine, combat, collector, game, wizard, goblin = _hold_setup(ruleset, seed)
+    goblin.hit_points = HitPoints(current=0, maximum=7)
+    combat.dying[goblin.id] = DeathSaveTracker()
+
+    result = engine.resolve(game, combat, _hold_proposal(wizard, goblin), collector)
+
+    assert not result.valid
+    assert result.reason == "invalid target"
+    assert not goblin.has_condition(ConditionType.PARALYZED)
+    assert wizard.spell_slots_used[1] == 0  # rejected before the slot is spent
+
+
+def test_save_condition_rejects_a_defeated_target_state():
+    """The shared condition application refuses a defeated target (R4 rule)."""
+    ruleset = load_ruleset(DATA)
+    seed = _seed_where_after_init(2, [5])
+    engine, combat, collector, game, wizard, goblin = _hold_setup(ruleset, seed)
+    engine.resolve(game, combat, _hold_proposal(wizard, goblin), collector)
+    assert goblin.has_condition(ConditionType.PARALYZED)
+    combat.status = CombatStatus.ENDED
+
+    result = apply_condition(
+        game,
+        combat,
+        EventCollector(game_id=game.game_id),
+        goblin.id,
+        ActiveCondition(ConditionType.PARALYZED),
+    )
+
+    assert not result.valid
+    assert result.reason == "combat is not active"

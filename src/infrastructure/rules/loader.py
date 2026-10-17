@@ -15,6 +15,7 @@ from typing import Any
 from domain.character.abilities import AbilityType
 from domain.character.weapon import Weapon
 from domain.rules.classes import ClassData
+from domain.rules.conditions import ConditionType
 from domain.rules.dice import DIE_SIZES
 from domain.rules.errors import RulesetError, UnknownRuleEntry
 from domain.rules.spells import (
@@ -634,6 +635,13 @@ def _condition(row: dict[str, Any], where: str, spell_id: str) -> str:
     effect = _row_effect(row)
     if effect not in _CONDITION_EFFECTS and value:
         raise RulesetError(f"{where} condition must be empty for effect {effect!r}")
+    if value and effect in _CONDITION_EFFECTS:
+        try:
+            ConditionType(value)
+        except ValueError as error:
+            raise RulesetError(
+                f"{where} condition must be a known condition type, got {value!r}"
+            ) from error
     return value
 
 

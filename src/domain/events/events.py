@@ -387,3 +387,16 @@ class SpellSaveResolved(BaseEvent):
     total: int
     dc: int
     success: bool
+
+
+@dataclass(frozen=True)
+class SpellEffectApplied(BaseEvent):
+    """A non-damage spell effect landed (R9 spec §6).
+
+    ``kind`` is the effect marker: ``"condition"`` for a save-applied
+    condition, ``"buff"``/``"utility"`` for the later 9b/9c effects.
+    """
+
+    character_id: CharacterId
+    spell_id: str
+    kind: str
