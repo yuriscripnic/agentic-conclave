@@ -128,6 +128,12 @@ def test_cone_requires_a_direction() -> None:
         template_squares(board(), Square(2, 5), "cone(15)", Square(9, 5), "ne")
 
 
+def test_cone_excludes_squares_behind_the_origin() -> None:
+    squares = set(template_squares(board(), Square(2, 5), "cone(15)", Square(9, 5), "e"))
+    assert Square(1, 5) not in squares  # directly behind the origin
+    assert Square(0, 4) not in squares  # behind and off the ray
+
+
 def test_result_is_sorted_and_deduplicated() -> None:
     result = template_squares(board(), Square(2, 5), "cube(15)", Square(9, 5), None)
     assert result == tuple(sorted(set(result)))

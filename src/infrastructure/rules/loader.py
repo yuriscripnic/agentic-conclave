@@ -41,6 +41,10 @@ _AOE_PATTERN = re.compile(
 _DAMAGE_EFFECTS = frozenset(
     {"spell_attack_damage", "save_damage", "auto_damage", "aoe_save_damage"}
 )
+# R9 9c: heal carries healing dice (the amount restored), so it belongs to
+# the dice-carrying effects for the loader's dice validation — but not to
+# the damage effects (no damage_bonus).
+_DICE_EFFECTS = _DAMAGE_EFFECTS | {"heal"}
 _SAVE_EFFECTS = frozenset({"save_damage", "aoe_save_damage", "save_condition"})
 _CONDITION_EFFECTS = frozenset({"save_condition", "auto_condition"})
 
@@ -572,7 +576,7 @@ def _scaling(row: dict[str, Any], where: str, level: int) -> str:
 def _damage_dice(row: dict[str, Any], where: str, spell_id: str) -> tuple[int, int]:
     count = _non_negative(row, "damage_die_count", where, default=0)
     size = _non_negative(row, "damage_die_size", where, default=0)
-    if _row_effect(row) in _DAMAGE_EFFECTS:
+    if _row_effect(row) in _DICE_EFFECTS:
         if count < 1:
             raise RulesetError(f"{where} damage_die_count must be >= 1, got {count}")
         if size not in DIE_SIZES:
@@ -595,9 +599,9 @@ def _damage_bonus(row: dict[str, Any], where: str, spell_id: str) -> int:
 
 def _damage_type(row: dict[str, Any], where: str, spell_id: str) -> str:
     value = _optional_string(row, "damage_type", where)
-    if _row_effect(row) in _DAMAGE_EFFECTS and not value:
+    if _row_effect(row) in _DICE_EFFECTS and not value:
         raise RulesetError(f"{where} damage_type must be a non-empty string")
-    if _row_effect(row) not in _DAMAGE_EFFECTS and value:
+    if _row_effect(row) not in _DICE_EFFECTS and value:
         raise RulesetError(f"{where} damage_type must be empty for a non-damage effect")
     return value
 

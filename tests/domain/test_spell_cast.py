@@ -231,6 +231,90 @@ class _FakeRuleset:
                 duration_rounds=0,
                 status="active",
             ),
+            "test_action": SpellData(
+                spell_id="test_action",
+                name="Test Action",
+                level=1,
+                classes=("wizard",),
+                casting_time="action",
+                range_ft=60,
+                aoe="",
+                concentration=False,
+                ritual=False,
+                effect="auto_damage",
+                damage_die_count=1,
+                damage_die_size=4,
+                damage_type="force",
+                scaling="none",
+                save_ability="",
+                save_success="",
+                condition="",
+                duration_rounds=0,
+                status="active",
+            ),
+            "test_reaction": SpellData(
+                spell_id="test_reaction",
+                name="Test Reaction",
+                level=1,
+                classes=("wizard",),
+                casting_time="reaction",
+                range_ft=60,
+                aoe="",
+                concentration=False,
+                ritual=False,
+                effect="auto_damage",
+                damage_die_count=1,
+                damage_die_size=4,
+                damage_type="force",
+                scaling="none",
+                save_ability="",
+                save_success="",
+                condition="",
+                duration_rounds=0,
+                status="active",
+            ),
+            "test_heal": SpellData(
+                spell_id="test_heal",
+                name="Test Heal",
+                level=1,
+                classes=("wizard",),
+                casting_time="action",
+                range_ft=5,
+                aoe="",
+                concentration=False,
+                ritual=False,
+                effect="heal",
+                damage_die_count=1,
+                damage_die_size=8,
+                damage_type="healing",
+                scaling="slot_level",
+                save_ability="",
+                save_success="",
+                condition="",
+                duration_rounds=0,
+                status="active",
+            ),
+            "test_utility": SpellData(
+                spell_id="test_utility",
+                name="Test Utility",
+                level=1,
+                classes=("wizard",),
+                casting_time="action",
+                range_ft=0,
+                aoe="",
+                concentration=False,
+                ritual=True,
+                effect="utility",
+                damage_die_count=0,
+                damage_die_size=0,
+                damage_type="",
+                scaling="none",
+                save_ability="",
+                save_success="",
+                condition="",
+                duration_rounds=0,
+                status="active",
+            ),
         }
         self._classes = {
             "wizard": ClassData(
@@ -538,10 +622,10 @@ def test_deferred_spell_rejected(ruleset):
 
 def test_non_action_casting_time_rejected():
     engine, combat, collector, game, wizard, goblin = _spell_setup(_FakeRuleset())
-    wizard.prepare_spells(cantrips=(), prepared=("test_bonus",))
+    wizard.prepare_spells(cantrips=(), prepared=("test_reaction",))
     proposal = SpellCastProposal(
         actor_id=wizard.id,
-        spell_id="test_bonus",
+        spell_id="test_reaction",
         target_id=goblin.id,
         slot_level=1,
     )
@@ -1052,3 +1136,356 @@ def test_save_condition_rejects_a_defeated_target_state():
 
     assert not result.valid
     assert result.reason == "combat is not active"
+
+
+# -- heal / utility / bonus-action casting (9c) ------------------------------------
+
+
+def _cleric() -> Character:
+    cleric = Character(
+        id=CharacterId.generate(),
+        name="Cara",
+        character_type=CharacterType.PLAYER_CHARACTER,
+        character_class=CharacterClass.CLERIC,
+        level=1,
+        ability_scores=AbilityScores(
+            strength=8,
+            dexterity=13,
+            constitution=12,
+            intelligence=10,
+            wisdom=16,
+            charisma=10,
+        ),
+        armor_class=12,
+        speed_ft=30,
+        hit_points=HitPoints(current=10, maximum=10),
+    )
+    cleric.prepare_spells(cantrips=("sacred_flame",), prepared=())
+    return cleric
+
+
+def _wounded_ally(hp_current: int = 4, hp_max: int = 20) -> Character:
+    ally = Character(
+        id=CharacterId.generate(),
+        name="Arin",
+        character_type=CharacterType.PLAYER_CHARACTER,
+        character_class=CharacterClass.FIGHTER,
+        level=1,
+        ability_scores=AbilityScores(
+            strength=16,
+            dexterity=12,
+            constitution=14,
+            intelligence=10,
+            wisdom=10,
+            charisma=10,
+        ),
+        armor_class=16,
+        speed_ft=30,
+        hit_points=HitPoints(current=hp_current, maximum=hp_max),
+    )
+    return ally
+
+
+def _heal_setup(
+    ruleset, seed: int, prepared: tuple[str, ...], cleric_level: int = 1
+):
+    """Cleric + wounded ally (tie on initiative keeps the cleric first)."""
+    cleric = _cleric()
+    cleric.level = cleric_level
+    cleric.prepare_spells(cantrips=("sacred_flame",), prepared=prepared)
+    ally = _wounded_ally()
+    game = _game(cleric, ally)
+    engine = CombatEngine(DiceRoller(seed=seed), ruleset=ruleset)
+    collector = EventCollector(game_id=game.game_id)
+    combat = engine.start(game, (*game.party_ids,), collector)
+    assert combat.active_actor() == cleric.id
+    return engine, combat, collector, game, cleric, ally
+
+
+def _seed_heal(wanted: int, die_size: int = 8) -> int:
+    """A seed seating the cleric first (2 party d20s) whose next roll of
+    1d<die_size> totals `wanted`.
+
+    Cleric and ally share the +1 dex modifier, so an initiative tie keeps
+    the roster order (cleric first); the search requires the cleric's
+    natural roll to be at least the ally's.
+    """
+    for seed in range(1_000_000):
+        roller = DiceRoller(seed=seed)
+        cleric = roller.roll_d20().natural
+        ally = roller.roll_d20().natural
+        if cleric < ally:
+            continue
+        if roller.roll(1, die_size).total == wanted:
+            return seed
+    raise AssertionError("no seed rolled the wanted d8")
+
+
+def test_cure_wounds_data_row_loads(ruleset):
+    spell = ruleset.spell("cure_wounds")
+
+    assert spell.name == "Cure Wounds"
+    assert spell.level == 1
+    assert spell.effect == "heal"
+    assert spell.casting_time == "action"
+    assert spell.range_ft == 5
+    assert spell.scaling == "slot_level"
+    assert spell.damage_die_count == 1 and spell.damage_die_size == 8
+    assert "cleric" in spell.classes
+
+
+def test_healing_word_data_row_loads(ruleset):
+    spell = ruleset.spell("healing_word")
+
+    assert spell.effect == "heal"
+    assert spell.casting_time == "bonus_action"
+    assert spell.range_ft == 60
+    assert spell.scaling == "slot_level"
+    assert spell.damage_die_count == 1 and spell.damage_die_size == 4
+
+
+def test_detect_magic_data_row_loads(ruleset):
+    spell = ruleset.spell("detect_magic")
+
+    assert spell.effect == "utility"
+    assert spell.ritual is True
+    assert spell.range_ft == 0
+    assert "cleric" in spell.classes and "wizard" in spell.classes
+
+
+def test_burning_hands_data_row_loads(ruleset):
+    spell = ruleset.spell("burning_hands")
+
+    assert spell.effect == "aoe_save_damage"
+    assert spell.aoe == "cone(15)"
+    assert spell.save_ability == "dex"
+    assert spell.save_success == "half"
+    assert spell.damage_die_count == 3 and spell.damage_die_size == 6
+    assert spell.scaling == "slot_level"
+
+
+def test_cure_wounds_heals_clamped(ruleset):
+    # 1d8+3 with the d8 seeded to 5: 4/20 -> 12/20.
+    seed = _seed_heal(5)
+    engine, combat, collector, game, cleric, ally = _heal_setup(
+        ruleset, seed, prepared=("cure_wounds",)
+    )
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id, spell_id="cure_wounds", slot_level=1,
+            target_id=ally.id,
+        ),
+        collector,
+    )
+
+    assert result.valid
+    assert ally.hit_points.current == 12
+    assert ally.hit_points.maximum == 20
+    healing = _payloads(collector, "healing_applied")
+    assert len(healing) == 1
+    assert healing[0]["amount"] == 8  # 5 + the wisdom modifier 3
+    assert healing[0]["hp_before"] == 4
+    spent = _payloads(collector, "slot_spent")
+    assert spent and spent[0]["level"] == 1 and spent[0]["remaining"] == 1
+
+
+def test_cure_wounds_upcast_adds_a_die(ruleset):
+    seed = _seed_heal(3)
+    engine, combat, collector, game, cleric, ally = _heal_setup(
+        ruleset, seed, prepared=("cure_wounds",), cleric_level=3
+    )
+    mirror = DiceRoller(seed=seed)
+    mirror.roll_d20()
+    mirror.roll_d20()
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id, spell_id="cure_wounds", slot_level=2,
+            target_id=ally.id,
+        ),
+        collector,
+    )
+
+    assert result.valid
+    expected = mirror.roll(2, 8).total + 3  # 2d8 at slot level 2, +3 wis
+    healing = _payloads(collector, "healing_applied")
+    assert healing[0]["amount"] == expected
+    spent = _payloads(collector, "slot_spent")
+    assert spent[0]["level"] == 2
+
+
+def test_heal_cannot_target_an_enemy(ruleset):
+    seed = _seed_heal(5)
+    cleric = _cleric()
+    cleric.prepare_spells(cantrips=("sacred_flame",), prepared=("cure_wounds",))
+    ally = _wounded_ally()
+    goblin = _goblin()
+    game = _game(cleric, ally, goblin)
+    engine = CombatEngine(DiceRoller(seed=seed), ruleset=ruleset)
+    collector = EventCollector(game_id=game.game_id)
+    combat = engine.start(game, (*game.party_ids, *game.enemy_ids), collector)
+    assert combat.active_actor() == cleric.id
+
+    result = engine.validate(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id, spell_id="cure_wounds", slot_level=1,
+            target_id=goblin.id,
+        ),
+    )
+
+    assert not result.valid
+    assert result.error_code == "invalid_target"
+    assert cleric.spell_slots_used[1] == 0
+
+
+def test_healing_word_uses_bonus_action(ruleset):
+    seed = _seed_heal(2, die_size=4)
+    engine, combat, collector, game, cleric, ally = _heal_setup(
+        ruleset, seed, prepared=("healing_word",)
+    )
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id, spell_id="healing_word", slot_level=1,
+            target_id=ally.id,
+        ),
+        collector,
+    )
+
+    assert result.valid
+    assert ally.hit_points.current == 4 + 2 + 3  # 1d4(2) + wis 3
+    # The bonus pool is spent; the main action stays available.
+    assert combat.economy.bonus_action_taken is True
+    assert combat.economy.action_taken is False
+
+    second = engine.validate(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id, spell_id="healing_word", slot_level=1,
+            target_id=ally.id,
+        ),
+    )
+
+    assert not second.valid
+    assert second.error_code == "action_unavailable"
+
+
+def test_bonus_action_cast_spends_the_bonus_pool_not_the_action():
+    engine, combat, collector, game, wizard, goblin = _spell_setup(_FakeRuleset())
+    wizard.prepare_spells(cantrips=(), prepared=("test_bonus",))
+    proposal = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="test_bonus",
+        target_id=goblin.id,
+        slot_level=1,
+    )
+
+    result = engine.resolve(game, combat, proposal, collector)
+
+    assert result.valid
+    assert combat.economy.bonus_action_taken is True
+    assert combat.economy.action_taken is False
+    assert len(_payloads(collector, "damage_applied")) == 1
+
+
+def test_bonus_action_cast_follows_the_action():
+    # SRD action economy: a bonus-action cast is legal after the main action.
+    engine, combat, collector, game, wizard, goblin = _spell_setup(_FakeRuleset())
+    wizard.prepare_spells(cantrips=(), prepared=("test_action", "test_bonus"))
+    first = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=wizard.id, spell_id="test_action", target_id=goblin.id,
+            slot_level=1,
+        ),
+        collector,
+    )
+    assert first.valid
+    assert combat.economy.action_taken is True
+
+    second = engine.validate(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=wizard.id, spell_id="test_bonus", target_id=goblin.id,
+            slot_level=1,
+        ),
+    )
+
+    assert second.valid
+
+
+def test_utility_cast_records_the_utility_marker():
+    engine, combat, collector, game, wizard, goblin = _spell_setup(_FakeRuleset())
+    wizard.prepare_spells(cantrips=(), prepared=("test_utility",))
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(actor_id=wizard.id, spell_id="test_utility", slot_level=1),
+        collector,
+    )
+
+    assert result.valid
+    types = _types(collector)
+    assert "spell_cast" in types
+    markers = _payloads(collector, "spell_effect_applied")
+    assert len(markers) == 1
+    assert markers[0]["kind"] == "utility"
+    assert markers[0]["spell_id"] == "test_utility"
+    # A leveled utility spell still spends its slot.
+    spent = _payloads(collector, "slot_spent")
+    assert spent and spent[0]["level"] == 1
+
+
+def test_burning_hands_saves_per_creature(ruleset):
+    # Two goblins stand inside the 15-ft cone east of the caster: two saves.
+    seed = _seed_where_after_init(3, [5, 5])  # both dex saves fail (5+2 < 13)
+    board = Board(width=10, height=10)
+    spawns = Spawns(
+        party=(Square(2, 5),), enemies=(Square(4, 4), Square(4, 6))
+    )
+    wizard = _wizard()
+    wizard.prepare_spells(
+        cantrips=("fire_bolt",), prepared=("burning_hands",)
+    )
+    goblins = [_goblin(f"Goblin {i}") for i in range(2)]
+    game = _game(wizard, *goblins)
+    engine = CombatEngine(DiceRoller(seed=seed), ruleset=ruleset)
+    collector = EventCollector(game_id=game.game_id)
+    combat = engine.start(
+        game, (*game.party_ids, *game.enemy_ids), collector,
+        board=board, spawns=spawns,
+    )
+    assert combat.active_actor() == wizard.id
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=wizard.id, spell_id="burning_hands", slot_level=1,
+            direction="e",
+        ),
+        collector,
+    )
+
+    assert result.valid
+    saves = _payloads(collector, "spell_save_resolved")
+    assert len(saves) == 2
+    assert all(save["spell_id"] == "burning_hands" for save in saves)
+    damage = _payloads(collector, "damage_applied")
+    assert len(damage) == 2
+    for goblin, payload in zip(goblins, damage, strict=True):
+        assert goblin.hit_points.current < goblin.hit_points.maximum
+        assert payload["hp_before"] == goblin.hit_points.maximum

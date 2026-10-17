@@ -13,9 +13,12 @@ the proposal (SRD bless names up to three; the MVP carries one), records
 naming them — the mechanical rider (a seeded 1d4 on the ally's attack
 rolls and saving throws while concentration holds) is applied per roll by
 ``domain.rules.spells.bless_d4_bonus``, consulted from attack.py and the
-saving_throw call sites. The heal/utility effects are 9c: until then a
-spell carrying one of those effects reaching this resolver is a
-data-programming defect and raises the ``ValidationError`` guard.
+saving_throw call sites. The 9c effects are also dispatched: ``heal``
+restores hit points through the shared R5 ``heal_and_wake`` rule (dice +
+the spellcasting modifier, upcasting adds one die per slot level above the
+spell's base), and ``utility`` records ``SpellEffectApplied(kind="utility")``
+only. A ``casting_time`` of ``bonus_action`` spends the turn's bonus-action
+pool (``ActionEconomy.use_bonus_action``) instead of the main action.
 
 Every ``concentration = true`` cast ends a held concentration first
 (``ConcentrationBroken(reason="new_spell")``) and then starts the new one
@@ -38,6 +41,7 @@ from domain.character.abilities import AbilityType
 from domain.combat.concentration import break_concentration
 from domain.combat.conditions import apply_condition
 from domain.combat.damage import apply_damage_and_drop
+from domain.combat.healing import heal_and_wake
 from domain.common.errors import ValidationError
 from domain.common.ids import CharacterId
 from domain.events.collector import EventCollector
@@ -51,6 +55,7 @@ from domain.events.events import (
     SpellSaveResolved,
 )
 from domain.rules.actions.base import (
+    ActionCategory,
     ActionType,
     SpellCastProposal,
     ValidationResult,
@@ -96,12 +101,17 @@ _SAVE_ABILITY: dict[str, AbilityType] = {
     "cha": AbilityType.CHARISMA,
 }
 
-#: The 9a effects this resolver dispatches; all need a named target. The
-#: 9b ``save_condition`` effect joins them: a failed save lands the
-#: spell's condition on the named target.
+#: The effects this resolver dispatches that name a target on the proposal.
+#: The 9b ``save_condition`` effect joined the 9a damage effects; 9c's
+#: ``heal`` joins them — its target is an ally, checked by
+#: ``_heal_target_check`` instead of the enemy-facing identity rule.
 _TARGETED_EFFECTS: frozenset[str] = frozenset(
-    {"spell_attack_damage", "save_damage", "auto_damage", "save_condition"}
+    {"spell_attack_damage", "save_damage", "auto_damage", "save_condition", "heal"}
 )
+
+#: Casting times the engine can spend today (9c added the bonus action).
+#: ``reaction`` waits for a reaction pool; ``ritual_note`` is data-only.
+_CASTABLE_CASTING_TIMES: frozenset[str] = frozenset({"action", "bonus_action"})
 
 
 class SpellCastResolver:
@@ -123,12 +133,20 @@ class SpellCastResolver:
     def validate(
         self, game: Game, combat: Combat, proposal: SpellCastProposal
     ) -> ValidationResult:
-        early = validate_turn(game, combat, proposal)
-        if not early.valid:
-            return early
+        # The spell is loaded first so validate_turn can check the right
+        # economy pool: a bonus-action cast spends the bonus-action pool
+        # (R9 9c), the main action stays available for the turn.
         spell = self._spell(proposal)
         if isinstance(spell, ValidationResult):
             return spell
+        category = (
+            ActionCategory.BONUS_ACTION
+            if spell.casting_time == "bonus_action"
+            else None
+        )
+        early = validate_turn(game, combat, proposal, category=category)
+        if not early.valid:
+            return early
         actor = game.characters[proposal.actor_id]
         caster = self._caster_check(actor)
         if caster is not None:
@@ -197,10 +215,10 @@ class SpellCastResolver:
         return None
 
     def _casting_time_check(self, spell: SpellData) -> ValidationResult | None:
-        """Only action-cast spells are castable this task (9c adds bonus actions)."""
-        if spell.casting_time != "action":
+        """Action and bonus-action casts are spendable (9c); the rest wait."""
+        if spell.casting_time not in _CASTABLE_CASTING_TIMES:
             return ValidationResult.reject(
-                f"casting_time {spell.casting_time!r} is not castable as an action",
+                f"casting_time {spell.casting_time!r} is not castable",
                 "invalid_action",
             )
         return None
@@ -229,14 +247,21 @@ class SpellCastResolver:
             # ally is validated as a same-side, living target instead of
             # the enemy-facing identity check.
             identity = self._bless_target_check(game, proposal)
+        elif spell.effect == "heal":
+            # A heal names an ally too (9c): same-side, alive — a dying
+            # (0 hp) ally is a valid target because healing stands them
+            # up (R5's wake rule).
+            identity = self._heal_target_check(game, proposal)
         else:
             identity = self._identity_check(game, combat, proposal)
         if identity is not None:
             return identity
-        if spell.effect == "save_condition":
+        if spell.condition:
             # A condition cannot land on a creature that is down (R4's
             # apply_condition would refuse it after the slot was spent).
-            # Checked before the board block: it is identity, not geometry.
+            # Gated on the spell carrying a condition rather than on the
+            # effect name, so future targeted effects inherit the right
+            # rule without copying save_condition's special case.
             target = game.characters[proposal.target_id]
             if target.is_defeated():
                 return ValidationResult.reject(
@@ -290,6 +315,26 @@ class SpellCastResolver:
             )
         return None
 
+    def _heal_target_check(
+        self, game: Game, proposal: SpellCastProposal
+    ) -> ValidationResult | None:
+        """A heal names a living ally of the caster (R9 9c).
+
+        Same-side rule as the buff: the healed creature is on the caster's
+        side. A merely-defeated (dying, 0 hp) ally is a VALID target —
+        healing is the SRD's way to stand a dying creature up (R5's
+        ``heal_and_wake`` clears the tracker and ``unconscious``) — but a
+        dead one is beyond any spell here.
+        """
+        target = game.characters.get(proposal.target_id)
+        if target is None or target.is_dead():
+            return ValidationResult.reject("invalid target", "invalid_target")
+        if game.side_of(target.id) != game.side_of(proposal.actor_id):
+            return ValidationResult.reject(
+                "cannot heal a member of the other side", "invalid_target"
+            )
+        return None
+
     # -- resolution -----------------------------------------------------------------
 
     def resolve(
@@ -326,7 +371,12 @@ class SpellCastResolver:
                 target_ids=tuple(str(target_id) for target_id in targets),
             )
         )
-        combat.economy.use(ActionType.CAST_SPELL)
+        # A bonus-action cast spends the bonus pool (9c); everything else
+        # spends the main action through the category table.
+        if spell.casting_time == "bonus_action":
+            combat.economy.use_bonus_action()
+        else:
+            combat.economy.use(ActionType.CAST_SPELL)
         remaining = self._spend_slot(actor, spell, proposal)
         if remaining is not None:
             collector.record(
@@ -354,14 +404,18 @@ class SpellCastResolver:
             self._save_condition(game, combat, collector, actor, target, spell)
         elif spell.effect == "buff":
             self._buff(collector, actor, target, spell)
+        elif spell.effect == "heal":
+            self._heal(game, combat, collector, actor, target, spell, proposal)
+        elif spell.effect == "utility":
+            self._utility(collector, actor, spell)
         elif spell.effect == "aoe_save_damage":
             self._aoe_save_damage(
                 game, combat, collector, actor, spell, proposal, squares or ()
             )
         else:
-            # heal/utility are 9c. The closed vocabulary makes any other
-            # value unrepresentable in validated data, so this is a
-            # data-programming defect guard.
+            # auto_condition is deferred (no SRD spell in 9a-9d needs it).
+            # The closed vocabulary makes any other value unrepresentable
+            # in validated data, so this is a data-programming defect guard.
             raise ValidationError(f"spell effect {spell.effect!r} has no resolver")
         if spell.concentration:
             targets_for_concentration = (
@@ -408,6 +462,37 @@ class SpellCastResolver:
                 character_id=target.id,
                 spell_id=spell.spell_id,
                 kind="buff",
+            )
+        )
+
+    def _heal(
+        self, game, combat, collector, actor, target, spell: SpellData, proposal
+    ) -> None:
+        """Restore hit points: the spell's dice plus the spellcasting mod (9c).
+
+        The amount is the rolled dice (upcasting adds one die per slot
+        level above the spell's base, the shared ``spell_damage_dice``
+        rule) plus the caster's spellcasting-ability modifier, clamped by
+        the R5 healing rules — ``heal_and_wake`` caps the gain at the
+        target's maximum and stands a 0-hp target up.
+        """
+        count, size = self._damage_dice(spell, proposal.slot_level)
+        modifier = actor.ability_scores.modifier(self._caster_ability(actor))
+        amount = max(1, self._dice.roll(count, size).total + modifier)
+        heal_and_wake(target, combat, collector, amount)
+
+    def _utility(self, collector: EventCollector, actor, spell: SpellData) -> None:
+        """Record the utility marker on the caster (R9 9c, spec §5-§6).
+
+        A utility spell has no mechanical rider the engine applies; the
+        ``SpellEffectApplied(kind="utility")`` marker events the cast's
+        effect (the ritual path in GameService records the same pair).
+        """
+        collector.record(
+            SpellEffectApplied(
+                character_id=actor.id,
+                spell_id=spell.spell_id,
+                kind="utility",
             )
         )
 

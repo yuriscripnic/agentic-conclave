@@ -209,6 +209,101 @@ condition = ""
 duration_rounds = 10
 status = "active"
 
+# R9 9c: the heal spells — dice plus the caster's spellcasting-ability
+# modifier, clamped to the target's maximum (R5 healing rules); upcasting
+# adds one die per slot level above the spell's base. healing_word is the
+# bonus-action cast: it spends the turn's bonus-action pool, not the action.
+[[spell]]
+spell_id = "cure_wounds"
+name = "Cure Wounds"
+level = 1
+classes = ["cleric"]
+casting_time = "action"
+range_ft = 5
+aoe = ""
+concentration = false
+ritual = false
+effect = "heal"
+damage_die_count = 1
+damage_die_size = 8
+damage_type = "healing"
+scaling = "slot_level"
+save_ability = ""
+save_success = ""
+condition = ""
+duration_rounds = 0
+status = "active"
+
+[[spell]]
+spell_id = "healing_word"
+name = "Healing Word"
+level = 1
+classes = ["cleric"]
+casting_time = "bonus_action"
+range_ft = 60
+aoe = ""
+concentration = false
+ritual = false
+effect = "heal"
+damage_die_count = 1
+damage_die_size = 4
+damage_type = "healing"
+scaling = "slot_level"
+save_ability = ""
+save_success = ""
+condition = ""
+duration_rounds = 0
+status = "active"
+
+# R9 9c: detect_magic is the utility spell — no mechanical rider the engine
+# applies; the cast records SpellCast + SpellEffectApplied(kind="utility").
+# It is also the ritual path's spell: GameService.cast_ritual casts it out
+# of combat without spending a slot.
+[[spell]]
+spell_id = "detect_magic"
+name = "Detect Magic"
+level = 1
+classes = ["cleric", "wizard"]
+casting_time = "action"
+range_ft = 0
+aoe = ""
+concentration = false
+ritual = true
+effect = "utility"
+damage_die_count = 0
+damage_die_size = 0
+damage_type = ""
+scaling = "none"
+save_ability = ""
+save_success = ""
+condition = ""
+duration_rounds = 0
+status = "active"
+
+# R9 9c: burning_hands is the cone spell — a 15-ft cone on the direction
+# parameter (n/e/s/w), a Dexterity save per creature in the template,
+# half damage on a success.
+[[spell]]
+spell_id = "burning_hands"
+name = "Burning Hands"
+level = 1
+classes = ["wizard"]
+casting_time = "action"
+range_ft = 0
+aoe = "cone(15)"
+concentration = false
+ritual = false
+effect = "aoe_save_damage"
+damage_die_count = 3
+damage_die_size = 6
+damage_type = "fire"
+scaling = "slot_level"
+save_ability = "dex"
+save_success = "half"
+condition = ""
+duration_rounds = 0
+status = "active"
+
 # The full-caster slot table (SRD 5.2), identical for wizard and cleric.
 # slots = spell slots of levels 1..9; index = spell level - 1.
 # Exact tables are pinned by the R10 conformance suite.

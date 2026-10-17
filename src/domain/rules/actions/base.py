@@ -169,6 +169,16 @@ class ActionEconomy:
             return not self.reaction_taken
         return True
 
+    def use_bonus_action(self) -> None:
+        """Spend the turn's one bonus action (R9 9c bonus-action casting)."""
+        if self.bonus_action_taken:
+            raise ActionNotAvailableError("bonus action already used this turn")
+        self.bonus_action_taken = True
+
+    def can_take_bonus_action(self) -> bool:
+        """True while the turn's one bonus action is still unspent."""
+        return not self.bonus_action_taken
+
     def reset_for_new_turn(self) -> None:
         self.movement_used_ft = 0
         self.action_taken = False

@@ -52,6 +52,8 @@ from domain.events.events import (
     LevelGained,
     LongRestCompleted,
     ShortRestCompleted,
+    SpellCast,
+    SpellEffectApplied,
 )
 from domain.events.repository import EventRepository
 from domain.rules.actions import (
@@ -755,6 +757,55 @@ class GameService:
                 f"{ability.value} modifier); {len(prepared)} requested"
             )
         character.prepare_spells(cantrips, prepared)
+        self._persist(game)
+
+    def cast_ritual(
+        self, game_id: GameId, character_id: CharacterId, spell_id: str
+    ) -> None:
+        """Cast a ritual spell out of combat, without spending a slot (R9 9c).
+
+        SRD rituals trade a 10-minute casting time for the slot; the engine
+        has no timed-wait concept, so the ritual path is out-of-combat only
+        (during combat the normal action/slot rules govern). Validation:
+        the spell must exist, be a ritual, and be prepared by a caster.
+        Events: ``SpellCast`` (slot_level 0 — no slot was spent) plus the
+        utility marker ``SpellEffectApplied(kind="utility")``.
+        """
+        game = self._game(game_id)
+        combat = self._combats.get(game_id)
+        if combat is not None and combat.status is CombatStatus.ACTIVE:
+            raise InvalidActionError("cannot cast a ritual during combat")
+        character = self._require_character(game, character_id)
+        if self._ruleset is None:
+            raise InvalidActionError(
+                "no ruleset is loaded; spells cannot be cast"
+            )
+        try:
+            spell = self._ruleset.spell(spell_id)
+        except UnknownRuleEntry:
+            raise InvalidActionError(f"unknown spell '{spell_id}'") from None
+        if not spell.ritual:
+            raise InvalidActionError(f"'{spell.name}' is not a ritual")
+        if character.character_class is None or not character.knows_spell(spell_id):
+            raise InvalidActionError(
+                f"the spell is not prepared for '{character.name}'"
+            )
+        collector = self._collector(game)
+        collector.record(
+            SpellCast(
+                character_id=character.id,
+                spell_id=spell.spell_id,
+                slot_level=0,
+                target_ids=(),
+            )
+        )
+        collector.record(
+            SpellEffectApplied(
+                character_id=character.id,
+                spell_id=spell.spell_id,
+                kind="utility",
+            )
+        )
         self._persist(game)
 
     def short_rest(self, game_id: GameId, hit_dice_spent: int) -> TurnReport:

@@ -1549,3 +1549,62 @@ def test_loot_can_move_an_item_and_the_gold_together() -> None:
         ("torch", 2),
         ("gold", 25),
     }
+
+
+# -- ritual casting (R9 9c) ------------------------------------------------
+
+
+def _ritual_game() -> tuple[GameService, GameId, CharacterId]:
+    """A created game with a wizard who has detect_magic prepared, no combat."""
+    service = _spell_service()
+    game_id = service.create_game(CreateGameCommand(seed=1, campaign_name="Ruins"))
+    wiz_id = service.add_character(game_id, _wizard_command())
+    service.prepare_spells(
+        game_id, wiz_id, ["fire_bolt", "magic_missile", "thunderwave", "detect_magic"]
+    )
+    return service, game_id, wiz_id
+
+
+def test_ritual_cast_rejects_in_combat() -> None:
+    service, game_id, wiz_id, gob_id = _spell_game(seed=1)
+    service.prepare_spells(
+        game_id, wiz_id, ["fire_bolt", "magic_missile", "thunderwave", "detect_magic"]
+    )
+
+    with pytest.raises(InvalidActionError):
+        service.cast_ritual(game_id, wiz_id, "detect_magic")
+
+
+def test_ritual_cast_spends_no_slot() -> None:
+    service, game_id, wiz_id = _ritual_game()
+
+    service.cast_ritual(game_id, wiz_id, "detect_magic")
+
+    wiz = _party_member(service, game_id, "Wiz")
+    assert wiz.spell_slots == (2, 0, 0, 0, 0, 0, 0, 0, 0)
+    events = [
+        e
+        for e in service.get_events(game_id)
+        if e.payload.get("spell_id") == "detect_magic"
+    ]
+    types = [e.event_type for e in events]
+    assert "spell_cast" in types
+    assert "spell_effect_applied" in types
+    marker = next(e for e in events if e.event_type == "spell_effect_applied")
+    assert marker.payload["kind"] == "utility"
+    cast = next(e for e in events if e.event_type == "spell_cast")
+    assert cast.payload["slot_level"] == 0
+
+
+def test_ritual_cast_rejects_a_non_ritual_spell() -> None:
+    service, game_id, wiz_id = _ritual_game()
+
+    with pytest.raises(InvalidActionError):
+        service.cast_ritual(game_id, wiz_id, "magic_missile")
+
+
+def test_ritual_cast_rejects_an_unknown_spell() -> None:
+    service, game_id, wiz_id = _ritual_game()
+
+    with pytest.raises(InvalidActionError):
+        service.cast_ritual(game_id, wiz_id, "unknown_ritual")
