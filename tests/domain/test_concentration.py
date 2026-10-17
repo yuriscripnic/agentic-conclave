@@ -51,10 +51,6 @@ def _payloads(collector: EventCollector, event_type: str) -> list[dict]:
     return [e.payload for e in collector.events if e.event_type == event_type]
 
 
-def _events(collector: EventCollector, event_type: str) -> list[dict]:
-    return _payloads(collector, event_type)
-
-
 def _cleric(hp: int = 10) -> Character:
     """A level-3 cleric: DC 13 (WIS +3), con modifier +1, slots (4, 2, 0, ...)."""
     cleric = Character(
@@ -321,21 +317,21 @@ def test_casting_bless_names_the_blessed_ally(ruleset):
     result = engine.resolve(game, combat, _bless_proposal(cleric, fighter), collector)
 
     assert result.valid
-    casts = _events(collector, "spell_cast")
+    casts = _payloads(collector, "spell_cast")
     assert casts[-1]["target_ids"] == [str(fighter.id)]
-    effects = _events(collector, "spell_effect_applied")
+    effects = _payloads(collector, "spell_effect_applied")
     assert effects[-1] == {
         "character_id": str(fighter.id),
         "spell_id": "bless",
         "kind": "buff",
     }
-    started = _events(collector, "concentration_started")
+    started = _payloads(collector, "concentration_started")
     assert started == [{"character_id": str(cleric.id), "spell_id": "bless"}]
     assert cleric.concentrating_on == "bless"
     assert active_blessed(game, fighter.id) is True
     assert active_blessed(game, cleric.id) is False
     assert active_blessed(game, goblin.id) is False
-    spent = _events(collector, "slot_spent")
+    spent = _payloads(collector, "slot_spent")
     assert spent == [{"character_id": str(cleric.id), "level": 1, "remaining": 3}]
 
 
@@ -359,7 +355,7 @@ def test_casting_second_concentration_ends_first(ruleset):
     assert events[-1].event_type == "concentration_started"
     assert events[-1].payload["spell_id"] == "bless"
     assert cleric.concentrating_on == "bless"
-    broken = _events(collector, "concentration_broken")
+    broken = _payloads(collector, "concentration_broken")
     assert len(broken) == 1
 
 
@@ -387,7 +383,7 @@ def test_bless_adds_d4_to_attack_total(ruleset):
     mirror = _mirror_trio_dice(seed)
     d4 = mirror.roll(1, 4).total
     attack = mirror.roll_d20().natural
-    attacks = _events(collector, "attack_resolved")
+    attacks = _payloads(collector, "attack_resolved")
     assert attacks[-1]["attacker_id"] == str(fighter.id)
     assert attacks[-1]["roll"] == attack
     assert attacks[-1]["attack_bonus"] == 4 + d4
@@ -419,7 +415,7 @@ def test_bless_does_not_touch_damage(ruleset):
     mirror.roll(1, 4)  # the bless d4
     mirror.roll_d20()  # the attack roll
     expected = mirror.roll(1, 8).total + 2
-    damage = _events(collector, "damage_applied")
+    damage = _payloads(collector, "damage_applied")
     assert damage[-1]["character_id"] == str(goblin.id)
     assert damage[-1]["amount"] == expected
 
@@ -449,8 +445,8 @@ def test_bless_ends_when_concentration_breaks(ruleset):
         collector,
     )
 
-    save_natural = _events(collector, "saving_throw_resolved")[-1]["roll"]
-    attacks = _events(collector, "attack_resolved")
+    save_natural = _payloads(collector, "saving_throw_resolved")[-1]["roll"]
+    attacks = _payloads(collector, "attack_resolved")
     assert attacks[-1]["attack_bonus"] == 4  # no bless d4
     assert attacks[-1]["roll"] == save_natural
     assert attacks[-1]["total"] == save_natural + 4
@@ -484,7 +480,7 @@ def test_bless_adds_d4_to_saving_throw_total(ruleset):
 
     mirror = _mirror_trio_dice(seed)
     d4 = mirror.roll(1, 4).total
-    saves = _events(collector, "saving_throw_resolved")
+    saves = _payloads(collector, "saving_throw_resolved")
     assert saves[-1]["character_id"] == str(fighter.id)
     assert saves[-1]["modifier"] == d4  # dex +0, so the d4 is the whole bonus
     assert saves[-1]["roll"] == 11
@@ -544,9 +540,9 @@ def test_damage_save_dc_is_max_of_ten_and_half(ruleset):
     apply_damage_and_drop(game, combat, collector, cleric, 30, dice=mirror)
     assert cleric.concentrating_on == "bless"
 
-    saves = _events(collector, "saving_throw_resolved")
+    saves = _payloads(collector, "saving_throw_resolved")
     assert [(s["dc"], s["success"]) for s in saves] == [(10, True), (15, True)]
-    assert [_events(collector, "concentration_broken")] == [[]]
+    assert [_payloads(collector, "concentration_broken")] == [[]]
 
 
 def test_failed_save_breaks_concentration(ruleset):
@@ -558,14 +554,14 @@ def test_failed_save_breaks_concentration(ruleset):
 
     apply_damage_and_drop(game, combat, collector, cleric, 8, dice=mirror)
 
-    broken = _events(collector, "concentration_broken")
+    broken = _payloads(collector, "concentration_broken")
     assert len(broken) == 1
     assert broken[0]["character_id"] == str(cleric.id)
     assert broken[0]["spell_id"] == "bless"
     assert broken[0]["reason"] == "damage"
     assert cleric.concentrating_on is None
     assert active_blessed(game, cleric.id) is False
-    saves = _events(collector, "saving_throw_resolved")
+    saves = _payloads(collector, "saving_throw_resolved")
     assert saves[-1]["dc"] == 10 and saves[-1]["success"] is False
 
 
@@ -576,10 +572,10 @@ def test_damage_to_a_non_concentrating_caster_rolls_no_save(ruleset):
 
     apply_damage_and_drop(game, combat, collector, cleric, 8, dice=mirror)
 
-    assert _events(collector, "saving_throw_requested") == []
-    assert _events(collector, "saving_throw_resolved") == []
-    assert _events(collector, "concentration_broken") == []
-    assert _events(collector, "concentration_started") == []
+    assert _payloads(collector, "saving_throw_requested") == []
+    assert _payloads(collector, "saving_throw_resolved") == []
+    assert _payloads(collector, "concentration_broken") == []
+    assert _payloads(collector, "concentration_started") == []
 
 
 def test_goblin_attack_runs_the_concentration_save_on_the_engine_path(ruleset):
@@ -600,7 +596,7 @@ def test_goblin_attack_runs_the_concentration_save_on_the_engine_path(ruleset):
 
     assert cleric.hit_points.current < cleric.hit_points.maximum
     assert cleric.concentrating_on is None
-    broken = _events(collector, "concentration_broken")
+    broken = _payloads(collector, "concentration_broken")
     assert broken[-1]["reason"] == "damage"
     assert broken[-1]["spell_id"] == "bless"
 
@@ -641,7 +637,7 @@ def test_incapacitation_breaks_concentration(ruleset):
     )
 
     assert result.valid
-    broken = _events(collector, "concentration_broken")
+    broken = _payloads(collector, "concentration_broken")
     assert len(broken) == 1
     assert broken[0]["spell_id"] == "bless"
     assert broken[0]["reason"] == "incapacitated"
@@ -664,7 +660,7 @@ def test_death_breaks_concentration(ruleset):
     apply_damage_and_drop(game, combat, collector, cleric, 30, dice=mirror)
 
     assert cleric.is_dead()
-    broken = _events(collector, "concentration_broken")
+    broken = _payloads(collector, "concentration_broken")
     assert len(broken) == 1
     assert broken[0]["reason"] == "incapacitated"
     assert broken[0]["spell_id"] == "bless"

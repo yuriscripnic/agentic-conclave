@@ -1198,8 +1198,10 @@ def test_hold_person_cannot_target_a_dying_creature(ruleset):
     assert wizard.spell_slots_used[1] == 0  # rejected before the slot is spent
 
 
-def test_save_condition_rejects_a_defeated_target_state():
-    """The shared condition application refuses a defeated target (R4 rule)."""
+def test_save_condition_rejects_an_inactive_combat():
+    """The shared condition application refuses to run outside an active
+    combat (R4 rule); the target itself is not defeated, only the combat
+    status is ENDED."""
     ruleset = load_ruleset(DATA)
     seed = _seed_where_after_init(2, [5])
     engine, combat, collector, game, wizard, goblin = _hold_setup(ruleset, seed)

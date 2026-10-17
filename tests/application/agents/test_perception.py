@@ -358,7 +358,10 @@ def test_nearest_target_returns_none_when_all_dead() -> None:
 
 
 def test_nearest_target_from_enemy_side() -> None:
-    # Off-board ties (no distances) fall back to id order: arin before brix.
+    # This pins the off-board id-order tie-break, not distance selection:
+    # with the actor on the enemy side every party candidate is off the
+    # board, so there are no distances and the fallback (arin before brix)
+    # decides.
     assert nearest_target(_view(active="gob"), "gob", load_ruleset(_RULES_DATA)) == "arin"
 
 

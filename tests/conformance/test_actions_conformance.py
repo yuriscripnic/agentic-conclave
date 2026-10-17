@@ -8,7 +8,6 @@ CombatEngine) with seeded dice; golden values are transcribed from SRD 5.2
 
 from __future__ import annotations
 
-from pathlib import Path
 
 import pytest
 
@@ -17,6 +16,9 @@ from conformance._helpers import (
 )
 from conformance._helpers import (
     goblin as _goblin,
+)
+from conformance._helpers import (
+    load_srd_ruleset,
 )
 from conformance._helpers import (
     scene as _scene,
@@ -49,16 +51,7 @@ from domain.rules.actions import (
 )
 from domain.rules.conditions import ActiveCondition, ConditionType
 from domain.rules.dice import DiceRoller
-from domain.rules.ruleset import Ruleset
 from domain.world.game import Game
-
-DATA = Path("data/rules/dnd5e-srd-5.2")
-
-
-def _ruleset() -> Ruleset:
-    from infrastructure.rules.loader import load_ruleset
-
-    return load_ruleset(DATA)
 
 
 def _cleric() -> Character:
@@ -202,7 +195,7 @@ def _cast_spell_scene():
         wizard,
         goblin,
         first=wizard,
-        ruleset=_ruleset(),
+        ruleset=load_srd_ruleset(),
     )
     return game, engine, combat, collector, wizard
 
@@ -285,7 +278,7 @@ def test_action_economy_across_a_round() -> None:
     cleric.prepare_spells([], ["healing_word"])
     goblin = _goblin()
     seed = _seed_with_rolls([15, 3, 14])  # cleric first; attack natural 14
-    game, engine, combat, collector = _scene(seed, cleric, goblin, first=cleric, ruleset=_ruleset())
+    game, engine, combat, collector = _scene(seed, cleric, goblin, first=cleric, ruleset=load_srd_ruleset())
 
     cast = SpellCastProposal(
         actor_id=cleric.id,
@@ -627,7 +620,7 @@ def test_thunderwave_deviation_pins() -> None:
     else:
         pytest.fail("no seed with failed saves and differing damage")
     game, engine, combat, collector = _scene(
-        seed, wizard, cleric, goblin, first=wizard, ruleset=_ruleset()
+        seed, wizard, cleric, goblin, first=wizard, ruleset=load_srd_ruleset()
     )
     positions_before = dict(combat.positions)
     hp_before = {cid: game.characters[cid].hit_points.current for cid in combat.positions}

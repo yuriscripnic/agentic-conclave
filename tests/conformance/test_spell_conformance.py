@@ -274,7 +274,8 @@ def test_upcast_scaling_fireball_9d6_at_slot_4() -> None:
     wizard = _wizard(level=7)  # slots 4/3/3/1; DC 8+3+3 = 14
     wizard.prepare_spells(["fire_bolt"], ["fireball"])
     goblin = _goblin(hp=60)
-    # A dex +2 goblin fails DC 14 on a natural < 12; the 9d6 sum is read
+    # A dex +2 goblin fails DC 14 on a natural < 12 (a 55% hit rate, so the
+    # 200_000-candidate hunt always lands); the 9d6 sum is read
     # back from the seeded roller (mirrored past the 2 initiative rolls and
     # the save), so the golden amount is the seed's own arithmetic.
     seed = 0
@@ -519,8 +520,10 @@ def test_guiding_bolt_resolves_as_plain_spell_attack_damage() -> None:
     cleric.prepare_spells(["guiding_bolt"], [])
     fighter = _fighter()
     goblin = _goblin(hp=60)
-    # Cleric first (init 15+0 vs 15+3? — the helper's goblin has dex +2, so
-    # a natural 15 + 0 loses to 3 + 2; search a seed seating the cleric).
+    # The cleric must out-initiative both the fighter (dex +3) and the
+    # goblin (dex +2); the hunt below searches for a seed that seats the
+    # cleric first. The condition holds for about 20% of candidate seeds,
+    # so the 200_000-candidate hunt always lands.
     seed = 0
     for candidate in range(200_000):
         roller = DiceRoller(seed=candidate)
@@ -589,10 +592,8 @@ def test_cover_is_not_applied_to_spell_saves() -> None:
         10, 10, cover={Square(1, 0): CoverLevel.THREE_QUARTERS}
     )
     seed = _seed_with_rolls([15, 3, 10])  # cleric first; the save rolls a 10
-    game, engine, combat, collector = _scene(
-        seed, cleric, goblin, first=cleric, ruleset=load_srd_ruleset(),
-    )
-    # Re-seat on the covered board: _scene built an open board, so rebuild.
+    # Built directly on the covered board (not via _scene, which always
+    # builds an open board).
     game = _game(cleric, goblin)
     engine = CombatEngine(DiceRoller(seed=seed), ruleset=load_srd_ruleset())
     collector = EventCollector(game_id=game.game_id)
@@ -624,6 +625,8 @@ def test_thunderwave_push_is_unimplemented() -> None:
     wizard = _wizard(level=1)
     wizard.prepare_spells(["fire_bolt"], ["thunderwave"])
     goblin = _goblin(hp=60)
+    # A dex +2 goblin fails DC 13 on a natural < 11 — a 50% hit rate, so the
+    # 200_000-candidate hunt always lands.
     seed = 0
     for candidate in range(200_000):
         roller = DiceRoller(seed=candidate)
