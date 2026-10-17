@@ -11,7 +11,6 @@ from domain.common.ids import CharacterId
 from domain.rules.skills import SkillType
 from domain.space.square import Square
 
-
 class ActionType(StrEnum):
     ATTACK = "attack"
     ABILITY_CHECK = "ability_check"
@@ -72,6 +71,24 @@ class AttackProposal:
     @property
     def action_type(self) -> ActionType:
         return ActionType.ATTACK
+
+
+@dataclass(frozen=True)
+class MoveProposal:
+    """Moving to one destination square (Bridge design §3).
+
+    The proposal carries only intent — the destination square. The engine
+    decides occupancy, walls, bounds, and the movement cost (§2.1); a path
+    is not part of the vocabulary, so the resolver charges the straight-line
+    distance to the destination.
+    """
+
+    actor_id: CharacterId
+    square: Square
+
+    @property
+    def action_type(self) -> ActionType:
+        return ActionType.MOVE
 
 
 @dataclass(frozen=True)

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from domain.character.abilities import AbilityType
 from domain.common.ids import CampaignId, CharacterId
 from domain.events.base import BaseEvent
+from domain.space.square import Square
 
 
 @dataclass(frozen=True)
@@ -42,6 +43,15 @@ class TurnStarted(BaseEvent):
 class TurnEnded(BaseEvent):
     round_number: int
     actor_id: CharacterId
+
+
+@dataclass(frozen=True)
+class Moved(BaseEvent):
+    """A combatant moved to a destination square (Bridge design §3)."""
+
+    character_id: CharacterId
+    to_square: Square
+    feet: int
 
 
 @dataclass(frozen=True)

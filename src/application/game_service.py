@@ -60,6 +60,7 @@ from domain.rules.actions import (
     ActionType,
     AttackProposal,
     GenericActionProposal,
+    MoveProposal,
     SpellCastProposal,
 )
 from domain.rules.conditions import ConditionType
@@ -360,7 +361,7 @@ class GameService:
 
     def _proposal_from(
         self, command: SubmitActionCommand
-    ) -> AttackProposal | SpellCastProposal | GenericActionProposal:
+    ) -> AttackProposal | MoveProposal | SpellCastProposal | GenericActionProposal:
         if command.action_type == "attack":
             if command.target_id is None:
                 raise InvalidActionError("an attack requires a target")
@@ -368,6 +369,15 @@ class GameService:
                 actor_id=command.actor_id,
                 target_id=command.target_id,
                 weapon_id=command.weapon_id,
+            )
+        if command.action_type == "move":
+            # Bridge design §3: the command carries the destination pair; the
+            # engine owns bounds, walls, occupancy, and the movement cost.
+            if command.square is None:
+                raise InvalidActionError("a move requires a destination square")
+            return MoveProposal(
+                actor_id=command.actor_id,
+                square=Square(command.square[0], command.square[1]),
             )
         if command.action_type == "cast_spell":
             # R9 spec §7: the boundary translates the command carry into the

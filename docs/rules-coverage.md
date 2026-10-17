@@ -7,9 +7,9 @@ Regenerating must reproduce this file byte-for-byte; the freshness test
 ## Actions
 
 Every `ActionType` member and the resolver that owns it. All 18 members
-resolve; none is deferred. `move` is exempt from resolver dispatch by
-design (R3 spec §1): movement spends the turn's movement budget, not the
-action pool, so no resolver consumes an action for it.
+resolve; none is deferred. `move` spends the turn's movement budget, not
+the action pool (R3 spec §1), and resolves through `MoveResolver`
+(Bridge design §3).
 
 | ActionType | Resolver |
 |---|---|
@@ -24,7 +24,7 @@ action pool, so no resolver consumes an action for it.
 | ready | ReadyResolver |
 | search | SearchResolver |
 | use_item | UseItemResolver |
-| move | movement budget (not an action — no resolver) |
+| move | MoveResolver |
 | stabilize | StabilizeResolver |
 | grapple | GrappleResolver |
 | shove | ShoveResolver |

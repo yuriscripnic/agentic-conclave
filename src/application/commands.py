@@ -80,6 +80,9 @@ class SubmitActionCommand:
     slot_level: int = 0
     origin: tuple[int, int] | None = None
     direction: str | None = None
+    # Bridge design §3: the destination square of a move, as a board
+    # coordinate pair parsed into a Square at the boundary.
+    square: tuple[int, int] | None = None
 
 
 @dataclass(frozen=True)

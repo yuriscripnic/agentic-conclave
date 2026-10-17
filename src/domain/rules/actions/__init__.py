@@ -14,6 +14,7 @@ from domain.rules.actions.base import (
     ActionType,
     AttackProposal,
     GenericActionProposal,
+    MoveProposal,
     SpellCastProposal,
     ValidationResult,
 )
@@ -57,6 +58,8 @@ __all__ = [
     "GrappleResolver",
     "HelpResolver",
     "HideResolver",
+    "MoveProposal",
+    "MoveResolver",
     "ReadyResolver",
     "SavingThrowResolver",
     "SearchResolver",
@@ -124,6 +127,10 @@ def __getattr__(name: str):  # noqa: ANN202 - PEP 562 hook
         from domain.rules.actions.hide import HideResolver
 
         return HideResolver
+    if name == "MoveResolver":
+        from domain.rules.actions.move import MoveResolver
+
+        return MoveResolver
     if name == "ReadyResolver":
         from domain.rules.actions.generic import ReadyResolver
 

@@ -1643,3 +1643,80 @@ def test_ritual_cast_rejects_an_unknown_spell() -> None:
 
     with pytest.raises(InvalidActionError):
         service.cast_ritual(game_id, wiz_id, "unknown_ritual")
+
+
+# --- Bridge Task 2: the move action through the submit boundary ---------------
+
+
+def _board_service(
+    seed: int = 42,
+) -> tuple[GameService, GameId, CharacterId, CharacterId]:
+    """Fighter at (2,2), goblin at (3,2) on a 10x10 battle map."""
+    event_store = InMemoryEventRepository()
+    service = GameService(
+        InMemoryGameRepository(event_store),
+        event_store,
+        battle_map=BattleMap(
+            board=Board(width=10, height=10),
+            spawns=Spawns(party=(Square(2, 2),), enemies=(Square(3, 2),)),
+        ),
+    )
+    game_id = service.create_game(CreateGameCommand(seed=seed, campaign_name="Ruins"))
+    arin_id = service.add_character(game_id, _fighter_command())
+    goblin_id = service.add_character(game_id, _goblin_command())
+    service.start_combat(game_id)
+    view = service.get_view(game_id)
+    if view.combat is not None and view.combat.active_actor_id != str(arin_id):
+        # Re-roll the seed until the fighter acts first (initiative is seeded).
+        for next_seed in range(seed + 1, seed + 200):
+            return _board_service(seed=next_seed)
+    return service, game_id, arin_id, goblin_id
+
+
+def test_submit_move_resolves_on_the_grid() -> None:
+    service, game_id, arin_id, _goblin_id = _board_service()
+    report = service.submit_action(
+        SubmitActionCommand(
+            game_id=game_id, actor_id=arin_id, action_type="move", square=(5, 2)
+        )
+    )
+    assert report.accepted is True, report.reason
+    assert any(e.event_type == "moved" for e in report.events)
+    assert report.view.combat is not None
+    assert report.view.combat.map is not None
+    assert report.view.combat.map.positions[str(arin_id)] == (5, 2)
+
+
+def test_submit_move_onto_an_occupied_square_is_rejected() -> None:
+    service, game_id, arin_id, goblin_id = _board_service()
+    report = service.submit_action(
+        SubmitActionCommand(
+            game_id=game_id, actor_id=arin_id, action_type="move", square=(3, 2)
+        )
+    )
+    assert report.accepted is False
+    assert "occupied" in report.reason
+    assert report.view.combat is not None
+    assert report.view.combat.map is not None
+    assert report.view.combat.map.positions[str(arin_id)] == (2, 2)
+    assert report.view.combat.map.positions[str(goblin_id)] == (3, 2)
+
+
+def test_proposal_from_builds_a_move_proposal() -> None:
+    from domain.rules.actions import ActionType, MoveProposal
+
+    service, game_id, arin_id, _goblin_id = _board_service()
+    command = SubmitActionCommand(
+        game_id=game_id, actor_id=arin_id, action_type="move", square=(4, 2)
+    )
+    proposal = service._proposal_from(command)
+    assert isinstance(proposal, MoveProposal)
+    assert proposal.action_type is ActionType.MOVE
+    assert proposal.square == Square(4, 2)
+
+
+def test_proposal_from_requires_a_square_for_a_move() -> None:
+    service, game_id, arin_id, _goblin_id = _board_service()
+    command = SubmitActionCommand(game_id=game_id, actor_id=arin_id, action_type="move")
+    with pytest.raises(InvalidActionError):
+        service._proposal_from(command)

@@ -36,6 +36,8 @@ from domain.rules.actions import (
     GenericActionProposal,
     HelpResolver,
     HideResolver,
+    MoveProposal,
+    MoveResolver,
     ReadyResolver,
     SpellCastProposal,
     SpellCastResolver,
@@ -138,6 +140,10 @@ class CombatEngine:
         self._register(DashResolver())
         self._register(DodgeResolver())
         self._register(DisengageResolver())
+        # Grid movement (Bridge design §3): a move spends the turn's movement
+        # budget, never the action pool; the resolver owns occupancy, bounds,
+        # walls, and cost.
+        self._register(MoveResolver())
         self._register(HelpResolver(diagonal_rule=diagonal_rule))
         self._register(HideResolver(dice))
         self._register(ReadyResolver())
@@ -159,7 +165,8 @@ class CombatEngine:
         self._resolvers[key] = resolver
 
     def _resolver_for(
-        self, proposal: AttackProposal | SpellCastProposal | GenericActionProposal
+        self,
+        proposal: AttackProposal | MoveProposal | SpellCastProposal | GenericActionProposal,
     ) -> ActionResolver:
         resolver = self._resolvers.get(proposal.action_type)
         if resolver is None:
@@ -172,7 +179,7 @@ class CombatEngine:
         self,
         game: Game,
         combat: Combat,
-        proposal: AttackProposal | SpellCastProposal | GenericActionProposal,
+        proposal: AttackProposal | MoveProposal | SpellCastProposal | GenericActionProposal,
     ) -> ValidationResult:
         return self._resolver_for(proposal).validate(game, combat, proposal)
 
@@ -180,7 +187,7 @@ class CombatEngine:
         self,
         game: Game,
         combat: Combat,
-        proposal: AttackProposal | SpellCastProposal | GenericActionProposal,
+        proposal: AttackProposal | MoveProposal | SpellCastProposal | GenericActionProposal,
         collector: EventCollector,
     ) -> ValidationResult:
         return self._resolver_for(proposal).resolve(game, combat, proposal, collector)

@@ -70,9 +70,10 @@ SRD_SKILLS: tuple[str, ...] = (
 
 # --- actions -------------------------------------------------------------------
 # Each resolver class carries a class-level ``action_type``; this map is derived
-# from the resolver registry the CombatEngine registers (R3). MOVE has no
-# resolver by design: movement spends the turn's movement budget, not the
-# action pool (R3 spec §1).
+# from the resolver registry the CombatEngine registers (R3, plus the Bridge's
+# grid-move resolver). MOVE spends the turn's movement budget, not the action
+# pool (R3 spec §1), but it resolves through MoveResolver like every other
+# member (Bridge design §3).
 
 
 def _resolver_classes() -> tuple[type[ActionResolver], ...]:
@@ -86,6 +87,7 @@ def _resolver_classes() -> tuple[type[ActionResolver], ...]:
         GrappleResolver,
         HelpResolver,
         HideResolver,
+        MoveResolver,
         ReadyResolver,
         SavingThrowResolver,
         SearchResolver,
@@ -105,6 +107,7 @@ def _resolver_classes() -> tuple[type[ActionResolver], ...]:
         DisengageResolver,
         HelpResolver,
         HideResolver,
+        MoveResolver,
         ReadyResolver,
         SearchResolver,
         UseItemResolver,
@@ -130,18 +133,15 @@ def _actions_section() -> list[str]:
         "## Actions",
         "",
         "Every `ActionType` member and the resolver that owns it. All 18 members",
-        "resolve; none is deferred. `move` is exempt from resolver dispatch by",
-        "design (R3 spec §1): movement spends the turn's movement budget, not the",
-        "action pool, so no resolver consumes an action for it.",
+        "resolve; none is deferred. `move` spends the turn's movement budget, not",
+        "the action pool (R3 spec §1), and resolves through `MoveResolver`",
+        "(Bridge design §3).",
         "",
         "| ActionType | Resolver |",
         "|---|---|",
     ]
     for member in ActionType:
-        if member is ActionType.MOVE:
-            lines.append("| move | movement budget (not an action — no resolver) |")
-        else:
-            lines.append(f"| {member.value} | {resolvers[member]} |")
+        lines.append(f"| {member.value} | {resolvers[member]} |")
     return lines
 
 

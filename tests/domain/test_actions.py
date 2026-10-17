@@ -19,6 +19,7 @@ from domain.rules.actions import (
     ActionType,
     AttackProposal,
     GenericActionProposal,
+    MoveProposal,
     ValidationResult,
     validate_turn,
 )
@@ -272,15 +273,6 @@ def test_engine_registry_covers_attack_and_dispatches() -> None:
     assert result.valid
     types = [e.event_type for e in collector.drain()]
     assert "attack_requested" in types and "attack_resolved" in types
-
-
-def test_engine_rejects_unregistered_action_type() -> None:
-    game = _game(_fighter(), _goblin())
-    engine, combat, collector = _start(DiceRoller(seed=0), game)
-    actor_id = combat.active_actor()
-    proposal = GenericActionProposal(actor_id=actor_id, action_type=ActionType.MOVE)
-    with pytest.raises(ValidationError):
-        engine.resolve(game, combat, proposal, collector)
 
 
 def test_generic_proposal_defaults_are_none() -> None:
@@ -762,15 +754,6 @@ def test_hide_succeeds_out_of_sight_and_marks_hidden() -> None:
     types = [e.event_type for e in collector.drain()]
     assert types == ["hide_attempted", "hide_resolved"]
     assert fighter.id in combat.hidden
-
-
-def test_every_action_type_except_move_has_a_resolver() -> None:
-    game = _game(_fighter(), _goblin())
-    engine, _combat, _collector = _start(DiceRoller(seed=0), game)
-    for member in ActionType:
-        if member is ActionType.MOVE:  # exempted explicitly (spec §1)
-            continue
-        assert member in engine._resolvers, f"no resolver for {member}"
 
 
 # --- Task 10: attack x effects (dodge, hidden) ---
@@ -2316,3 +2299,110 @@ def test_heal_and_wake_is_the_engine_wake_up_block() -> None:
     removed = [e for e in collector.events if e.event_type == "condition_removed"]
     assert removed
     assert removed[0].payload["reason"] == "removed"
+
+
+# --- Bridge Task 2: the grid-move resolver (MoveProposal, Moved) ---------------
+
+
+def _move_scene(
+    seed: int = 3, walls: tuple[Square, ...] = ()
+) -> tuple[Game, CombatEngine, Combat, EventCollector, Character, Character]:
+    """Fighter at (2,2), goblin at (3,2); the fighter is the active actor."""
+    fighter = _fighter()
+    goblin = _goblin()
+    game = _game(fighter, goblin)
+    board = Board(width=10, height=10, walls=frozenset(walls))
+    spawns = Spawns(party=(Square(x=2, y=2),), enemies=(Square(x=3, y=2),))
+    engine, combat, collector = _start(
+        DiceRoller(seed=seed), game, board=board, spawns=spawns
+    )
+    if combat.active_actor() != fighter.id:
+        combat.entries.reverse()
+        combat.turn_index = 0
+        combat.economy = ActionEconomy(movement_budget_ft=fighter.speed_ft)
+    collector.drain()  # discard the combat_started/initiative_rolled setup events
+    return game, engine, combat, collector, fighter, goblin
+
+
+def test_move_proposal_carries_only_intent() -> None:
+    proposal = MoveProposal(actor_id=CharacterId.generate(), square=Square(3, 4))
+    assert proposal.action_type is ActionType.MOVE
+    assert proposal.square == Square(3, 4)
+
+
+def test_move_updates_the_position_and_spends_movement() -> None:
+    game, engine, combat, collector, fighter, _goblin = _move_scene()
+    proposal = MoveProposal(actor_id=fighter.id, square=Square(5, 2))
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid, result.reason
+    assert combat.positions[fighter.id] == Square(5, 2)
+    assert combat.economy.movement_used_ft == 15  # three squares straight: 15 ft
+    assert "moved" in [event.event_type for event in collector.drain()]
+
+
+def test_move_rejects_an_occupied_square() -> None:
+    game, engine, combat, collector, fighter, goblin = _move_scene()
+    proposal = MoveProposal(actor_id=fighter.id, square=Square(3, 2))
+    result = engine.resolve(game, combat, proposal, collector)
+    assert (result.valid, result.error_code) == (False, "invalid_action")
+    assert "occupied" in result.reason
+    assert combat.positions[fighter.id] == Square(2, 2)  # no state change (§28)
+    assert combat.economy.movement_used_ft == 0
+    assert goblin.id in combat.positions
+
+
+def test_move_rejects_off_board_and_wall_squares() -> None:
+    game, engine, combat, collector, fighter, _goblin = _move_scene(
+        walls=(Square(2, 7),)
+    )
+    off_board = engine.resolve(
+        game, combat, MoveProposal(actor_id=fighter.id, square=Square(10, 2)), collector
+    )
+    assert (off_board.valid, off_board.error_code) == (False, "invalid_action")
+    wall = engine.resolve(
+        game, combat, MoveProposal(actor_id=fighter.id, square=Square(2, 7)), collector
+    )
+    assert (wall.valid, wall.error_code) == (False, "invalid_action")
+    assert combat.positions[fighter.id] == Square(2, 2)
+
+
+def test_move_rejects_when_movement_cannot_cover_the_distance() -> None:
+    game, engine, combat, collector, fighter, _goblin = _move_scene()
+    proposal = MoveProposal(actor_id=fighter.id, square=Square(9, 9))
+    result = engine.resolve(game, combat, proposal, collector)
+    assert (result.valid, result.error_code) == (False, "action_unavailable")
+    assert combat.positions[fighter.id] == Square(2, 2)
+    assert combat.economy.movement_used_ft == 0
+
+
+def test_move_rejects_without_a_board() -> None:
+    fighter = _fighter()
+    goblin = _goblin()
+    game = _game(fighter, goblin)
+    engine, combat, collector = _start(DiceRoller(seed=3), game)
+    if combat.active_actor() != fighter.id:
+        combat.entries.reverse()
+        combat.turn_index = 0
+        combat.economy = ActionEconomy(movement_budget_ft=fighter.speed_ft)
+    collector.drain()
+    result = engine.resolve(
+        game, combat, MoveProposal(actor_id=fighter.id, square=Square(1, 1)), collector
+    )
+    assert (result.valid, result.error_code) == (False, "invalid_action")
+    assert "battle map" in result.reason
+
+
+def test_move_rejects_when_the_actor_is_off_the_board() -> None:
+    game, engine, combat, collector, fighter, _goblin = _move_scene()
+    del combat.positions[fighter.id]
+    result = engine.resolve(
+        game, combat, MoveProposal(actor_id=fighter.id, square=Square(1, 1)), collector
+    )
+    assert (result.valid, result.error_code) == (False, "invalid_action")
+
+
+def test_every_action_type_has_a_resolver() -> None:
+    game = _game(_fighter(), _goblin())
+    engine, _combat, _collector = _start(DiceRoller(seed=0), game)
+    for member in ActionType:
+        assert member in engine._resolvers, f"no resolver for {member}"

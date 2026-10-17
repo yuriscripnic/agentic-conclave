@@ -259,9 +259,10 @@ def _default_scene(action_type: ActionType):
 )
 def test_every_action_type_resolves_with_its_event(action_type: ActionType) -> None:
     """No dead enum members: every action type but MOVE resolves through a
-    registered resolver and records its own event. MOVE is exempted by
-    design (R3 spec §1): movement is not an action — it spends the turn's
-    movement budget, and no resolver consumes the action pool for it."""
+    registered resolver and records its own event. MOVE also has a resolver
+    (Bridge design §3) but is excluded here because the shared scene has no
+    battle map — the grid-move domain tests (tests/domain/test_actions.py)
+    pin its validation and its ``moved`` event."""
     game, engine, combat, collector, actor = _default_scene(action_type)
     proposal = _proposal_for(action_type, game, actor)
     result = engine.resolve(game, combat, proposal, collector)
