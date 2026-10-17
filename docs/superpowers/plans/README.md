@@ -51,8 +51,13 @@ mandated by the Implementation Plan document.
 | 20 | `2026-10-09-rules-core-r7-inventory.md` | R7 Inventory - items, equip, armor to AC, consumables, loot, gold | Complete |
 | 21 | `2026-10-09-rules-core-r8-progression.md` | R8 Progression - XP, level-up, hit dice, ASI, class features | Complete |
 | 22 | `2026-10-16-rules-core-r9-spells.md` | R9 Spellcasting - slots, casting, AoE templates, concentration | Complete |
-| 23 | `<date>-rules-core-r10-conformance.md` | R10 Conformance - seeded SRD conformance and coverage report | Planned |
+| 23 | `2026-10-16-rules-core-r10-conformance.md` | R10 Conformance - seeded SRD conformance and coverage report | Complete |
 | 24 | `<date>-rules-core-bridge.md` | Bridge - re-integrate agents onto the new interfaces; unpause Part III | Planned |
+
+Row 23 completion note: the seeded SRD 5.2 conformance suite, the property
+suite, and the structural no-LLM/dependency gates are green, and the generated
+rules-coverage report is committed at `docs/rules-coverage.md` (freshness-pinned
+by `tests/docs/test_rules_coverage.py`).
 
 Rows 14-24 name their plan files as `<date>-rules-core-<id>.md`; the owning plan
 substitutes its real `YYYY-MM-DD` date when written. Row 13 is this plan.
