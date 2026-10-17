@@ -120,6 +120,9 @@ class GameService:
         self._combats: dict[GameId, Combat] = {}
         self._collectors: dict[GameId, EventCollector] = {}
         self._dice: dict[GameId, DiceRoller] = {}
+        # Bridge design §5: actors whose combat turns are driven outside the
+        # enemy chain (an agent-controlled enemy through AgentTurnService).
+        self._deferred_actors: set[str] = set()
 
     # -- helpers ---------------------------------------------------------
 
@@ -470,6 +473,16 @@ class GameService:
         actor = game.characters[actor_id]
         return actor.hit_points.is_defeated and not actor.is_dead()
 
+    def defer_turns_to(self, actor_ids: Iterable[str]) -> None:
+        """Register actors whose combat turns are driven outside the chain.
+
+        The chain consumes consecutive enemy turns inside ``submit_action``;
+        a registered actor (Bridge design §5: an enemy running through
+        AgentTurnService) stops the chain instead, and their turn is taken
+        by the external driver — under the same engine validation.
+        """
+        self._deferred_actors.update(actor_ids)
+
     def _run_enemy_chain(
         self,
         game: Game,
@@ -481,6 +494,7 @@ class GameService:
         while (
             combat.status is CombatStatus.ACTIVE
             and game.side_of(combat.active_actor()) == "enemies"
+            and combat.active_actor().value not in self._deferred_actors
         ):
             actor_id = combat.active_actor()
             actor = game.characters[actor_id]

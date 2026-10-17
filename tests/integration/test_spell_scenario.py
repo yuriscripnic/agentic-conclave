@@ -1,16 +1,30 @@
 # tests/integration/test_spell_scenario.py
-"""R9 9d exit proof: a Wizard and a Cleric play by SRD spell rules on the grid.
+"""R9 9d exit proof, re-expressed at the Bridge (design §5): a Wizard and a
+Cleric play by SRD spell rules on the grid, and the ENEMIES run the agent
+pipeline — AgentTurnService with a scripted gateway — instead of the retired
+"attacks the first living opponent, never moves" MVP policy.
 
-No LLM anywhere: the casters follow a fixed deterministic script through the
-application layer (GameService.submit_action), the enemy turns run through the
-engine's melee policy, and every assertion lands on recorded events and the
-final view — the SRD spell rules themselves are the domain's job.
+No LLM anywhere: the casters follow a fixed deterministic script through
+GameService.submit_action, the goblins decide through ScriptedAgentGateway
+(move when out of reach, attack when adjacent) under the same engine
+validation, and every assertion lands on recorded events and the final view.
 """
 
 from pathlib import Path
+from typing import Any, Callable
 
 import pytest
 
+from ai.agents.runtime import AgentRuntime
+from ai.models.fake import FakeModelGateway
+from ai.models.profiles import ModelProfile, ModelProfileCatalog
+from application.agents.agent_turn_service import AgentTurnReport, AgentTurnService
+from application.agents.fake_script import ScriptedAgentGateway
+from application.agents.profiles import (
+    AgentProfile,
+    AgentProfileCatalog,
+    AgentStats,
+)
 from application.commands import (
     AddCharacterCommand,
     CreateGameCommand,
@@ -20,6 +34,8 @@ from application.commands import (
 from application.game_service import GameService
 from application.views import GameView
 from application.world_catalog import BattleMap
+from ai.agents.retry import RetryPolicy
+from domain.common.ids import CharacterId
 from domain.space.board import Board, Spawns
 from domain.space.square import Square
 from infrastructure.events.in_memory import InMemoryEventRepository
@@ -27,6 +43,52 @@ from infrastructure.persistence.in_memory import InMemoryGameRepository
 from infrastructure.rules.loader import load_ruleset
 
 DATA = Path("data/rules/dnd5e-srd-5.2")
+
+_MODEL_CATALOG = ModelProfileCatalog(
+    default_provider="fake",
+    profiles={
+        "player": ModelProfile(
+            name="player",
+            provider="fake",
+            model="test-model",
+            temperature=0.1,
+            max_tokens=64,
+        )
+    },
+    pricing={},
+)
+
+_GOBLIN_PROFILE = AgentProfile(
+    name="goblin",
+    character_name="Goblin",
+    character_class="warrior",
+    persona="A snarling raider that closes for the kill.",
+    objective="Reach melee and cut down a party member.",
+    model_profile="player",
+    stats=AgentStats(
+        strength=8,
+        dexterity=14,
+        constitution=10,
+        intelligence=10,
+        wisdom=8,
+        charisma=8,
+        armor_class=13,
+        speed_ft=30,
+        max_hp=45,
+        weapon_id="scimitar",
+        weapon=WeaponSpec(
+            weapon_id="scimitar",
+            name="Scimitar",
+            damage_die_count=1,
+            damage_die_size=6,
+        ),
+    ),
+)
+
+
+def _chebyshev_ft(a: tuple[int, int], b: tuple[int, int]) -> int:
+    """Grid distance in feet (5 ft per square, Chebyshev — the R1 rule)."""
+    return 5 * max(abs(a[0] - b[0]), abs(a[1] - b[1]))
 
 
 def _caster(
@@ -88,11 +150,10 @@ def _service() -> GameService:
     event_store = InMemoryEventRepository()
     battle_map = BattleMap(
         board=Board(width=20, height=20),
-        # Static encounter geometry (the MVP enemy policy does not move):
-        # two goblins spawn melee-adjacent to the cleric, two stand in a far
-        # cluster inside the wizard's fireball radius but outside it for
-        # every ally (fireball centered on a far goblin reaches 20 ft; the
-        # cleric sits 30 ft away, the near goblins 25 ft — 5 ft per square).
+        # Two goblins spawn melee-adjacent to the cleric, two stand in a far
+        # cluster: the far pair must WALK to the fight (the enemy script's
+        # move branch), while the wizard's fireball gate keeps every blast
+        # more than 20 ft from every ally.
         spawns=Spawns(
             party=(Square(2, 8), Square(2, 2)),
             enemies=(Square(3, 8), Square(3, 9), Square(8, 7), Square(8, 9)),
@@ -128,50 +189,100 @@ def _cast(
     )
 
 
-def _play(seed: int):
-    service = _service()
-    game_id = service.create_game(
-        CreateGameCommand(seed=seed, campaign_name="The Ember Shrine")
-    )
-    # The cleric is added first and takes the first party spawn, the one the
-    # enemy melee pair is adjacent to: the policy attacks the first living
-    # opponent, so she tanks the scimitars (the wizard is never in melee
-    # reach of anything).
-    cleric_id = service.add_character(game_id, _caster("Cara", "cleric", "wisdom"))
-    wizard_id = service.add_character(game_id, _caster("Wex", "wizard", "intelligence"))
-    # Deterministic preparation (R9 spec §7): the script's spell list.
-    service.prepare_spells(
-        game_id, wizard_id, ("fire_bolt", "fireball", "magic_missile", "thunderwave")
-    )
-    service.prepare_spells(
-        game_id,
-        cleric_id,
-        ("sacred_flame", "hold_person", "cure_wounds", "guiding_bolt"),
-    )
-    goblin_ids = [
-        service.add_character(game_id, _goblin(f"Goblin {i}")) for i in range(4)
-    ]
-    # The views carry string ids; the script keeps the domain handles so the
-    # proposals carry real CharacterIds (CLAUDE.md §61).
-    service.start_combat(game_id)
+# -- the enemy side of the pipeline -------------------------------------------
 
-    for _ in range(400):
+
+def _enemy_decision(
+    service: GameService, game_id, enemy_id: str
+) -> Callable[[], dict[str, Any]]:
+    """One goblin's scripted decision: close the gap, then cut.
+
+    The decision reads only the projected view (the same information an agent
+    perception carries) and is recomputed before every attempt, so a rejected
+    proposal is re-decided against unchanged state and finally gives way to
+    the deterministic fallback — which is grid-aware (Bridge Task 3).
+    """
+
+    def decide() -> dict[str, Any]:
         view = service.get_view(game_id)
-        assert view.combat is not None
-        if view.combat.status == "ended":
-            break
-        active = view.combat.active_actor_id
-        assert active is not None
-        if active == str(wizard_id):
-            _wizard_turn(service, game_id, view, wizard_id, goblin_ids)
-        elif active == str(cleric_id):
-            _cleric_turn(service, game_id, view, cleric_id, wizard_id, goblin_ids)
-        else:
-            service.run_active_enemy_turns(game_id)
-    else:
-        pytest.fail("combat did not end within 400 iterations")
+        combat = view.combat
+        assert combat is not None and combat.map is not None
+        positions = combat.map.positions
+        me = positions[enemy_id]
+        living = [c for c in view.party if not c.is_defeated]
+        if not living:
+            return {
+                "action_type": "dodge",
+                "public_message": "No one left to fight — I guard.",
+            }
+        target = min(
+            living,
+            key=lambda c: _chebyshev_ft(me, positions[c.id]),
+        )
+        theirs = positions[target.id]
+        if _chebyshev_ft(me, theirs) <= 5:
+            return {
+                "action_type": "attack",
+                "target_id": target.id,
+                "public_message": "I slash at the caster.",
+            }
+        occupied = {
+            square for cid, square in positions.items() if cid != enemy_id
+        }
+        dx = (theirs[0] > me[0]) - (theirs[0] < me[0])
+        dy = (theirs[1] > me[1]) - (theirs[1] < me[1])
+        steps = [
+            (me[0] + dx, me[1] + dy),
+            (me[0] + dx, me[1]),
+            (me[0], me[1] + dy),
+        ]
+        steps = [
+            (x, y)
+            for x, y in steps
+            if 0 <= x < combat.map.width
+            and 0 <= y < combat.map.height
+            and (x, y) not in occupied
+        ]
+        square = steps[0] if steps else (me[0] + dx, me[1] + dy)
+        return {
+            "action_type": "move",
+            "square": [square[0], square[1]],
+            "public_message": "I close the distance.",
+        }
 
-    return service, game_id, service.get_view(game_id), wizard_id, cleric_id
+    return decide
+
+
+def _turn_service(
+    service: GameService, game_id, goblin_ids
+) -> AgentTurnService:
+    """The enemy pipeline: every goblin registered, its turns deferred.
+
+    One shared ScriptedAgentGateway re-enqueues the active goblin's scripted
+    decision before every model call (Bridge design §5), so each enemy turn
+    runs the full decision loop — prompt, structured output, engine
+    validation, retry, fallback — with no real LLM.
+    """
+
+    def decide() -> dict[str, Any]:
+        view = service.get_view(game_id)
+        active = view.combat.active_actor_id if view.combat else None
+        assert active is not None
+        return _enemy_decision(service, game_id, active)()
+
+    scripted = ScriptedAgentGateway(FakeModelGateway(), decide)
+    runtime = AgentRuntime(scripted, RetryPolicy(max_attempts=3))
+    catalog = AgentProfileCatalog(
+        max_action_retries=1, agents={"goblin": _GOBLIN_PROFILE}
+    )
+    turn_service = AgentTurnService(service, runtime, _MODEL_CATALOG, catalog)
+    for goblin_id in goblin_ids:
+        turn_service.register(goblin_id, _GOBLIN_PROFILE)
+    service.defer_turns_to({str(g) for g in goblin_ids})
+    return turn_service
+
+
+# -- the party script ---------------------------------------------------------
 
 
 def _living_goblins(view: GameView, goblin_ids) -> list:
@@ -188,29 +299,59 @@ def _targetable_goblins(view: GameView, goblin_ids) -> list:
     return [gid for gid in goblin_ids if not by_id[str(gid)].is_dead]
 
 
-def _far_cluster(view: GameView, goblin_ids) -> list:
-    """Living goblins standing in the far cluster (x >= 8), fireball fodder."""
-    positions = view.combat.map.positions
-    return [
-        gid
-        for gid in _living_goblins(view, goblin_ids)
-        if positions[str(gid)][0] >= 8
-    ]
+def _ally_squares(view: GameView) -> list[tuple[int, int]]:
+    combat = view.combat
+    assert combat is not None and combat.map is not None
+    return [combat.map.positions[c.id] for c in view.party]
 
 
-def _wizard_turn(service, game_id, view, wizard_id, goblin_ids) -> None:
+def _wizard_turn(
+    service: GameService,
+    game_id,
+    view: GameView,
+    wizard_id,
+    goblin_ids,
+    snapshots: list[dict],
+) -> None:
     me = next(c for c in view.party if c.id == str(wizard_id))
     living = _living_goblins(view, goblin_ids)
     targetable = _targetable_goblins(view, goblin_ids)
     if not targetable:
         service.yield_turn(game_id)
         return
-    # Two fireballs into the far cluster while level-3 slots last ...
-    far = _far_cluster(view, goblin_ids)
-    if me.spell_slots[2] > 0 and len(far) >= 2:
-        report = _cast(service, game_id, wizard_id, "fireball", target_id=far[0])
-        assert report.accepted, f"fireball rejected: {report.reason}"
-        return
+    combat = view.combat
+    assert combat is not None and combat.map is not None
+    positions = combat.map.positions
+    allies = _ally_squares(view)
+
+    def _nearest_ally_ft(square: tuple[int, int]) -> int:
+        return min(_chebyshev_ft(square, ally) for ally in allies)
+
+    # Two fireballs into the thickest far cluster while level-3 slots last —
+    # but the cast is gated on the PROPERTY the safety test pins: no ally
+    # stands within the 20 ft blast radius of the chosen center (the enemies
+    # move now, so the center — not each target — is what threatens her).
+    if me.spell_slots[2] > 0 and living:
+        # max() is stable: ties fall to goblin_ids (roster) order — never to a
+        # random uuid (ids are minted per run, so id-keyed ties would not
+        # reproduce).
+        center = max(
+            living,
+            key=lambda g: _nearest_ally_ft(positions[str(g)]),
+        )
+        center_square = positions[str(center)]
+        blast = [
+            g
+            for g in living
+            if _chebyshev_ft(positions[str(g)], center_square) <= 20
+        ]
+        if len(blast) >= 2 and _nearest_ally_ft(center_square) > 20:
+            snapshots.append(
+                {"positions": dict(positions), "center": center_square}
+            )
+            report = _cast(service, game_id, wizard_id, "fireball", target_id=center)
+            assert report.accepted, f"fireball rejected: {report.reason}"
+            return
     # ... then fire bolts at the first living goblin, or finish a downed one.
     target = living[0] if living else targetable[0]
     report = _cast(service, game_id, wizard_id, "fire_bolt", target_id=target)
@@ -242,6 +383,67 @@ def _cleric_turn(service, game_id, view, cleric_id, wizard_id, goblin_ids) -> No
     assert report.accepted, f"sacred_flame rejected: {report.reason}"
 
 
+def _play(seed: int):
+    service = _service()
+    game_id = service.create_game(
+        CreateGameCommand(seed=seed, campaign_name="The Ember Shrine")
+    )
+    # The cleric is added first and takes the first party spawn, the one the
+    # enemy melee pair is adjacent to: the goblin script closes on the NEAREST
+    # caster, so she tanks the scimitars while the wizard stays out of reach.
+    cleric_id = service.add_character(game_id, _caster("Cara", "cleric", "wisdom"))
+    wizard_id = service.add_character(game_id, _caster("Wex", "wizard", "intelligence"))
+    # Deterministic preparation (R9 spec §7): the script's spell list.
+    service.prepare_spells(
+        game_id, wizard_id, ("fire_bolt", "fireball", "magic_missile", "thunderwave")
+    )
+    service.prepare_spells(
+        game_id,
+        cleric_id,
+        ("sacred_flame", "hold_person", "cure_wounds", "guiding_bolt"),
+    )
+    goblin_ids = [
+        service.add_character(game_id, _goblin(f"Goblin {i}")) for i in range(4)
+    ]
+    # The views carry string ids; the scripts keep the domain handles so the
+    # proposals carry real CharacterIds (CLAUDE.md §61).
+    service.start_combat(game_id)
+    turn_service = _turn_service(service, game_id, goblin_ids)
+    enemy_reports: list[AgentTurnReport] = []
+    fireball_snapshots: list[dict] = []
+
+    for _ in range(400):
+        view = service.get_view(game_id)
+        assert view.combat is not None
+        if view.combat.status == "ended":
+            break
+        active = view.combat.active_actor_id
+        assert active is not None
+        if active == str(wizard_id):
+            _wizard_turn(
+                service, game_id, view, wizard_id, goblin_ids, fireball_snapshots
+            )
+        elif active == str(cleric_id):
+            _cleric_turn(service, game_id, view, cleric_id, wizard_id, goblin_ids)
+        else:
+            enemy_reports.append(
+                turn_service.take_turn(game_id, CharacterId(active))
+            )
+    else:
+        pytest.fail("combat did not end within 400 iterations")
+
+    return (
+        service,
+        game_id,
+        service.get_view(game_id),
+        wizard_id,
+        cleric_id,
+        goblin_ids,
+        enemy_reports,
+        fireball_snapshots,
+    )
+
+
 @pytest.fixture(scope="module")
 def played():
     return _play(seed=0)
@@ -259,8 +461,12 @@ def _payloads(service, game_id, event_type: str) -> list[dict]:
     return [e.payload for e in _events(service, game_id) if e.event_type == event_type]
 
 
+def _goblin_str_ids(goblin_ids) -> set[str]:
+    return {str(g) for g in goblin_ids}
+
+
 def test_combat_ends_with_the_party_up_and_every_goblin_down(played):
-    service, game_id, view, wizard_id, cleric_id = played
+    service, game_id, view, wizard_id, cleric_id, goblin_ids, _, _ = played
 
     assert view.status == "ended"
     assert view.combat is not None and view.combat.status == "ended"
@@ -271,8 +477,49 @@ def test_combat_ends_with_the_party_up_and_every_goblin_down(played):
     assert all(not c.is_dead for c in view.party)
 
 
+def test_enemies_run_the_agent_pipeline(played):
+    """Bridge design §5: the enemy side plays through AgentTurnService —
+    every goblin turn leaves an AgentTurnReport record, the goblins MOVE on
+    the grid (the retired MVP policy never moves), and they attack under the
+    same engine validation as the party."""
+    (
+        service,
+        game_id,
+        view,
+        wizard_id,
+        cleric_id,
+        goblin_ids,
+        enemy_reports,
+        _snapshots,
+    ) = played
+    goblin_str_ids = _goblin_str_ids(goblin_ids)
+
+    assert enemy_reports, "no enemy turn ran through AgentTurnService"
+    assert {report.actor_id for report in enemy_reports} <= goblin_str_ids
+    assert all(
+        report.proposal_source in ("model", "fallback")
+        for report in enemy_reports
+    )
+    # A scripted decision was accepted as a model proposal at least once...
+    assert any(report.accepted for report in enemy_reports)
+    # ... and the grid saw it: an enemy moved (the MVP policy never moves)
+    # and an enemy attack resolved through the engine.
+    moved = [
+        payload
+        for payload in _payloads(service, game_id, "moved")
+        if payload["character_id"] in goblin_str_ids
+    ]
+    assert moved, "an enemy must move — the 'never moves' policy is retired"
+    attacks = [
+        payload
+        for payload in _payloads(service, game_id, "attack_resolved")
+        if payload["attacker_id"] in goblin_str_ids
+    ]
+    assert attacks, "an enemy attack must resolve through the engine"
+
+
 def test_the_casters_play_the_srd_spells(played):
-    service, game_id, view, wizard_id, cleric_id = played
+    service, game_id, view, wizard_id, cleric_id, *_ = played
 
     casts = _payloads(service, game_id, "spell_cast")
     spell_ids = {payload["spell_id"] for payload in casts}
@@ -280,17 +527,26 @@ def test_the_casters_play_the_srd_spells(played):
 
 
 def test_slots_deplete(played):
-    service, game_id, view, wizard_id, cleric_id = played
+    service, game_id, view, wizard_id, cleric_id, *_ = played
 
-    # The script casts fireball while level-3 slots remain: both are spent.
+    # The gate casts fireball while the far cluster is intact; once the
+    # goblins converge the gate rightly closes, so AT LEAST one level-3 slot
+    # is spent on the recorded fireball(s) — and slots of every level 1-3
+    # were spent somewhere in the fight.
     wizard = next(c for c in view.party if c.id == str(wizard_id))
-    assert wizard.spell_slots[2] == 0
+    fireballs = [
+        payload
+        for payload in _payloads(service, game_id, "spell_cast")
+        if payload["spell_id"] == "fireball"
+    ]
+    assert fireballs
+    assert wizard.spell_slots[2] + len(fireballs) == 2
     spent = _payloads(service, game_id, "slot_spent")
     assert {payload["level"] for payload in spent} >= {1, 2, 3}
 
 
 def test_fireball_hits_a_cluster(played):
-    service, game_id, view, wizard_id, cleric_id = played
+    service, game_id, view, wizard_id, cleric_id, *_ = played
 
     fireballs = [
         payload
@@ -301,7 +557,7 @@ def test_fireball_hits_a_cluster(played):
 
 
 def test_hold_person_paralyzes_and_concentration_breaks_on_damage(played):
-    service, game_id, view, wizard_id, cleric_id = played
+    service, game_id, view, wizard_id, cleric_id, *_ = played
 
     applied = _payloads(service, game_id, "condition_applied")
     assert any(payload["condition_type"] == "paralyzed" for payload in applied)
@@ -312,7 +568,7 @@ def test_hold_person_paralyzes_and_concentration_breaks_on_damage(played):
 
 
 def test_the_cleric_heals(played):
-    service, game_id, view, wizard_id, cleric_id = played
+    service, game_id, view, wizard_id, cleric_id, *_ = played
 
     healing = _payloads(service, game_id, "healing_applied")
     assert healing
@@ -321,26 +577,36 @@ def test_the_cleric_heals(played):
 
 def test_fireball_never_threatens_an_ally(played):
     """The wizard's fireball gate is a property, not just script geometry:
-    every recorded fireball target stands more than the 20 ft blast radius
-    (5 ft per square, Chebyshev) from every party member's square, and the
-    wizard — who is never in melee reach — takes no damage at all."""
-    service, game_id, view, wizard_id, cleric_id = played
+    every recorded fireball, judged against the positions AT ITS CAST (the
+    enemies move now, so final positions would lie), has its 20 ft blast
+    radius (5 ft per square, Chebyshev) reach no party member's square, and
+    the wizard — never in goblin reach — takes no damage at all."""
+    (
+        service,
+        game_id,
+        view,
+        wizard_id,
+        cleric_id,
+        goblin_ids,
+        _reports,
+        fireball_snapshots,
+    ) = played
 
-    positions = view.combat.map.positions
-    party_squares = [positions[c.id] for c in view.party]
     fireballs = [
         payload
         for payload in _payloads(service, game_id, "spell_cast")
         if payload["spell_id"] == "fireball"
     ]
     assert fireballs
-    for payload in fireballs:
-        for target_id in payload["target_ids"]:
-            target = positions[target_id]
-            for ally in party_squares:
-                chebyshev_ft = 5 * max(abs(target[0] - ally[0]), abs(target[1] - ally[1]))
-                assert chebyshev_ft > 20, (
-                    f"fireball target {target} within 20 ft of ally {ally}"
+    assert len(fireball_snapshots) == len(fireballs)
+    party_str_ids = {str(c.id) for c in view.party}
+    for payload, snapshot in zip(fireballs, fireball_snapshots):
+        positions = snapshot["positions"]
+        center = snapshot["center"]
+        for cid, square in positions.items():
+            if cid in party_str_ids:
+                assert _chebyshev_ft(square, center) > 20, (
+                    f"ally {cid} at {square} within 20 ft of blast center {center}"
                 )
     wounded = {
         payload["character_id"]
