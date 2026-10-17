@@ -399,6 +399,52 @@ def test_advance_auto_passes_a_dying_human_actor() -> None:
     assert "death_save_resolved" in types
 
 
+def test_advance_auto_passes_a_downed_agent_controlled_actor() -> None:
+    # Review round 1: the R5 auto-pass must precede the agent branch — a
+    # downed (dying) actor controlled by an agent is not a proposer; feeding
+    # them into take_turn would run the decision loop no downed proposer was
+    # designed for. kind == "dying" proves the pipeline did not run (the agent
+    # branch answers kind == "agent").
+    from domain.combat.state import DeathSaveTracker
+    from domain.common.ids import CharacterId
+    from domain.rules.conditions import ActiveCondition, ConditionType
+
+    session = open_session(
+        SessionConfig(seed=42, agent_mode="fake", gm_mode="fake")
+    )
+    _drain(session)
+    service = session.game_service
+    game_id = session.game_id
+    view = service.get_view(game_id)
+    combat = service._combats[game_id]
+    actor_id = CharacterId(view.combat.active_actor_id)
+    assert session.turn_service is not None
+    # The drained active actor is the human's; pick an agent-controlled party
+    # member instead and force their turn up.
+    controlled = [
+        member.id
+        for member in view.party
+        if session.turn_service.is_agent_controlled(CharacterId(member.id))
+    ]
+    assert controlled
+    actor_id = CharacterId(controlled[0])
+    actor = service._game(game_id).characters[actor_id]
+    actor.apply_damage(actor.hit_points.current)
+    actor.add_condition(ActiveCondition(type=ConditionType.UNCONSCIOUS))
+    combat.dying[actor_id] = DeathSaveTracker()
+    combat.turn_index = [
+        i for i, e in enumerate(combat.entries) if e.character_id == actor_id
+    ][0]
+
+    pending = advance(session)
+
+    assert pending is not None
+    assert pending.kind == "dying"
+    assert pending.agent_report is None
+    types = [e.event_type for e in pending.turn_report.events]
+    assert "death_save_resolved" in types
+
+
 def test_parse_input_stabilize_verb() -> None:
     assert parse_input("stabilize brix") == ("stabilize", "brix")
     assert parse_input("STABILIZE mira") == ("stabilize", "mira")

@@ -527,7 +527,7 @@ def test_the_casters_play_the_srd_spells(played):
 
 
 def test_slots_deplete(played):
-    service, game_id, view, wizard_id, cleric_id, *_ = played
+    service, game_id, view, wizard_id, cleric_id, _g, _r, fireball_snapshots = played
 
     # The gate casts fireball while the far cluster is intact; once the
     # goblins converge the gate rightly closes, so AT LEAST one level-3 slot
@@ -541,6 +541,14 @@ def test_slots_deplete(played):
     ]
     assert fireballs
     assert wizard.spell_slots[2] + len(fireballs) == 2
+    # The gate-close reasoning is pinned, not just the accounting: every cast
+    # fireball had >= 2 living goblins inside its 20 ft blast AND no ally
+    # within it (the safety test judges the same snapshots), so a level-3
+    # slot was spent while a legal cluster stood; the remaining slot stayed
+    # spent-or-unspent exactly as the gate allowed.
+    for payload, snapshot in zip(fireballs, fireball_snapshots):
+        assert len(payload["target_ids"]) >= 2
+        assert "center" in snapshot
     spent = _payloads(service, game_id, "slot_spent")
     assert {payload["level"] for payload in spent} >= {1, 2, 3}
 

@@ -143,6 +143,16 @@ def advance(session: GameSession) -> PendingTurn | None:
     actor = combat.active_actor_id
     if actor is None:
         return None
+    # R5 first (review round 1): a downed actor — dying or stabilized, party
+    # OR a deferred enemy — proposes nothing, whether or not an agent controls
+    # them; their turn auto-passes and the death save rolls at its end. This
+    # check must precede the agent branch or a downed agent-controlled actor
+    # would be fed into the decision loop no downed proposer was designed for.
+    if service.active_actor_is_down(session.game_id):
+        # R5: a downed (dying or stabilized) human actor proposes nothing —
+        # the turn auto-passes, rolling the death save at its end.
+        report = service.yield_turn(session.game_id)
+        return PendingTurn(kind="dying", turn_report=report)
     # Bridge design §5: an agent-controlled actor (party OR a deferred enemy)
     # takes its turn through the pipeline; the rest of the enemy side runs the
     # chain. The check precedes the enemy branch so a deferred enemy is not
@@ -167,11 +177,6 @@ def advance(session: GameSession) -> PendingTurn | None:
         report = service.run_active_enemy_turns(session.game_id)
         gm_result = _gm_react(session, report, correlation_id=new_correlation_id())
         return PendingTurn(kind="enemy", turn_report=report, gm_result=gm_result)
-    if service.active_actor_is_down(session.game_id):
-        # R5: a downed (dying or stabilized) human actor proposes nothing —
-        # the turn auto-passes, rolling the death save at its end.
-        report = service.yield_turn(session.game_id)
-        return PendingTurn(kind="dying", turn_report=report)
     return None
 
 
