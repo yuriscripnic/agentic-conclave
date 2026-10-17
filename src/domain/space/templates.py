@@ -2,10 +2,12 @@
 
 Templates are computed from square **centers**, never corners: a template
 square is affected when its center satisfies the shape rule and the
-center-to-origin segment crosses no wall (line of effect).  R1's
-corner-peeking sight rule deliberately does not apply to templates -- a wall
-between the centers blocks the spell even when a corner graze would see past
-it.
+center-to-origin segment crosses no wall (line of effect).  The wall test
+is ``_cell_blocks``' center-line rule: a wall blocks when the segment
+overlaps the wall cell with positive length, and only a single contact at
+one of the cell's four corner points is exempt (R1's corner-touch rule) --
+so a wall between the centers blocks the spell unless the segment merely
+grazes a wall corner.
 
 Shapes:
 - ``sphere(radius_ft)``: every square whose center distance from the origin
