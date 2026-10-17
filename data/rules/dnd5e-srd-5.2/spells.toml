@@ -304,6 +304,2498 @@ condition = ""
 duration_rounds = 0
 status = "active"
 
+
+[[spell]]
+spell_id = "acid_splash"
+name = "Acid Splash"
+level = 0
+classes = ["wizard"]
+casting_time = "action"
+range_ft = 60
+aoe = "sphere(5)"
+concentration = false
+ritual = false
+effect = "aoe_save_damage"
+damage_die_count = 1
+damage_die_size = 6
+damage_type = "acid"
+scaling = "cantrip"
+save_ability = "dex"
+save_success = "none"
+status = "active"
+
+[[spell]]
+spell_id = "chill_touch"
+name = "Chill Touch"
+level = 0
+classes = ["wizard"]
+casting_time = "action"
+range_ft = 5
+aoe = ""
+concentration = false
+ritual = false
+effect = "spell_attack_damage"
+damage_die_count = 1
+damage_die_size = 10
+damage_type = "necrotic"
+scaling = "cantrip"
+status = "active"
+
+[[spell]]
+spell_id = "dancing_lights"
+name = "Dancing Lights"
+level = 0
+classes = ["wizard"]
+casting_time = "action"
+range_ft = 120
+aoe = ""
+concentration = true
+ritual = false
+effect = "utility"
+damage_die_count = 0
+damage_die_size = 0
+scaling = "cantrip"
+status = "active"
+
+[[spell]]
+spell_id = "elementalism"
+name = "Elementalism"
+level = 0
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "guidance"
+name = "Guidance"
+level = 0
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "light"
+name = "Light"
+level = 0
+classes = ["cleric", "wizard"]
+casting_time = "action"
+range_ft = 5
+aoe = ""
+concentration = false
+ritual = false
+effect = "utility"
+damage_die_count = 0
+damage_die_size = 0
+scaling = "cantrip"
+status = "active"
+
+[[spell]]
+spell_id = "mage_hand"
+name = "Mage Hand"
+level = 0
+classes = ["wizard"]
+casting_time = "action"
+range_ft = 30
+aoe = ""
+concentration = false
+ritual = false
+effect = "utility"
+damage_die_count = 0
+damage_die_size = 0
+scaling = "cantrip"
+status = "active"
+
+[[spell]]
+spell_id = "mending"
+name = "Mending"
+level = 0
+classes = ["cleric", "wizard"]
+casting_time = "action"
+range_ft = 5
+aoe = ""
+concentration = false
+ritual = false
+effect = "utility"
+damage_die_count = 0
+damage_die_size = 0
+scaling = "cantrip"
+status = "active"
+
+[[spell]]
+spell_id = "message"
+name = "Message"
+level = 0
+classes = ["wizard"]
+casting_time = "action"
+range_ft = 120
+aoe = ""
+concentration = false
+ritual = false
+effect = "utility"
+damage_die_count = 0
+damage_die_size = 0
+scaling = "cantrip"
+status = "active"
+
+[[spell]]
+spell_id = "minor_illusion"
+name = "Minor Illusion"
+level = 0
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "poison_spray"
+name = "Poison Spray"
+level = 0
+classes = ["wizard"]
+casting_time = "action"
+range_ft = 30
+aoe = ""
+concentration = false
+ritual = false
+effect = "spell_attack_damage"
+damage_die_count = 1
+damage_die_size = 12
+damage_type = "poison"
+scaling = "cantrip"
+status = "active"
+
+[[spell]]
+spell_id = "prestidigitation"
+name = "Prestidigitation"
+level = 0
+classes = ["wizard"]
+casting_time = "action"
+range_ft = 10
+aoe = ""
+concentration = false
+ritual = false
+effect = "utility"
+damage_die_count = 0
+damage_die_size = 0
+scaling = "cantrip"
+status = "active"
+
+[[spell]]
+spell_id = "ray_of_frost"
+name = "Ray of Frost"
+level = 0
+classes = ["wizard"]
+casting_time = "action"
+range_ft = 60
+aoe = ""
+concentration = false
+ritual = false
+effect = "spell_attack_damage"
+damage_die_count = 1
+damage_die_size = 8
+damage_type = "cold"
+scaling = "cantrip"
+status = "active"
+
+[[spell]]
+spell_id = "resistance"
+name = "Resistance"
+level = 0
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "shocking_grasp"
+name = "Shocking Grasp"
+level = 0
+classes = ["wizard"]
+casting_time = "action"
+range_ft = 5
+aoe = ""
+concentration = false
+ritual = false
+effect = "spell_attack_damage"
+damage_die_count = 1
+damage_die_size = 8
+damage_type = "lightning"
+scaling = "cantrip"
+status = "active"
+
+[[spell]]
+spell_id = "spare_the_dying"
+name = "Spare the Dying"
+level = 0
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "thaumaturgy"
+name = "Thaumaturgy"
+level = 0
+classes = ["cleric"]
+casting_time = "action"
+range_ft = 30
+aoe = ""
+concentration = false
+ritual = false
+effect = "utility"
+damage_die_count = 0
+damage_die_size = 0
+scaling = "cantrip"
+status = "active"
+
+[[spell]]
+spell_id = "true_strike"
+name = "True Strike"
+level = 0
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "alarm"
+name = "Alarm"
+level = 1
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "bane"
+name = "Bane"
+level = 1
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "charm_person"
+name = "Charm Person"
+level = 1
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "condition or forced behavior is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "chromatic_orb"
+name = "Chromatic Orb"
+level = 1
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "color_spray"
+name = "Color Spray"
+level = 1
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "condition or forced behavior is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "command"
+name = "Command"
+level = 1
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "condition or forced behavior is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "comprehend_languages"
+name = "Comprehend Languages"
+level = 1
+classes = ["wizard"]
+casting_time = "action"
+range_ft = 0
+aoe = ""
+concentration = false
+ritual = false
+effect = "utility"
+damage_die_count = 0
+damage_die_size = 0
+scaling = "none"
+status = "active"
+
+[[spell]]
+spell_id = "create_or_destroy_water"
+name = "Create or Destroy Water"
+level = 1
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "detect_evil_and_good"
+name = "Detect Evil and Good"
+level = 1
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "detect_poison_and_disease"
+name = "Detect Poison and Disease"
+level = 1
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "disguise_self"
+name = "Disguise Self"
+level = 1
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "transformation or terrain change is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "expeditious_retreat"
+name = "Expeditious Retreat"
+level = 1
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "false_life"
+name = "False Life"
+level = 1
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "feather_fall"
+name = "Feather Fall"
+level = 1
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "find_familiar"
+name = "Find Familiar"
+level = 1
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "summoning a creature or object is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "floating_disk"
+name = "Floating Disk"
+level = 1
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "fog_cloud"
+name = "Fog Cloud"
+level = 1
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "cylinder template is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "grease"
+name = "Grease"
+level = 1
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "condition or forced behavior is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "hideous_laughter"
+name = "Hideous Laughter"
+level = 1
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "condition or forced behavior is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "ice_knife"
+name = "Ice Knife"
+level = 1
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "identify"
+name = "Identify"
+level = 1
+classes = ["wizard"]
+casting_time = "action"
+range_ft = 5
+aoe = ""
+concentration = false
+ritual = false
+effect = "utility"
+damage_die_count = 0
+damage_die_size = 0
+scaling = "none"
+status = "active"
+
+[[spell]]
+spell_id = "illusory_script"
+name = "Illusory Script"
+level = 1
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "inflict_wounds"
+name = "Inflict Wounds"
+level = 1
+classes = ["cleric"]
+casting_time = "action"
+range_ft = 5
+aoe = ""
+concentration = false
+ritual = false
+effect = "save_damage"
+damage_die_count = 2
+damage_die_size = 10
+damage_type = "necrotic"
+scaling = "slot_level"
+save_ability = "con"
+save_success = "half"
+status = "active"
+
+[[spell]]
+spell_id = "jump"
+name = "Jump"
+level = 1
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "longstrider"
+name = "Longstrider"
+level = 1
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "mage_armor"
+name = "Mage Armor"
+level = 1
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "protection_from_evil_and_good"
+name = "Protection from Evil and Good"
+level = 1
+classes = ["cleric", "wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "purify_food_and_drink"
+name = "Purify Food and Drink"
+level = 1
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "ray_of_sickness"
+name = "Ray of Sickness"
+level = 1
+classes = ["wizard"]
+casting_time = "action"
+range_ft = 60
+aoe = ""
+concentration = false
+ritual = false
+effect = "spell_attack_damage"
+damage_die_count = 2
+damage_die_size = 8
+damage_type = "poison"
+scaling = "slot_level"
+status = "active"
+
+[[spell]]
+spell_id = "sanctuary"
+name = "Sanctuary"
+level = 1
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "shield"
+name = "Shield"
+level = 1
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "shield_of_faith"
+name = "Shield of Faith"
+level = 1
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "silent_image"
+name = "Silent Image"
+level = 1
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "sleep"
+name = "Sleep"
+level = 1
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "condition or forced behavior is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "unseen_servant"
+name = "Unseen Servant"
+level = 1
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "acid_arrow"
+name = "Acid Arrow"
+level = 2
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "aid"
+name = "Aid"
+level = 2
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "alter_self"
+name = "Alter Self"
+level = 2
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "arcane_lock"
+name = "Arcane Lock"
+level = 2
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "arcanists_magic_aura"
+name = "Arcanist's Magic Aura"
+level = 2
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "augury"
+name = "Augury"
+level = 2
+classes = ["cleric", "wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "blindness_deafness"
+name = "Blindness/Deafness"
+level = 2
+classes = ["cleric", "wizard"]
+casting_time = "action"
+range_ft = 120
+aoe = ""
+concentration = false
+ritual = false
+effect = "save_condition"
+damage_die_count = 0
+damage_die_size = 0
+scaling = "none"
+save_ability = "con"
+save_success = "none"
+condition = "blinded"
+duration_rounds = 10
+status = "active"
+
+[[spell]]
+spell_id = "blur"
+name = "Blur"
+level = 2
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "calm_emotions"
+name = "Calm Emotions"
+level = 2
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "continual_flame"
+name = "Continual Flame"
+level = 2
+classes = ["cleric", "wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "darkness"
+name = "Darkness"
+level = 2
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "cylinder template is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "darkvision"
+name = "Darkvision"
+level = 2
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "detect_thoughts"
+name = "Detect Thoughts"
+level = 2
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "dragons_breath"
+name = "Dragon's Breath"
+level = 2
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "enhance_ability"
+name = "Enhance Ability"
+level = 2
+classes = ["cleric", "wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "enlarge_reduce"
+name = "Enlarge/Reduce"
+level = 2
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "find_traps"
+name = "Find Traps"
+level = 2
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "flaming_sphere"
+name = "Flaming Sphere"
+level = 2
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "gentle_repose"
+name = "Gentle Repose"
+level = 2
+classes = ["cleric", "wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "gust_of_wind"
+name = "Gust of Wind"
+level = 2
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "invisibility"
+name = "Invisibility"
+level = 2
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "knock"
+name = "Knock"
+level = 2
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "lesser_restoration"
+name = "Lesser Restoration"
+level = 2
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "levitate"
+name = "Levitate"
+level = 2
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "locate_object"
+name = "Locate Object"
+level = 2
+classes = ["cleric", "wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "magic_mouth"
+name = "Magic Mouth"
+level = 2
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "magic_weapon"
+name = "Magic Weapon"
+level = 2
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "mind_spike"
+name = "Mind Spike"
+level = 2
+classes = ["wizard"]
+casting_time = "action"
+range_ft = 120
+aoe = ""
+concentration = true
+ritual = false
+effect = "save_damage"
+damage_die_count = 3
+damage_die_size = 8
+damage_type = "psychic"
+scaling = "slot_level"
+save_ability = "wis"
+save_success = "half"
+status = "active"
+
+[[spell]]
+spell_id = "mirror_image"
+name = "Mirror Image"
+level = 2
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "misty_step"
+name = "Misty Step"
+level = 2
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "phantasmal_force"
+name = "Phantasmal Force"
+level = 2
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "condition or forced behavior is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "prayer_of_healing"
+name = "Prayer of Healing"
+level = 2
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "protection_from_poison"
+name = "Protection from Poison"
+level = 2
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "ray_of_enfeeblement"
+name = "Ray of Enfeeblement"
+level = 2
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "condition or forced behavior is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "rope_trick"
+name = "Rope Trick"
+level = 2
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "scorching_ray"
+name = "Scorching Ray"
+level = 2
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "see_invisibility"
+name = "See Invisibility"
+level = 2
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "shatter"
+name = "Shatter"
+level = 2
+classes = ["wizard"]
+casting_time = "action"
+range_ft = 60
+aoe = "sphere(10)"
+concentration = false
+ritual = false
+effect = "aoe_save_damage"
+damage_die_count = 3
+damage_die_size = 8
+damage_type = "thunder"
+scaling = "slot_level"
+save_ability = "con"
+save_success = "half"
+status = "active"
+
+[[spell]]
+spell_id = "silence"
+name = "Silence"
+level = 2
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "spider_climb"
+name = "Spider Climb"
+level = 2
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "spiritual_weapon"
+name = "Spiritual Weapon"
+level = 2
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "summoning a creature or object is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "suggestion"
+name = "Suggestion"
+level = 2
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "condition or forced behavior is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "warding_bond"
+name = "Warding Bond"
+level = 2
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "web"
+name = "Web"
+level = 2
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "zone_of_truth"
+name = "Zone of Truth"
+level = 2
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "animate_dead"
+name = "Animate Dead"
+level = 3
+classes = ["cleric", "wizard"]
+status = "deferred"
+deferred_reason = "raising or creating undead is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "beacon_of_hope"
+name = "Beacon of Hope"
+level = 3
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "bestow_curse"
+name = "Bestow Curse"
+level = 3
+classes = ["cleric", "wizard"]
+status = "deferred"
+deferred_reason = "condition or forced behavior is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "blink"
+name = "Blink"
+level = 3
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "clairvoyance"
+name = "Clairvoyance"
+level = 3
+classes = ["cleric", "wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "counterspell"
+name = "Counterspell"
+level = 3
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "create_food_and_water"
+name = "Create Food and Water"
+level = 3
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "daylight"
+name = "Daylight"
+level = 3
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "cylinder template is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "dispel_magic"
+name = "Dispel Magic"
+level = 3
+classes = ["cleric", "wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "fear"
+name = "Fear"
+level = 3
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "condition or forced behavior is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "fly"
+name = "Fly"
+level = 3
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "gaseous_form"
+name = "Gaseous Form"
+level = 3
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "transformation or terrain change is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "glyph_of_warding"
+name = "Glyph of Warding"
+level = 3
+classes = ["cleric", "wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "haste"
+name = "Haste"
+level = 3
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "hypnotic_pattern"
+name = "Hypnotic Pattern"
+level = 3
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "condition or forced behavior is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "lightning_bolt"
+name = "Lightning Bolt"
+level = 3
+classes = ["wizard"]
+casting_time = "action"
+range_ft = 0
+aoe = "line(100,5)"
+concentration = false
+ritual = false
+effect = "aoe_save_damage"
+damage_die_count = 8
+damage_die_size = 6
+damage_type = "lightning"
+scaling = "slot_level"
+save_ability = "dex"
+save_success = "half"
+status = "active"
+
+[[spell]]
+spell_id = "magic_circle"
+name = "Magic Circle"
+level = 3
+classes = ["cleric", "wizard"]
+status = "deferred"
+deferred_reason = "summoning a creature or object is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "major_image"
+name = "Major Image"
+level = 3
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "mass_healing_word"
+name = "Mass Healing Word"
+level = 3
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "meld_into_stone"
+name = "Meld into Stone"
+level = 3
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "travel or planar effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "nondetection"
+name = "Nondetection"
+level = 3
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "phantom_steed"
+name = "Phantom Steed"
+level = 3
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "summoning a creature or object is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "protection_from_energy"
+name = "Protection from Energy"
+level = 3
+classes = ["cleric", "wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "remove_curse"
+name = "Remove Curse"
+level = 3
+classes = ["cleric", "wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "revivify"
+name = "Revivify"
+level = 3
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "raising or creating undead is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "sending"
+name = "Sending"
+level = 3
+classes = ["cleric", "wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "sleet_storm"
+name = "Sleet Storm"
+level = 3
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "cylinder template is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "slow"
+name = "Slow"
+level = 3
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "condition or forced behavior is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "speak_with_dead"
+name = "Speak with Dead"
+level = 3
+classes = ["cleric", "wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "spirit_guardians"
+name = "Spirit Guardians"
+level = 3
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "cylinder template is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "stinking_cloud"
+name = "Stinking Cloud"
+level = 3
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "cylinder template is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "tiny_hut"
+name = "Tiny Hut"
+level = 3
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "tongues"
+name = "Tongues"
+level = 3
+classes = ["cleric"]
+casting_time = "action"
+range_ft = 5
+aoe = ""
+concentration = false
+ritual = false
+effect = "utility"
+damage_die_count = 0
+damage_die_size = 0
+scaling = "none"
+status = "active"
+
+[[spell]]
+spell_id = "vampiric_touch"
+name = "Vampiric Touch"
+level = 3
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "water_breathing"
+name = "Water Breathing"
+level = 3
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "water_walk"
+name = "Water Walk"
+level = 3
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "arcane_eye"
+name = "Arcane Eye"
+level = 4
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "aura_of_life"
+name = "Aura of Life"
+level = 4
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "cylinder template is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "banishment"
+name = "Banishment"
+level = 4
+classes = ["cleric", "wizard"]
+status = "deferred"
+deferred_reason = "condition or forced behavior is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "black_tentacles"
+name = "Black Tentacles"
+level = 4
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "blight"
+name = "Blight"
+level = 4
+classes = ["wizard"]
+casting_time = "action"
+range_ft = 30
+aoe = ""
+concentration = false
+ritual = false
+effect = "save_damage"
+damage_die_count = 8
+damage_die_size = 8
+damage_type = "necrotic"
+scaling = "slot_level"
+save_ability = "con"
+save_success = "half"
+status = "active"
+
+[[spell]]
+spell_id = "charm_monster"
+name = "Charm Monster"
+level = 4
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "condition or forced behavior is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "confusion"
+name = "Confusion"
+level = 4
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "condition or forced behavior is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "conjure_minor_elementals"
+name = "Conjure Minor Elementals"
+level = 4
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "summoning a creature or object is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "control_water"
+name = "Control Water"
+level = 4
+classes = ["cleric", "wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "death_ward"
+name = "Death Ward"
+level = 4
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "dimension_door"
+name = "Dimension Door"
+level = 4
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "divination"
+name = "Divination"
+level = 4
+classes = ["cleric", "wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "fabricate"
+name = "Fabricate"
+level = 4
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "transformation or terrain change is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "faithful_hound"
+name = "Faithful Hound"
+level = 4
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "summoning a creature or object is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "fire_shield"
+name = "Fire Shield"
+level = 4
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "freedom_of_movement"
+name = "Freedom of Movement"
+level = 4
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "greater_invisibility"
+name = "Greater Invisibility"
+level = 4
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "guardian_of_faith"
+name = "Guardian of Faith"
+level = 4
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "summoning a creature or object is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "hallucinatory_terrain"
+name = "Hallucinatory Terrain"
+level = 4
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "ice_storm"
+name = "Ice Storm"
+level = 4
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "cylinder template is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "locate_creature"
+name = "Locate Creature"
+level = 4
+classes = ["cleric", "wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "phantasmal_killer"
+name = "Phantasmal Killer"
+level = 4
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "condition or forced behavior is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "polymorph"
+name = "Polymorph"
+level = 4
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "transformation or terrain change is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "private_sanctum"
+name = "Private Sanctum"
+level = 4
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "wall or barrier template is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "resilient_sphere"
+name = "Resilient Sphere"
+level = 4
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "wall or barrier template is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "secret_chest"
+name = "Secret Chest"
+level = 4
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "stone_shape"
+name = "Stone Shape"
+level = 4
+classes = ["cleric", "wizard"]
+status = "deferred"
+deferred_reason = "transformation or terrain change is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "stoneskin"
+name = "Stoneskin"
+level = 4
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "vitriolic_sphere"
+name = "Vitriolic Sphere"
+level = 4
+classes = ["wizard"]
+casting_time = "action"
+range_ft = 150
+aoe = "sphere(20)"
+concentration = false
+ritual = false
+effect = "aoe_save_damage"
+damage_die_count = 10
+damage_die_size = 4
+damage_type = "acid"
+scaling = "slot_level"
+save_ability = "dex"
+save_success = "half"
+status = "active"
+
+[[spell]]
+spell_id = "wall_of_fire"
+name = "Wall of Fire"
+level = 4
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "wall or barrier template is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "animate_objects"
+name = "Animate Objects"
+level = 5
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "arcane_hand"
+name = "Arcane Hand"
+level = 5
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "summoning a creature or object is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "cloudkill"
+name = "Cloudkill"
+level = 5
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "cylinder template is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "commune"
+name = "Commune"
+level = 5
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "cone_of_cold"
+name = "Cone of Cold"
+level = 5
+classes = ["wizard"]
+casting_time = "action"
+range_ft = 0
+aoe = "cone(60)"
+concentration = false
+ritual = false
+effect = "aoe_save_damage"
+damage_die_count = 8
+damage_die_size = 8
+damage_type = "cold"
+scaling = "slot_level"
+save_ability = "con"
+save_success = "half"
+status = "active"
+
+[[spell]]
+spell_id = "conjure_elemental"
+name = "Conjure Elemental"
+level = 5
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "summoning a creature or object is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "contact_other_plane"
+name = "Contact Other Plane"
+level = 5
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "contagion"
+name = "Contagion"
+level = 5
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "creation"
+name = "Creation"
+level = 5
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "transformation or terrain change is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "dispel_evil_and_good"
+name = "Dispel Evil and Good"
+level = 5
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "dominate_person"
+name = "Dominate Person"
+level = 5
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "condition or forced behavior is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "dream"
+name = "Dream"
+level = 5
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "flame_strike"
+name = "Flame Strike"
+level = 5
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "cylinder template is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "geas"
+name = "Geas"
+level = 5
+classes = ["cleric", "wizard"]
+status = "deferred"
+deferred_reason = "condition or forced behavior is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "greater_restoration"
+name = "Greater Restoration"
+level = 5
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "hallow"
+name = "Hallow"
+level = 5
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "hold_monster"
+name = "Hold Monster"
+level = 5
+classes = ["cleric", "wizard"]
+casting_time = "action"
+range_ft = 90
+aoe = ""
+concentration = true
+ritual = false
+effect = "save_condition"
+damage_die_count = 0
+damage_die_size = 0
+scaling = "none"
+save_ability = "wis"
+save_success = "none"
+condition = "paralyzed"
+duration_rounds = 10
+status = "active"
+
+[[spell]]
+spell_id = "insect_plague"
+name = "Insect Plague"
+level = 5
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "cylinder template is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "legend_lore"
+name = "Legend Lore"
+level = 5
+classes = ["cleric", "wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "mass_cure_wounds"
+name = "Mass Cure Wounds"
+level = 5
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "mislead"
+name = "Mislead"
+level = 5
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "modify_memory"
+name = "Modify Memory"
+level = 5
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "passwall"
+name = "Passwall"
+level = 5
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "transformation or terrain change is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "planar_binding"
+name = "Planar Binding"
+level = 5
+classes = ["cleric", "wizard"]
+status = "deferred"
+deferred_reason = "summoning a creature or object is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "raise_dead"
+name = "Raise Dead"
+level = 5
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "raising or creating undead is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "scrying"
+name = "Scrying"
+level = 5
+classes = ["cleric", "wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "seeming"
+name = "Seeming"
+level = 5
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "transformation or terrain change is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "summon_dragon"
+name = "Summon Dragon"
+level = 5
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "summoning a creature or object is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "telekinesis"
+name = "Telekinesis"
+level = 5
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "telepathic_bond"
+name = "Telepathic Bond"
+level = 5
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "teleportation_circle"
+name = "Teleportation Circle"
+level = 5
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "travel or planar effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "wall_of_force"
+name = "Wall of Force"
+level = 5
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "wall or barrier template is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "wall_of_stone"
+name = "Wall of Stone"
+level = 5
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "wall or barrier template is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "blade_barrier"
+name = "Blade Barrier"
+level = 6
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "wall or barrier template is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "chain_lightning"
+name = "Chain Lightning"
+level = 6
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "circle_of_death"
+name = "Circle of Death"
+level = 6
+classes = ["wizard"]
+casting_time = "action"
+range_ft = 150
+aoe = "sphere(60)"
+concentration = false
+ritual = false
+effect = "aoe_save_damage"
+damage_die_count = 8
+damage_die_size = 8
+damage_type = "necrotic"
+scaling = "slot_level"
+save_ability = "con"
+save_success = "half"
+status = "active"
+
+[[spell]]
+spell_id = "contingency"
+name = "Contingency"
+level = 6
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "create_undead"
+name = "Create Undead"
+level = 6
+classes = ["cleric", "wizard"]
+status = "deferred"
+deferred_reason = "raising or creating undead is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "disintegrate"
+name = "Disintegrate"
+level = 6
+classes = ["wizard"]
+casting_time = "action"
+range_ft = 60
+aoe = ""
+concentration = false
+ritual = false
+effect = "save_damage"
+damage_die_count = 10
+damage_die_size = 6
+damage_bonus = 40
+damage_type = "force"
+scaling = "slot_level"
+save_ability = "dex"
+save_success = "none"
+status = "active"
+
+[[spell]]
+spell_id = "eyebite"
+name = "Eyebite"
+level = 6
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "condition or forced behavior is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "find_the_path"
+name = "Find the Path"
+level = 6
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "flesh_to_stone"
+name = "Flesh to Stone"
+level = 6
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "transformation or terrain change is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "forbiddance"
+name = "Forbiddance"
+level = 6
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "wall or barrier template is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "freezing_sphere"
+name = "Freezing Sphere"
+level = 6
+classes = ["wizard"]
+casting_time = "action"
+range_ft = 300
+aoe = "sphere(60)"
+concentration = false
+ritual = false
+effect = "aoe_save_damage"
+damage_die_count = 10
+damage_die_size = 6
+damage_type = "cold"
+scaling = "slot_level"
+save_ability = "con"
+save_success = "half"
+status = "active"
+
+[[spell]]
+spell_id = "globe_of_invulnerability"
+name = "Globe of Invulnerability"
+level = 6
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "wall or barrier template is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "guards_and_wards"
+name = "Guards and Wards"
+level = 6
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "wall or barrier template is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "harm"
+name = "Harm"
+level = 6
+classes = ["cleric"]
+casting_time = "action"
+range_ft = 60
+aoe = ""
+concentration = false
+ritual = false
+effect = "save_damage"
+damage_die_count = 14
+damage_die_size = 6
+damage_type = "necrotic"
+scaling = "slot_level"
+save_ability = "con"
+save_success = "half"
+status = "active"
+
+[[spell]]
+spell_id = "heal"
+name = "Heal"
+level = 6
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "heroes_feast"
+name = "Heroes' Feast"
+level = 6
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "instant_summons"
+name = "Instant Summons"
+level = 6
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "irresistible_dance"
+name = "Irresistible Dance"
+level = 6
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "condition or forced behavior is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "magic_jar"
+name = "Magic Jar"
+level = 6
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "transformation or terrain change is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "mass_suggestion"
+name = "Mass Suggestion"
+level = 6
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "condition or forced behavior is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "move_earth"
+name = "Move Earth"
+level = 6
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "transformation or terrain change is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "planar_ally"
+name = "Planar Ally"
+level = 6
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "summoning a creature or object is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "programmed_illusion"
+name = "Programmed Illusion"
+level = 6
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "sunbeam"
+name = "Sunbeam"
+level = 6
+classes = ["cleric", "wizard"]
+status = "deferred"
+deferred_reason = "cylinder template is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "true_seeing"
+name = "True Seeing"
+level = 6
+classes = ["cleric", "wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "wall_of_ice"
+name = "Wall of Ice"
+level = 6
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "wall or barrier template is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "word_of_recall"
+name = "Word of Recall"
+level = 6
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "travel or planar effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "arcane_sword"
+name = "Arcane Sword"
+level = 7
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "summoning a creature or object is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "conjure_celestial"
+name = "Conjure Celestial"
+level = 7
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "summoning a creature or object is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "delayed_blast_fireball"
+name = "Delayed Blast Fireball"
+level = 7
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "divine_word"
+name = "Divine Word"
+level = 7
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "etherealness"
+name = "Etherealness"
+level = 7
+classes = ["cleric", "wizard"]
+status = "deferred"
+deferred_reason = "travel or planar effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "finger_of_death"
+name = "Finger of Death"
+level = 7
+classes = ["wizard"]
+casting_time = "action"
+range_ft = 60
+aoe = ""
+concentration = false
+ritual = false
+effect = "save_damage"
+damage_die_count = 7
+damage_die_size = 8
+damage_bonus = 30
+damage_type = "necrotic"
+scaling = "slot_level"
+save_ability = "con"
+save_success = "half"
+status = "active"
+
+[[spell]]
+spell_id = "fire_storm"
+name = "Fire Storm"
+level = 7
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "forcecage"
+name = "Forcecage"
+level = 7
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "wall or barrier template is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "magnificent_mansion"
+name = "Magnificent Mansion"
+level = 7
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "mirage_arcane"
+name = "Mirage Arcane"
+level = 7
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "travel or planar effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "plane_shift"
+name = "Plane Shift"
+level = 7
+classes = ["cleric", "wizard"]
+status = "deferred"
+deferred_reason = "travel or planar effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "prismatic_spray"
+name = "Prismatic Spray"
+level = 7
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "project_image"
+name = "Project Image"
+level = 7
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "regenerate"
+name = "Regenerate"
+level = 7
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "resurrection"
+name = "Resurrection"
+level = 7
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "raising or creating undead is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "reverse_gravity"
+name = "Reverse Gravity"
+level = 7
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "sequester"
+name = "Sequester"
+level = 7
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "travel or planar effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "simulacrum"
+name = "Simulacrum"
+level = 7
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "symbol"
+name = "Symbol"
+level = 7
+classes = ["cleric", "wizard"]
+status = "deferred"
+deferred_reason = "condition or forced behavior is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "teleport"
+name = "Teleport"
+level = 7
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "travel or planar effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "antimagic_field"
+name = "Antimagic Field"
+level = 8
+classes = ["cleric", "wizard"]
+status = "deferred"
+deferred_reason = "wall or barrier template is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "antipathy_sympathy"
+name = "Antipathy/Sympathy"
+level = 8
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "cylinder template is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "befuddlement"
+name = "Befuddlement"
+level = 8
+classes = ["wizard"]
+casting_time = "action"
+range_ft = 150
+aoe = ""
+concentration = false
+ritual = false
+effect = "save_damage"
+damage_die_count = 10
+damage_die_size = 12
+damage_type = "psychic"
+scaling = "slot_level"
+save_ability = "int"
+save_success = "half"
+status = "active"
+
+[[spell]]
+spell_id = "clone"
+name = "Clone"
+level = 8
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "control_weather"
+name = "Control Weather"
+level = 8
+classes = ["cleric", "wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "demiplane"
+name = "Demiplane"
+level = 8
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "travel or planar effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "dominate_monster"
+name = "Dominate Monster"
+level = 8
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "condition or forced behavior is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "earthquake"
+name = "Earthquake"
+level = 8
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "cylinder template is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "holy_aura"
+name = "Holy Aura"
+level = 8
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "cylinder template is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "incendiary_cloud"
+name = "Incendiary Cloud"
+level = 8
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "maze"
+name = "Maze"
+level = 8
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "travel or planar effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "mind_blank"
+name = "Mind Blank"
+level = 8
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "power_word_stun"
+name = "Power Word Stun"
+level = 8
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "condition or forced behavior is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "sunburst"
+name = "Sunburst"
+level = 8
+classes = ["cleric", "wizard"]
+casting_time = "action"
+range_ft = 150
+aoe = "sphere(60)"
+concentration = false
+ritual = false
+effect = "aoe_save_damage"
+damage_die_count = 12
+damage_die_size = 6
+damage_type = "radiant"
+scaling = "slot_level"
+save_ability = "con"
+save_success = "half"
+status = "active"
+
+[[spell]]
+spell_id = "astral_projection"
+name = "Astral Projection"
+level = 9
+classes = ["cleric", "wizard"]
+status = "deferred"
+deferred_reason = "travel or planar effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "foresight"
+name = "Foresight"
+level = 9
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "gate"
+name = "Gate"
+level = 9
+classes = ["cleric", "wizard"]
+status = "deferred"
+deferred_reason = "travel or planar effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "imprisonment"
+name = "Imprisonment"
+level = 9
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "travel or planar effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "mass_heal"
+name = "Mass Heal"
+level = 9
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "meteor_swarm"
+name = "Meteor Swarm"
+level = 9
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "power_word_heal"
+name = "Power Word Heal"
+level = 9
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "power_word_kill"
+name = "Power Word Kill"
+level = 9
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "condition or forced behavior is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "prismatic_wall"
+name = "Prismatic Wall"
+level = 9
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "wall or barrier template is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "shapechange"
+name = "Shapechange"
+level = 9
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "transformation or terrain change is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "time_stop"
+name = "Time Stop"
+level = 9
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "true_polymorph"
+name = "True Polymorph"
+level = 9
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "transformation or terrain change is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "true_resurrection"
+name = "True Resurrection"
+level = 9
+classes = ["cleric"]
+status = "deferred"
+deferred_reason = "raising or creating undead is not in implemented vocabulary"
+
+[[spell]]
+spell_id = "weird"
+name = "Weird"
+level = 9
+classes = ["wizard"]
+status = "deferred"
+deferred_reason = "effect is not in implemented vocabulary"
 # The full-caster slot table (SRD 5.2), identical for wizard and cleric.
 # slots = spell slots of levels 1..9; index = spell level - 1.
 # Exact tables are pinned by the R10 conformance suite.

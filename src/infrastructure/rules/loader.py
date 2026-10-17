@@ -649,6 +649,16 @@ def _condition(row: dict[str, Any], where: str, spell_id: str) -> str:
     return value
 
 
+def spell_coverage(ruleset: TomlRuleset) -> tuple[int, int]:
+    """(active, deferred) spell counts for the R10 conformance report (R9 9d).
+
+    Counts over the whole loaded registry — the SRD 5.2 wizard/cleric list is
+    the only spell data shipped, so the two counts sum to the registry size.
+    """
+    active = sum(1 for spell in ruleset._spells.values() if not spell.is_deferred)
+    return active, len(ruleset._spells) - active
+
+
 def load_ruleset(directory: Path) -> TomlRuleset:
     """Load and cross-validate one ruleset directory (R2 spec §2, R9 §2)."""
     if not directory.is_dir():
