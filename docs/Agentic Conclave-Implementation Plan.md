@@ -119,7 +119,7 @@ until R10 and the Bridge are done.
 
 > **PART II GATE: No Part III work resumes, and no new agentic plan is written, until R10 and the Bridge are complete.**
 
-**Part III - AI platform.** Phases 9-21. Built and tested, but **Frozen (pending Rules Core)**.
+**Part III - AI platform.** Phases 9-21. Built and tested; unfrozen at the Bridge.
 
 > **FROZEN ADAPTER LICENCE: Part III adapters may be updated only enough to keep the existing suite green; no new agent capability is added until the Bridge.**
 
@@ -748,7 +748,7 @@ If the transaction fails, the game state must not be partially updated.
 
 ---
 
-# 12. Phase 9 — Model Gateway (Part III — Frozen (pending Rules Core))
+# 12. Phase 9 — Model Gateway
 
 Only after the deterministic core is stable should the LLM layer be introduced.
 
@@ -800,7 +800,7 @@ infrastructure/llm/
 
 ---
 
-# 13. Phase 10 — Fake Model Gateway (Part III — Frozen (pending Rules Core))
+# 13. Phase 10 — Fake Model Gateway
 
 Before relying on a real LLM, implement:
 
@@ -824,7 +824,7 @@ without network access.
 
 ---
 
-# 14. Phase 11 — First Character Agent (Part III — Frozen (pending Rules Core))
+# 14. Phase 11 — First Character Agent
 
 Implement one AI character agent.
 
@@ -880,7 +880,7 @@ The application/domain decides whether it is legal.
 
 ---
 
-# 15. Phase 12 — Retry and Recovery (Part III — Frozen (pending Rules Core))
+# 15. Phase 12 — Retry and Recovery
 
 Handle:
 
@@ -907,7 +907,7 @@ game_id
 
 ---
 
-# 16. Phase 13 — GM Agent (Part III — Frozen (pending Rules Core))
+# 16. Phase 13 — GM Agent
 
 Implement the Game Master agent.
 
@@ -926,7 +926,7 @@ The GM proposes changes/actions that must pass through application/domain logic.
 
 ---
 
-# 17. Phase 14 — Multi-Agent Party (Part III — Frozen (pending Rules Core))
+# 17. Phase 14 — Multi-Agent Party
 
 Add additional character agents.
 
@@ -965,7 +965,7 @@ Agents must not automatically receive another agent's private memory/context.
 
 ---
 
-# 18. Phase 15 — Memory (Part III — Frozen (pending Rules Core))
+# 18. Phase 15 — Memory
 
 Implement:
 
@@ -985,7 +985,7 @@ Never dump the entire game history into an LLM context.
 
 ---
 
-# 19. Phase 16 — Context Engineering (Part III — Frozen (pending Rules Core))
+# 19. Phase 16 — Context Engineering
 
 Create a dedicated context builder.
 
@@ -1007,7 +1007,7 @@ Do not blindly serialize the entire database/game state.
 
 ---
 
-# 20. Phase 17 — Observability (Part III — Frozen (pending Rules Core))
+# 20. Phase 17 — Observability
 
 Add structured telemetry.
 
@@ -1042,7 +1042,7 @@ Use OpenTelemetry when the core implementation is stable.
 
 ---
 
-# 21. Phase 18 — Evaluation (Part III — Frozen (pending Rules Core))
+# 21. Phase 18 — Evaluation
 
 Create repeatable evaluation scenarios.
 
@@ -1069,7 +1069,7 @@ Evaluate observable behavior and outcomes.
 
 ---
 
-# 22. Phase 19 — Web API (Part III — Frozen (pending Rules Core))
+# 22. Phase 19 — Web API
 
 Introduce FastAPI after the CLI/game application layer is stable.
 
@@ -1089,7 +1089,7 @@ API DTOs must not become domain models.
 
 ---
 
-# 23. Phase 20 — Web UI (Part III — Frozen (pending Rules Core))
+# 23. Phase 20 — Web UI
 
 Build a Web UI after the backend contract is stable.
 
@@ -1099,7 +1099,7 @@ The Web UI must consume the application/API layer rather than directly manipulat
 
 ---
 
-# 24. Phase 21 — Advanced Features (Part III — Frozen (pending Rules Core))
+# 24. Phase 21 — Advanced Features
 
 Only after the core system is reliable consider:
 

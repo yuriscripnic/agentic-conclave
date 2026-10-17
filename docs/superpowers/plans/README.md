@@ -15,7 +15,7 @@ Multi-Agent RPG. Plans are derived from, and must not contradict:
 
 **Part II - Rules Core (R1-R10) + Bridge.** The only active work. Rows 14-24.
 
-**Part III - AI platform.** Plans 3-12. Frozen; green; not extended until Part II exits.
+**Part III - AI platform.** Plans 3-12. Complete (unfrozen at the Bridge); green; Part III work resumes.
 
 ## Plan series
 
@@ -31,16 +31,16 @@ mandated by the Implementation Plan document.
 |---|-----------|----------------------------------|--------|
 | 1 | `2026-09-03-deterministic-core-mvp0.md` | Phases 0-7 - domain primitives, dice, checks, actions, combat, events, first playable CLI (MVP-0) | Complete |
 | 2 | `2026-09-04-persistence-postgres.md` | Phase 8 - PostgreSQL repositories, transactions, optimistic locking | Complete |
-| 3 | `2026-09-04-model-gateway.md` | Phases 9-10 - ModelGateway + FakeModelGateway, model profiles, OpenRouter adapter | Frozen (pending Rules Core) |
-| 4 | `2026-09-05-character-agent.md` | Phases 11-12 - character agent, decision pipeline, bounded retry, fallback | Frozen (pending Rules Core) |
-| 5 | `2026-09-08-gm-agent.md` | Phase 13 - GM agent, narration, NPC talk | Frozen (pending Rules Core) |
-| 6 | `2026-09-06-multi-agent-party.md` | Phase 14 - dynamic party, scheduler, party communication | Frozen (pending Rules Core) |
-| 7 | `2026-09-06-agent-memory-pgvector.md` | Phases 15-16 - memory types, pgvector, context builder | Frozen (pending Rules Core) |
-| 8 | `2026-09-09-observability.md` | Phase 17 - LLMInvocation telemetry, logging, correlation IDs | Frozen (pending Rules Core) |
-| 9 | `2026-09-10-evaluation-design.md` | Phase 18 - evaluation scenarios and metrics | Frozen (pending Rules Core) |
-| 10 | `2026-09-13-web-api.md` | Phase 19 - FastAPI adapter, DTOs, idempotency keys | Frozen (pending Rules Core) |
-| 11 | `2026-09-13-web-ui.md` | Phase 20 - static web UI over the API | Frozen (pending Rules Core) |
-| 12 | `2026-09-13-full-adventure-loop.md` | Phase 21 - locations, travel, scene loop, scene-tagged memory | Frozen (pending Rules Core) |
+| 3 | `2026-09-04-model-gateway.md` | Phases 9-10 - ModelGateway + FakeModelGateway, model profiles, OpenRouter adapter | Complete (unfrozen at the Bridge) |
+| 4 | `2026-09-05-character-agent.md` | Phases 11-12 - character agent, decision pipeline, bounded retry, fallback | Complete (unfrozen at the Bridge) |
+| 5 | `2026-09-08-gm-agent.md` | Phase 13 - GM agent, narration, NPC talk | Complete (unfrozen at the Bridge) |
+| 6 | `2026-09-06-multi-agent-party.md` | Phase 14 - dynamic party, scheduler, party communication | Complete (unfrozen at the Bridge) |
+| 7 | `2026-09-06-agent-memory-pgvector.md` | Phases 15-16 - memory types, pgvector, context builder | Complete (unfrozen at the Bridge) |
+| 8 | `2026-09-09-observability.md` | Phase 17 - LLMInvocation telemetry, logging, correlation IDs | Complete (unfrozen at the Bridge) |
+| 9 | `2026-09-10-evaluation-design.md` | Phase 18 - evaluation scenarios and metrics | Complete (unfrozen at the Bridge) |
+| 10 | `2026-09-13-web-api.md` | Phase 19 - FastAPI adapter, DTOs, idempotency keys | Complete (unfrozen at the Bridge) |
+| 11 | `2026-09-13-web-ui.md` | Phase 20 - static web UI over the API | Complete (unfrozen at the Bridge) |
+| 12 | `2026-09-13-full-adventure-loop.md` | Phase 21 - locations, travel, scene loop, scene-tagged memory | Complete (unfrozen at the Bridge) |
 | 13 | `2026-10-06-rules-core-reprioritisation.md` | Roadmap re-prioritisation: four authority documents + consistency tests | Complete |
 | 14 | `2026-10-06-rules-core-r1-grid.md` | R1 Grid & space - battle map, coordinates, distance, reach, cover, line of sight | Complete |
 | 15 | `2026-10-07-rules-core-r2-ruleset.md` | R2 Ruleset & data - Ruleset port, `data/rules/*.toml`, loader, SRD NOTICE | Complete |
