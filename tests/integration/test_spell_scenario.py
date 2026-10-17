@@ -91,8 +91,8 @@ def _service() -> GameService:
         # Static encounter geometry (the MVP enemy policy does not move):
         # two goblins spawn melee-adjacent to the cleric, two stand in a far
         # cluster inside the wizard's fireball radius but outside it for
-        # every ally (fireball centered on (8, 7) reaches 20 ft; the cleric
-        # sits 55 ft away, the near goblins 45 ft).
+        # every ally (fireball centered on a far goblin reaches 20 ft; the
+        # cleric sits 30 ft away, the near goblins 25 ft — 5 ft per square).
         spawns=Spawns(
             party=(Square(2, 8), Square(2, 2)),
             enemies=(Square(3, 8), Square(3, 9), Square(8, 7), Square(8, 9)),
@@ -317,6 +317,36 @@ def test_the_cleric_heals(played):
     healing = _payloads(service, game_id, "healing_applied")
     assert healing
     assert all(payload["amount"] > 0 for payload in healing)
+
+
+def test_fireball_never_threatens_an_ally(played):
+    """The wizard's fireball gate is a property, not just script geometry:
+    every recorded fireball target stands more than the 20 ft blast radius
+    (5 ft per square, Chebyshev) from every party member's square, and the
+    wizard — who is never in melee reach — takes no damage at all."""
+    service, game_id, view, wizard_id, cleric_id = played
+
+    positions = view.combat.map.positions
+    party_squares = [positions[c.id] for c in view.party]
+    fireballs = [
+        payload
+        for payload in _payloads(service, game_id, "spell_cast")
+        if payload["spell_id"] == "fireball"
+    ]
+    assert fireballs
+    for payload in fireballs:
+        for target_id in payload["target_ids"]:
+            target = positions[target_id]
+            for ally in party_squares:
+                chebyshev_ft = 5 * max(abs(target[0] - ally[0]), abs(target[1] - ally[1]))
+                assert chebyshev_ft > 20, (
+                    f"fireball target {target} within 20 ft of ally {ally}"
+                )
+    wounded = {
+        payload["character_id"]
+        for payload in _payloads(service, game_id, "damage_applied")
+    }
+    assert str(wizard_id) not in wounded
 
 
 def test_event_sequences_are_contiguous(played):

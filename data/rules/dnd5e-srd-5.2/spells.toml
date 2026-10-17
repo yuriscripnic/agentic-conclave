@@ -609,7 +609,7 @@ casting_time = "action"
 range_ft = 0
 aoe = ""
 concentration = false
-ritual = false
+ritual = true
 effect = "utility"
 damage_die_count = 0
 damage_die_size = 0
@@ -729,7 +729,7 @@ casting_time = "action"
 range_ft = 5
 aoe = ""
 concentration = false
-ritual = false
+ritual = true
 effect = "utility"
 damage_die_count = 0
 damage_die_size = 0
@@ -1014,7 +1014,7 @@ name = "Find Traps"
 level = 2
 classes = ["cleric"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "flaming_sphere"
@@ -1062,7 +1062,7 @@ name = "Lesser Restoration"
 level = 2
 classes = ["cleric"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "levitate"
@@ -1471,7 +1471,7 @@ name = "Revivify"
 level = 3
 classes = ["cleric"]
 status = "deferred"
-deferred_reason = "raising or creating undead is not in implemented vocabulary"
+deferred_reason = "effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "sending"
@@ -1479,7 +1479,7 @@ name = "Sending"
 level = 3
 classes = ["cleric", "wizard"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "sleet_storm"
@@ -1533,7 +1533,7 @@ deferred_reason = "effect is not in implemented vocabulary"
 spell_id = "tongues"
 name = "Tongues"
 level = 3
-classes = ["cleric"]
+classes = ["cleric", "wizard"]
 casting_time = "action"
 range_ft = 5
 aoe = ""
@@ -1730,7 +1730,7 @@ name = "Hallucinatory Terrain"
 level = 4
 classes = ["wizard"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "transformation or terrain change is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "ice_storm"
@@ -1960,7 +1960,7 @@ name = "Greater Restoration"
 level = 5
 classes = ["cleric"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "hallow"
@@ -2052,7 +2052,7 @@ name = "Raise Dead"
 level = 5
 classes = ["cleric"]
 status = "deferred"
-deferred_reason = "raising or creating undead is not in implemented vocabulary"
+deferred_reason = "effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "scrying"
@@ -2281,7 +2281,7 @@ name = "Heal"
 level = 6
 classes = ["cleric"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "heroes_feast"
@@ -2509,7 +2509,7 @@ name = "Resurrection"
 level = 7
 classes = ["cleric"]
 status = "deferred"
-deferred_reason = "raising or creating undead is not in implemented vocabulary"
+deferred_reason = "effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "reverse_gravity"
@@ -2739,7 +2739,7 @@ name = "Power Word Heal"
 level = 9
 classes = ["cleric"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "power_word_kill"
@@ -2787,7 +2787,7 @@ name = "True Resurrection"
 level = 9
 classes = ["cleric"]
 status = "deferred"
-deferred_reason = "raising or creating undead is not in implemented vocabulary"
+deferred_reason = "effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "weird"
