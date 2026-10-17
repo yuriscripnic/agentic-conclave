@@ -30,6 +30,7 @@ RULES_CORE_ROWS = [
 ]
 
 FROZEN = "Frozen (pending Rules Core)"
+UNFROZEN = "Complete (unfrozen at the Bridge)"
 
 
 def _read(path: Path) -> str:
@@ -46,8 +47,8 @@ def test_plans_readme_lists_rules_core_in_order() -> None:
     assert positions == sorted(positions)
 
 
-def test_plans_readme_freezes_part_three() -> None:
-    assert FROZEN in _read(PLANS_README)
+def test_plans_readme_unfreezes_part_three() -> None:
+    assert UNFROZEN in _read(PLANS_README)
 
 
 CLAUDE_MD = ROOT / "CLAUDE.md"
@@ -80,8 +81,8 @@ def test_implementation_plan_has_three_parts() -> None:
         assert heading in text
 
 
-def test_implementation_plan_marks_part_three_frozen() -> None:
-    assert FROZEN in _read(IMPL_PLAN)
+def test_implementation_plan_unfreezes_part_three() -> None:
+    assert UNFROZEN in _read(IMPL_PLAN)
 
 
 def test_implementation_plan_states_the_freeze_licence() -> None:
@@ -104,12 +105,12 @@ def _table_row(text: str, number: int) -> str:
     raise AssertionError(f"no plan table row {number}")
 
 
-def test_every_part_three_plan_row_is_frozen() -> None:
+def test_every_part_three_plan_row_is_unfrozen() -> None:
     text = _read(PLANS_README)
     for number in range(3, 13):
         row = _table_row(text, number)
-        assert FROZEN in row, row
-        assert "In-progress" not in row, row
+        assert UNFROZEN in row, row
+        assert FROZEN not in row, row
 
 
 def test_plans_readme_states_part_ranges() -> None:
@@ -132,12 +133,12 @@ def _phase_headings(text: str, phase: int) -> list[str]:
     ]
 
 
-def test_implementation_plan_freezes_exactly_phases_9_to_21() -> None:
+def test_implementation_plan_unfreezes_exactly_phases_9_to_21() -> None:
     text = _read(IMPL_PLAN)
     for phase in range(9, 22):
         headings = _phase_headings(text, phase)
         assert headings, f"no heading for Phase {phase}"
-        assert all(FROZEN in line for line in headings), headings
+        assert not any(FROZEN in line for line in headings), headings
 
 
 def test_implementation_plan_keeps_phase_8_in_part_one() -> None:

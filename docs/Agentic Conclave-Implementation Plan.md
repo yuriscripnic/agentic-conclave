@@ -119,7 +119,7 @@ until R10 and the Bridge are done.
 
 > **PART II GATE: No Part III work resumes, and no new agentic plan is written, until R10 and the Bridge are complete.**
 
-**Part III - AI platform.** Phases 9-21. Built and tested; unfrozen at the Bridge.
+**Part III - AI platform.** Phases 9-21. Built and tested. Complete (unfrozen at the Bridge).
 
 > **FROZEN ADAPTER LICENCE: Part III adapters may be updated only enough to keep the existing suite green; no new agent capability is added until the Bridge.**
 
