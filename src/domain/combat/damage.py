@@ -9,6 +9,10 @@ death-save failure, and a fresh drop stages dying + unconscious.
 from __future__ import annotations
 
 from domain.character.character import Character
+from domain.combat.concentration import (
+    break_concentration,
+    concentration_damage_save,
+)
 from domain.combat.death import confirm_death
 from domain.combat.state import Combat, DeathSaveTracker
 from domain.events.collector import EventCollector
@@ -18,6 +22,7 @@ from domain.events.events import (
     DroppedUnconscious,
 )
 from domain.rules.conditions import ActiveCondition, ConditionType
+from domain.rules.dice import DiceRoller
 from domain.world.game import Game
 
 
@@ -27,9 +32,19 @@ def apply_damage_and_drop(
     collector: EventCollector,
     target: Character,
     damage: int,
+    dice: DiceRoller,
     is_critical: bool = False,
 ) -> None:
-    """Apply ``damage``, record ``DamageApplied``, then run the R5 drop path."""
+    """Apply ``damage``, record ``DamageApplied``, then run the R5 drop path.
+
+    A concentrating target then makes the R9 concentration save against
+    ``max(10, damage // 2)`` (``dice`` carries the caller's seeded roller —
+    every damage source here is a resolver that owns one); a failed save
+    breaks concentration with reason ``"damage"``. A target the damage
+    leaves unconscious or dead breaks with reason ``"incapacitated"``
+    instead — unless the save already broke it, in which case the later
+    break is a no-op (one event per break).
+    """
     hp_before = target.hit_points.current
     target.apply_damage(damage)
     collector.record(
@@ -40,6 +55,8 @@ def apply_damage_and_drop(
             hp_after=target.hit_points.current,
         )
     )
+    if target.concentrating_on is not None:
+        concentration_damage_save(target, collector, dice, damage)
     # R5 drop path (Task 3): every hit that leaves the target at 0 hp is a
     # drop. Task 4's branches come first: massive damage kills outright,
     # and damage to an already-0-hp target is automatic death-save
@@ -71,3 +88,11 @@ def apply_damage_and_drop(
             )
             if tracker.failures >= 3:
                 confirm_death(game, combat, collector, target.id)
+    # A caster the damage left unconscious (dropped or stabilized) is
+    # incapacitated: concentration ends (R9). A caster whose failed
+    # concentration save already broke holds nothing, so this is a no-op.
+    if (
+        target.concentrating_on is not None
+        and target.has_condition(ConditionType.UNCONSCIOUS)
+    ):
+        break_concentration(target, collector, "incapacitated")

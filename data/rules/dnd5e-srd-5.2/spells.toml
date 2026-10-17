@@ -181,6 +181,31 @@ condition = "paralyzed"
 duration_rounds = 10
 status = "active"
 
+# R9 9b (Task 9): bless is the concentration buff — the cast records
+# SpellEffectApplied(kind="buff") and starts concentration, but carries no
+# mechanical rider in this task (no d4 anywhere); Task 10 wires the 1d4 to
+# blessed characters' attack rolls and saving throws via attack.py/checks.py.
+[[spell]]
+spell_id = "bless"
+name = "Bless"
+level = 1
+classes = ["cleric", "wizard"]
+casting_time = "action"
+range_ft = 30
+aoe = ""
+concentration = true
+ritual = false
+effect = "buff"
+damage_die_count = 0
+damage_die_size = 0
+damage_type = ""
+scaling = "none"
+save_ability = ""
+save_success = ""
+condition = ""
+duration_rounds = 0
+status = "active"
+
 # The full-caster slot table (SRD 5.2), identical for wizard and cleric.
 # slots = spell slots of levels 1..9; index = spell level - 1.
 # Exact tables are pinned by the R10 conformance suite.

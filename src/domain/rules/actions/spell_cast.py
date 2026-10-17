@@ -6,10 +6,18 @@ control effect ``save_condition``: a failed save applies the spell's
 condition through the shared R4 application rule (``domain.combat.conditions``
 ), carrying the spell's save ability and DC so the engine's end-of-turn
 recovery machinery rolls the repeat saves, plus the duration cap from
-``duration_rounds``. A successful save applies nothing. The heal/buff/utility
-effects are 9b/9c: until then a spell carrying one of those effects reaching
-this resolver is a data-programming defect and raises the ``ValidationError``
-guard.
+``duration_rounds``. A successful save applies nothing. The 9b ``buff``
+effect is also dispatched: a concentration buff records
+``SpellEffectApplied(kind="buff")`` and starts concentration, but carries no
+mechanical rider of its own (Task 10 wires bless's d4 into attack.py and
+checks.py). The heal/utility effects are 9c: until then a spell carrying one
+of those effects reaching this resolver is a data-programming defect and
+raises the ``ValidationError`` guard.
+
+Every ``concentration = true`` cast ends a held concentration first
+(``ConcentrationBroken(reason="new_spell")``) and then starts the new one
+(``ConcentrationStarted``) — the SRD auto-end rule around
+``Character.start_concentration``.
 
 The resolver reads spell/class/slot data through the ``Ruleset`` port, which
 ``CombatEngine`` passes in (``CombatEngine(dice, ruleset=...)``): R3's
@@ -24,6 +32,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from domain.character.abilities import AbilityType
+from domain.combat.concentration import break_concentration
 from domain.combat.conditions import apply_condition
 from domain.combat.damage import apply_damage_and_drop
 from domain.common.errors import ValidationError
@@ -32,6 +41,7 @@ from domain.events.collector import EventCollector
 from domain.events.events import (
     ActionRejected,
     AttackResolved,
+    ConcentrationStarted,
     SlotSpent,
     SpellCast,
     SpellEffectApplied,
@@ -208,6 +218,10 @@ class SpellCastResolver:
             return self._aoe_geometry_check(game, combat, spell, proposal)
         if spell.range_ft == 0:
             return None  # self-cast: no target square to reach
+        if spell.effect == "buff":
+            # A concentration buff cast is targetless in Task 9; Task 10
+            # names bless's allies on the proposal and adds their checks.
+            return None
         if proposal.target_id is None:
             return ValidationResult.reject("the spell needs a target", "invalid_target")
         identity = self._identity_check(game, combat, proposal)
@@ -311,16 +325,51 @@ class SpellCastResolver:
             self._auto_damage(game, combat, collector, target, spell, proposal)
         elif spell.effect == "save_condition":
             self._save_condition(game, combat, collector, actor, target, spell)
+        elif spell.effect == "buff":
+            self._buff(collector, actor, spell)
         elif spell.effect == "aoe_save_damage":
             self._aoe_save_damage(
                 game, combat, collector, actor, spell, proposal, squares or ()
             )
         else:
-            # heal/buff/utility are 9b/9c. The closed vocabulary makes any
-            # other value unrepresentable in validated data, so this is a
+            # heal/utility are 9c. The closed vocabulary makes any other
+            # value unrepresentable in validated data, so this is a
             # data-programming defect guard.
             raise ValidationError(f"spell effect {spell.effect!r} has no resolver")
+        if spell.concentration:
+            self._start_concentration(actor, collector, spell.spell_id)
         return result
+
+    def _start_concentration(
+        self, actor, collector: EventCollector, spell_id: str
+    ) -> None:
+        """Cast-time concentration (R9 spec §5): a held spell ends first.
+
+        The SRD auto-end rule: casting a second concentration spell ends the
+        first — ``break_concentration`` records
+        ``ConcentrationBroken(reason="new_spell")`` when one is held and
+        records nothing otherwise — then the new spell starts.
+        """
+        break_concentration(actor, collector, "new_spell")
+        actor.start_concentration(spell_id)
+        collector.record(
+            ConcentrationStarted(character_id=actor.id, spell_id=spell_id)
+        )
+
+    def _buff(self, collector: EventCollector, actor, spell: SpellData) -> None:
+        """Record the buff effect (Task 9); Task 10 adds the d4 rider.
+
+        No mechanical rider here — the effect is a marker event only, and
+        the concentration state this cast starts is what Task 10's
+        attack.py/checks.py consult.
+        """
+        collector.record(
+            SpellEffectApplied(
+                character_id=actor.id,
+                spell_id=spell.spell_id,
+                kind="buff",
+            )
+        )
 
     def _spend_slot(self, actor, spell: SpellData, proposal: SpellCastProposal) -> int | None:
         """Spend the slot after validation; returns the remaining count."""
@@ -335,7 +384,13 @@ class SpellCastResolver:
     def _targets(
         self, game: Game, spell: SpellData, proposal: SpellCastProposal
     ) -> tuple[CharacterId, ...]:
-        """The cast's target ids (R9 9a: at most one)."""
+        """The cast's target ids (R9 9a: at most one).
+
+        A buff cast is targetless in Task 9 (Task 10 names allies), so its
+        ``SpellCast`` records no targets yet.
+        """
+        if spell.effect == "buff":
+            return ()
         if spell.range_ft == 0 or proposal.target_id is None:
             return ()
         return (proposal.target_id,)
@@ -442,7 +497,13 @@ class SpellCastResolver:
             0, self._dice.roll(count, size).total + spell.damage_bonus
         )
         apply_damage_and_drop(
-            game, combat, collector, target, damage, is_critical=roll.is_critical
+            game,
+            combat,
+            collector,
+            target,
+            damage,
+            is_critical=roll.is_critical,
+            dice=self._dice,
         )
 
     def _damage_dice(self, spell: SpellData, slot_level: int) -> tuple[int, int]:
@@ -482,7 +543,9 @@ class SpellCastResolver:
         damage = self._dice.roll(count, size).total + spell.damage_bonus
         if check.success:
             damage = damage // 2
-        apply_damage_and_drop(game, combat, collector, target, max(0, damage))
+        apply_damage_and_drop(
+            game, combat, collector, target, max(0, damage), dice=self._dice
+        )
 
     def _save_condition(
         self, game, combat, collector, actor, target, spell: SpellData
@@ -566,7 +629,9 @@ class SpellCastResolver:
         damage = max(
             0, self._dice.roll(count, size).total + spell.damage_bonus
         )
-        apply_damage_and_drop(game, combat, collector, target, damage)
+        apply_damage_and_drop(
+            game, combat, collector, target, damage, dice=self._dice
+        )
 
     def _identity_check(
         self, game: Game, combat: Combat, proposal: SpellCastProposal

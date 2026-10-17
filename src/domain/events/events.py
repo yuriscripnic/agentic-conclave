@@ -390,11 +390,34 @@ class SpellSaveResolved(BaseEvent):
 
 
 @dataclass(frozen=True)
+class ConcentrationStarted(BaseEvent):
+    """A caster began concentrating on a spell (R9 spec §6)."""
+
+    character_id: CharacterId
+    spell_id: str
+
+
+@dataclass(frozen=True)
+class ConcentrationBroken(BaseEvent):
+    """A caster's concentration ended (R9 spec §6).
+
+    ``reason`` is one of ``"damage"`` (a failed Constitution save against
+    ``max(10, damage // 2)``), ``"new_spell"`` (a second concentration spell
+    cast), or ``"incapacitated"`` (the caster was incapacitated or died).
+    """
+
+    character_id: CharacterId
+    spell_id: str
+    reason: str
+
+
+@dataclass(frozen=True)
 class SpellEffectApplied(BaseEvent):
     """A non-damage spell effect landed (R9 spec §6).
 
     ``kind`` is the effect marker: ``"condition"`` for a save-applied
-    condition, ``"buff"``/``"utility"`` for the later 9b/9c effects.
+    condition, ``"buff"`` for a concentration buff (bless), ``"utility"``
+    for the later 9c utility effects.
     """
 
     character_id: CharacterId

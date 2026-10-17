@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from domain.character.abilities import AbilityType
 from domain.character.character import Character
+from domain.combat.concentration import break_concentration
 from domain.combat.state import Combat
 from domain.common.ids import CharacterId
 from domain.events.collector import EventCollector
@@ -38,6 +39,9 @@ def confirm_death(
     """
     character = game.characters[character_id]
     character.mark_dead()
+    # A dead caster cannot concentrate (R9); the break records nothing when
+    # they hold no spell.
+    break_concentration(character, collector, "incapacitated")
     combat.dying.pop(character_id, None)
     if character.has_condition(ConditionType.UNCONSCIOUS):
         character.remove_condition(ConditionType.UNCONSCIOUS)

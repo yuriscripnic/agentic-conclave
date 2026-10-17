@@ -9,12 +9,13 @@ cannot reach the engine object that registered it.
 
 from __future__ import annotations
 
+from domain.combat.concentration import break_concentration
 from domain.combat.state import Combat, CombatStatus
 from domain.common.ids import CharacterId
 from domain.events.collector import EventCollector
 from domain.events.events import ConditionApplied
 from domain.rules.actions.base import ValidationResult
-from domain.rules.conditions import ActiveCondition
+from domain.rules.conditions import EFFECTS, ActiveCondition
 from domain.world.game import Game
 
 
@@ -48,4 +49,9 @@ def apply_condition(
                 ),
             )
         )
+        # An action-blocking condition (incapacitated, paralyzed, stunned,
+        # unconscious) incapacitates the target: a concentrating caster
+        # loses concentration (R9). Holding nothing records nothing.
+        if EFFECTS[condition.type].blocks_actions:
+            break_concentration(target, collector, "incapacitated")
     return ValidationResult.ok()

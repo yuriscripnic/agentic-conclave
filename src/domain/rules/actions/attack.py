@@ -339,7 +339,14 @@ class AttackResolver:
             + sneak,
         )
         # The R5 drop/death paths live in one shared helper that spell
-        # damage (R9) also uses, so both sources walk the same branches.
+        # damage (R9) also uses, so both sources walk the same branches;
+        # the roller rides along for the R9 concentration save.
         apply_damage_and_drop(
-            game, combat, collector, target, damage, is_critical=is_critical
+            game,
+            combat,
+            collector,
+            target,
+            damage,
+            is_critical=is_critical,
+            dice=self._dice,
         )
