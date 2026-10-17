@@ -79,8 +79,10 @@ class MoveProposal:
 
     The proposal carries only intent — the destination square. The engine
     decides occupancy, walls, bounds, and the movement cost (§2.1); a path
-    is not part of the vocabulary, so the resolver charges the straight-line
-    distance to the destination.
+    is not part of the vocabulary. SRD deviation: the cost is the
+    path-independent straight-line distance to the destination under the
+    ruleset's diagonal rule — no line-of-path check (the SRD permits any
+    path up to speed).
     """
 
     actor_id: CharacterId

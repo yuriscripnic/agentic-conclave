@@ -46,6 +46,7 @@ DEVIATIONS = (
     "Extra Attack",
     "Sneak Attack",
     "armor item data",
+    "path-independent straight-line cost",
 )
 
 

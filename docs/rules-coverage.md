@@ -24,7 +24,7 @@ the action pool (R3 spec §1), and resolves through `MoveResolver`
 | ready | ReadyResolver |
 | search | SearchResolver |
 | use_item | UseItemResolver |
-| move | MoveResolver |
+| move | MoveResolver (SRD deviation: path-independent straight-line cost, no line-of-path check) |
 | stabilize | StabilizeResolver |
 | grapple | GrappleResolver |
 | shove | ShoveResolver |

@@ -143,7 +143,7 @@ class CombatEngine:
         # Grid movement (Bridge design §3): a move spends the turn's movement
         # budget, never the action pool; the resolver owns occupancy, bounds,
         # walls, and cost.
-        self._register(MoveResolver())
+        self._register(MoveResolver(diagonal_rule=diagonal_rule))
         self._register(HelpResolver(diagonal_rule=diagonal_rule))
         self._register(HideResolver(dice))
         self._register(ReadyResolver())

@@ -141,7 +141,13 @@ def _actions_section() -> list[str]:
         "|---|---|",
     ]
     for member in ActionType:
-        lines.append(f"| {member.value} | {resolvers[member]} |")
+        if member is ActionType.MOVE:
+            lines.append(
+                "| move | MoveResolver (SRD deviation: path-independent "
+                "straight-line cost, no line-of-path check) |"
+            )
+        else:
+            lines.append(f"| {member.value} | {resolvers[member]} |")
     return lines
 
 

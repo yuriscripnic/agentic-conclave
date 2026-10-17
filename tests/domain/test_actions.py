@@ -2406,3 +2406,31 @@ def test_every_action_type_has_a_resolver() -> None:
     engine, _combat, _collector = _start(DiceRoller(seed=0), game)
     for member in ActionType:
         assert member in engine._resolvers, f"no resolver for {member}"
+
+
+def test_move_honors_the_ruleset_diagonal_rule() -> None:
+    """R2: the diagonal cost model is a ruleset parameter — a 5_5_5-configured
+    game charges 5-5-5 diagonals (a (2,2)-offset move costs 10 ft, not 15)."""
+    fighter = _fighter()
+    goblin = _goblin()
+    game = _game(fighter, goblin)
+    spawns = Spawns(party=(Square(x=2, y=2),), enemies=(Square(x=3, y=2),))
+    engine = CombatEngine(DiceRoller(seed=3), diagonal_rule="5_5_5")
+    collector = EventCollector(game_id=game.game_id)
+    combat = engine.start(
+        game,
+        (*game.party_ids, *game.enemy_ids),
+        collector,
+        board=Board(width=10, height=10),
+        spawns=spawns,
+    )
+    if combat.active_actor() != fighter.id:
+        combat.entries.reverse()
+        combat.turn_index = 0
+        combat.economy = ActionEconomy(movement_budget_ft=fighter.speed_ft)
+    collector.drain()
+    result = engine.resolve(
+        game, combat, MoveProposal(actor_id=fighter.id, square=Square(4, 4)), collector
+    )
+    assert result.valid, result.reason
+    assert combat.economy.movement_used_ft == 10  # two 5_5_5 diagonals
