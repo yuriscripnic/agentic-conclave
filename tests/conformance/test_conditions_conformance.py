@@ -1,0 +1,768 @@
+# tests/conformance/test_conditions_conformance.py
+"""R4 condition conformance: every shipped SRD 5.2 condition plays its rule.
+
+Every case is a rulebook play through the public entry points (CombatEngine,
+its resolvers) with seeded dice; golden values are transcribed from SRD 5.2
+(CC-BY-4.0) — never echoed from the implementation. A condition's case
+asserts the effect at its resolution point: the attack roll, the save, the
+turn-start economy, or the action gate that consumes it.
+"""
+
+from __future__ import annotations
+
+from domain.character.abilities import AbilityScores, AbilityType
+from domain.character.character import Character, CharacterClass, CharacterType
+from domain.character.vitals import HitPoints
+from domain.character.weapon import Weapon
+from domain.combat.damage import apply_damage_and_drop
+from domain.combat.engine import CombatEngine
+from domain.common.ids import CampaignId, CharacterId, GameId
+from domain.events.collector import EventCollector
+from domain.rules.actions import (
+    ActionEconomy,
+    ActionType,
+    AttackProposal,
+    GenericActionProposal,
+)
+from domain.rules.conditions import EFFECTS, ActiveCondition, ConditionType
+from domain.rules.dice import DiceRoller
+from domain.rules.skills import SkillType
+from domain.space.board import Board, Spawns
+from domain.space.square import Square
+from domain.world.game import Game
+
+
+def _seed_with_rolls(rolls: list[int]) -> int:
+    """Find a seed whose d20 sequence equals `rolls` (deterministic helper)."""
+    for seed in range(1_000_000):
+        roller = DiceRoller(seed=seed)
+        if [roller.roll_d20().natural for _ in rolls] == rolls:
+            return seed
+    raise AssertionError("no seed produced the requested rolls")
+
+
+def _seed_after(prefix: int, rolls: list[int]) -> int:
+    """Find a seed whose d20 sequence equals `rolls` after `prefix` rolls
+    (the prefix is consumed by initiative; only the tail is pinned)."""
+    for seed in range(1_000_000):
+        roller = DiceRoller(seed=seed)
+        for _ in range(prefix):
+            roller.roll_d20()
+        if [roller.roll_d20().natural for _ in rolls] == rolls:
+            return seed
+    raise AssertionError("no seed produced the requested rolls")
+
+
+def _weapon(weapon_id: str, die_size: int, range_ft: int = 5) -> Weapon:
+    return Weapon(
+        weapon_id=weapon_id,
+        name=weapon_id.replace("_", " ").title(),
+        damage_die_count=1,
+        damage_die_size=die_size,
+        range_ft=range_ft,
+    )
+
+
+def _fighter(weapon: Weapon | None = None) -> Character:
+    return Character(
+        id=CharacterId.generate(),
+        name="Arin",
+        character_type=CharacterType.PLAYER_CHARACTER,
+        character_class=CharacterClass.FIGHTER,
+        level=1,
+        ability_scores=AbilityScores(
+            strength=16,
+            dexterity=13,
+            constitution=15,
+            intelligence=10,
+            wisdom=12,
+            charisma=9,
+        ),
+        armor_class=16,
+        speed_ft=30,
+        hit_points=HitPoints(current=12, maximum=12),
+        equipped_weapon=weapon or _weapon("longsword", 8),
+    )
+
+
+def _goblin(hp: int = 7, wisdom: int = 8) -> Character:
+    return Character(
+        id=CharacterId.generate(),
+        name="Goblin",
+        character_type=CharacterType.MONSTER,
+        character_class=None,
+        level=1,
+        ability_scores=AbilityScores(
+            strength=8,
+            dexterity=14,
+            constitution=10,
+            intelligence=10,
+            wisdom=wisdom,
+            charisma=8,
+        ),
+        armor_class=13,
+        speed_ft=30,
+        hit_points=HitPoints(current=hp, maximum=hp),
+        equipped_weapon=_weapon("scimitar", 6),
+    )
+
+
+def _game(*members: Character) -> Game:
+    game = Game(
+        game_id=GameId.generate(),
+        campaign_id=CampaignId.generate(),
+        campaign_name="Conformance",
+        seed=1,
+    )
+    for member in members:
+        if member.character_type is CharacterType.MONSTER:
+            game.add_enemy(member)
+        else:
+            game.add_party_member(member)
+    return game
+
+
+def _seat_first(combat, game: Game, character_id: CharacterId) -> None:
+    """Seat character_id first in the initiative order (order is content)."""
+    index = next(
+        i
+        for i, entry in enumerate(combat.entries)
+        if entry.character_id == character_id
+    )
+    combat.entries.insert(0, combat.entries.pop(index))
+    combat.turn_index = 0
+    combat.economy = ActionEconomy(
+        movement_budget_ft=game.characters[character_id].speed_ft
+    )
+
+
+def _scene(seed: int, *members: Character, first: Character | None = None):
+    """A seeded fight on an open 10x10 board; `first` is seated to act."""
+    game = _game(*members)
+    engine = CombatEngine(DiceRoller(seed=seed))
+    collector = EventCollector(game_id=game.game_id)
+    combat = engine.start(
+        game,
+        (*game.party_ids, *game.enemy_ids),
+        collector,
+        board=Board(10, 10),
+        spawns=Spawns(
+            party=tuple(Square(0, i) for i in range(len(game.party_ids))),
+            enemies=tuple(Square(1, i) for i in range(len(game.enemy_ids))),
+        ),
+    )
+    if first is not None:
+        _seat_first(combat, game, first.id)
+    collector.drain()  # discard the setup events
+    return game, engine, combat, collector
+
+
+def _types(collector: EventCollector) -> list[str]:
+    return [e.event_type for e in collector.events]
+
+
+def _last(collector: EventCollector, event_type: str):
+    return [e for e in collector.events if e.event_type == event_type][-1]
+
+
+def _apply(engine, game, combat, collector, target, condition) -> None:
+    """Setup, not assertion: apply a condition through the engine's public
+    entry point (the same rule spell effects use, R4 spec §5)."""
+    result = engine.apply_condition(game, combat, collector, target.id, condition)
+    assert result.valid, result.reason
+    collector.drain()
+
+
+def _drop(game, combat, collector, target: Character, damage: int = 6) -> None:
+    """Setup, not assertion: drop a character through the shared R5 path.
+
+    The target is first staged down to `damage` hp (a single wound below
+    the massive-damage threshold cannot drop a full-hp character), so the
+    final hit lands it at exactly 0 hp."""
+    target.apply_damage(target.hit_points.current - damage)
+    apply_damage_and_drop(
+        game, combat, collector, target, damage, dice=DiceRoller(seed=0)
+    )
+    assert target.hit_points.current == 0
+    assert target.has_condition(ConditionType.UNCONSCIOUS)
+    assert target.id in combat.dying
+    collector.drain()
+
+
+# --- blinded -------------------------------------------------------------------
+
+
+def test_blinded_disadvantage_attacks_advantage_against_sight_autofail() -> None:
+    """SRD 5.2, ch. 9 Blinded: "can't see... attack rolls against you have
+    advantage, and your attack rolls have disadvantage"; a sight-based
+    check (Perception) automatically fails. The blinded fighter's attack
+    keeps the LOWER of [18, 5]; the goblin's attack against the blinded
+    fighter keeps the HIGHER of [4, 17]; the fighter's Perception check
+    rolls a natural 10 (total 11 vs DC 10) and still fails."""
+    fighter = _fighter()
+    goblin = _goblin()
+    # init x2 (unpinned), the blinded attack pair, the attack-against pair.
+    seed = _seed_after(2, [18, 5, 4, 17])
+    game, engine, combat, collector = _scene(seed, fighter, goblin, first=fighter)
+    _apply(
+        engine,
+        game,
+        combat,
+        collector,
+        fighter,
+        ActiveCondition(type=ConditionType.BLINDED),
+    )
+
+    assert engine.resolve(
+        game, combat, AttackProposal(actor_id=fighter.id, target_id=goblin.id), collector
+    ).valid
+    attack = _last(collector, "attack_resolved")
+    assert attack.payload["roll"] == 5  # min(18, 5): disadvantage
+    assert attack.payload["hit"] is False  # 5 + 5 < AC 13
+
+    engine.advance_turn(game, combat, collector)  # the goblin's turn
+    assert engine.resolve(
+        game, combat, AttackProposal(actor_id=goblin.id, target_id=fighter.id), collector
+    ).valid
+    against = _last(collector, "attack_resolved")
+    assert against.payload["roll"] == 17  # max(4, 17): advantage against blinded
+    assert against.payload["hit"] is True  # 17 + 4 >= AC 16
+
+    # A sight-based check (Perception) automatically fails: the same rule's
+    # other half, played on the blinded fighter's next turn. The check still
+    # rolls a natural 10 (total 11 vs DC 10) and still fails.
+    fighter = _fighter()
+    goblin = _goblin()
+    seed = _seed_after(2, [10])
+    game, engine, combat, collector = _scene(seed, fighter, goblin, first=fighter)
+    _apply(
+        engine,
+        game,
+        combat,
+        collector,
+        fighter,
+        ActiveCondition(type=ConditionType.BLINDED),
+    )
+    check = GenericActionProposal(
+        actor_id=fighter.id,
+        action_type=ActionType.ABILITY_CHECK,
+        skill=SkillType.PERCEPTION,
+        dc=10,
+    )
+    assert engine.resolve(game, combat, check, collector).valid
+    resolved = _last(collector, "ability_check_resolved")
+    assert resolved.payload["roll"] == 10
+    assert resolved.payload["total"] == 11  # Wisdom +1
+    assert resolved.payload["success"] is False  # sight auto-fail
+
+
+# --- deafened ------------------------------------------------------------------
+
+
+def test_deafened_hearing_check_autofails() -> None:
+    """SRD 5.2, ch. 9 Deafened: "can't hear and automatically fails any
+    ability check that requires hearing." Perception carries the hearing
+    tag: the check still rolls (natural 15, total 16 vs DC 10) but fails."""
+    fighter = _fighter()
+    goblin = _goblin()
+    seed = _seed_with_rolls([15, 3, 15])
+    game, engine, combat, collector = _scene(seed, fighter, goblin, first=fighter)
+    _apply(
+        engine,
+        game,
+        combat,
+        collector,
+        fighter,
+        ActiveCondition(type=ConditionType.DEAFENED),
+    )
+    check = GenericActionProposal(
+        actor_id=fighter.id,
+        action_type=ActionType.ABILITY_CHECK,
+        skill=SkillType.PERCEPTION,
+        dc=10,
+    )
+    assert engine.resolve(game, combat, check, collector).valid
+    resolved = _last(collector, "ability_check_resolved")
+    assert resolved.payload["roll"] == 15
+    assert resolved.payload["total"] == 16
+    assert resolved.payload["success"] is False  # hearing auto-fail
+
+
+# --- frightened ----------------------------------------------------------------
+
+
+def test_frightened_disadvantage_only_while_the_source_is_in_sight() -> None:
+    """SRD 5.2, ch. 9 Frightened: "disadvantage on ability checks and
+    attack rolls while the source of fear is within line of sight."
+    With the source seen, the attack keeps the LOWER of [19, 12]; with no
+    source (nothing to see), the same natural 19 is a plain roll."""
+    fighter = _fighter()
+    goblin = _goblin()
+    # init x2, then the frightened attack pair.
+    seed = _seed_with_rolls([15, 3, 19, 12])
+
+    game, engine, combat, collector = _scene(seed, fighter, goblin, first=fighter)
+    _apply(
+        engine,
+        game,
+        combat,
+        collector,
+        fighter,
+        ActiveCondition(type=ConditionType.FRIGHTENED, source_id=goblin.id),
+    )
+    assert engine.resolve(
+        game, combat, AttackProposal(actor_id=fighter.id, target_id=goblin.id), collector
+    ).valid
+    assert _last(collector, "attack_resolved").payload["roll"] == 12  # min(19, 12)
+
+    fighter = _fighter()
+    goblin = _goblin()
+    game, engine, combat, collector = _scene(seed, fighter, goblin, first=fighter)
+    _apply(
+        engine,
+        game,
+        combat,
+        collector,
+        fighter,
+        ActiveCondition(type=ConditionType.FRIGHTENED, source_id=None),
+    )
+    assert engine.resolve(
+        game, combat, AttackProposal(actor_id=fighter.id, target_id=goblin.id), collector
+    ).valid
+    assert _last(collector, "attack_resolved").payload["roll"] == 19  # plain roll
+
+
+# --- grappled ------------------------------------------------------------------
+
+
+def test_grappled_speed_zero_but_still_acts() -> None:
+    """SRD 5.2, ch. 9 Grappled: "speed becomes 0" — and the R4 ruling keeps
+    the grappled creature acting (no blocks_actions): it can still attack."""
+    fighter = _fighter()
+    goblin = _goblin()
+    # init x2, then the fighter's attack on their next turn.
+    seed = _seed_with_rolls([15, 3, 15])
+    game, engine, combat, collector = _scene(seed, fighter, goblin, first=fighter)
+    _apply(
+        engine,
+        game,
+        combat,
+        collector,
+        fighter,
+        ActiveCondition(type=ConditionType.GRAPPLED, source_id=goblin.id),
+    )
+
+    engine.advance_turn(game, combat, collector)  # the goblin's turn
+    engine.advance_turn(game, combat, collector)  # the fighter's next turn
+    # The turn-start economy rebuild zeroes the grappled fighter's speed.
+    assert combat.economy.movement_budget_ft == 0
+    assert engine.resolve(
+        game, combat, AttackProposal(actor_id=fighter.id, target_id=goblin.id), collector
+    ).valid  # grappling does not block actions
+    assert _last(collector, "attack_resolved").payload["roll"] == 15
+
+
+# --- incapacitated -------------------------------------------------------------
+
+
+def test_incapacitated_cannot_take_actions() -> None:
+    """SRD 5.2, ch. 9 Incapacitated: "can't take actions or reactions."
+    The action gate rejects the attack before any roll is made."""
+    fighter = _fighter()
+    goblin = _goblin()
+    seed = _seed_with_rolls([15, 3])
+    game, engine, combat, collector = _scene(seed, fighter, goblin, first=fighter)
+    _apply(
+        engine,
+        game,
+        combat,
+        collector,
+        fighter,
+        ActiveCondition(type=ConditionType.INCAPACITATED),
+    )
+    result = engine.resolve(
+        game, combat, AttackProposal(actor_id=fighter.id, target_id=goblin.id), collector
+    )
+    assert result.valid is False
+    assert result.error_code == "action_unavailable"
+    assert _last(collector, "action_rejected").payload["reason"] == (
+        "you are incapacitated and cannot take actions"
+    )
+    assert "attack_resolved" not in _types(collector)
+
+
+# --- invisible -----------------------------------------------------------------
+
+
+def test_invisible_advantage_attacking_disadvantage_attacked() -> None:
+    """SRD 5.2, ch. 9 Invisible: "attack rolls against you have
+    disadvantage, and your attack rolls have advantage." The invisible
+    fighter's attack keeps the HIGHER of [5, 18]; the goblin's attack
+    against the invisible fighter keeps the LOWER of [18, 5]."""
+    fighter = _fighter()
+    goblin = _goblin()
+    # init x2 (unpinned), the invisible attack pair, the attack-against pair.
+    # The fighter's attack MISSES (7 + 5 < AC 13), so no damage roll shifts
+    # the d20 stream before the goblin's pair.
+    seed = _seed_after(2, [2, 7, 18, 5])
+    game, engine, combat, collector = _scene(seed, fighter, goblin, first=fighter)
+    _apply(
+        engine,
+        game,
+        combat,
+        collector,
+        fighter,
+        ActiveCondition(type=ConditionType.INVISIBLE),
+    )
+
+    assert engine.resolve(
+        game, combat, AttackProposal(actor_id=fighter.id, target_id=goblin.id), collector
+    ).valid
+    assert _last(collector, "attack_resolved").payload["roll"] == 7  # max(2, 7)
+
+    engine.advance_turn(game, combat, collector)  # the goblin's turn
+    assert engine.resolve(
+        game, combat, AttackProposal(actor_id=goblin.id, target_id=fighter.id), collector
+    ).valid
+    assert _last(collector, "attack_resolved").payload["roll"] == 5  # min(18, 5)
+
+
+# --- paralyzed -----------------------------------------------------------------
+
+
+def test_paralyzed_adjacent_melee_auto_crits_and_blocks_actions() -> None:
+    """SRD 5.2, ch. 9 Paralyzed: "incapacitated... any attack that hits the
+    creature is a critical hit if the attacker is within 5 feet" — and the
+    R4 ruling makes that adjacency crit DETERMINISTIC: no d20 is consumed,
+    the roll reads 0 and critical is True. Paralyzed also incapacitates:
+    the goblin's own attack is rejected, and its speed is 0."""
+    fighter = _fighter()
+    goblin = _goblin(hp=20)  # sturdy enough that the auto-crit does not drop it
+    seed = _seed_with_rolls([15, 3])
+    game, engine, combat, collector = _scene(seed, fighter, goblin, first=fighter)
+    _apply(
+        engine,
+        game,
+        combat,
+        collector,
+        goblin,
+        ActiveCondition(type=ConditionType.PARALYZED, source_id=fighter.id),
+    )
+
+    assert engine.resolve(
+        game, combat, AttackProposal(actor_id=fighter.id, target_id=goblin.id), collector
+    ).valid
+    attack = _last(collector, "attack_resolved")
+    assert attack.payload["roll"] == 0  # deterministic auto-crit: no d20
+    assert attack.payload["critical"] is True
+    assert goblin.hit_points.current < 20
+
+    engine.advance_turn(game, combat, collector)  # the goblin's turn
+    assert combat.economy.movement_budget_ft == 0  # paralyzed speed is 0
+    result = engine.resolve(
+        game, combat, AttackProposal(actor_id=goblin.id, target_id=fighter.id), collector
+    )
+    assert result.valid is False
+    assert result.error_code == "action_unavailable"
+
+
+# --- petrified (documented deviation, R10 spec §3) ------------------------------
+
+
+def test_petrified_is_not_shipped_in_the_condition_registry() -> None:
+    """Documented deviation: SRD 5.2 lists Petrified among the conditions,
+    but R4 shipped without it — no ConditionType member, no effects row.
+    R10 documents rather than hides the gap (spec §3): the registry's
+    shipped state is pinned here, and implementing petrified is R4+ work,
+    not an R10 behavior change."""
+    assert "petrified" not in [member.value for member in ConditionType]
+    assert "petrified" not in [condition.value for condition in EFFECTS]
+
+
+# --- poisoned ------------------------------------------------------------------
+
+
+def test_poisoned_disadvantage_on_attacks_and_checks() -> None:
+    """SRD 5.2, ch. 9 Poisoned: "disadvantage on attack rolls and ability
+    checks." The poisoned fighter's attack keeps the LOWER of [20, 3]; the
+    poisoned Wisdom check keeps the LOWER of [4, 15]."""
+    fighter = _fighter()
+    goblin = _goblin()
+    # init x2 (unpinned), the poisoned attack pair, the poisoned check pair.
+    # The attack MISSES (3 + 5 < AC 13): no damage roll shifts the stream.
+    seed = _seed_after(2, [20, 3, 4, 15])
+    game, engine, combat, collector = _scene(seed, fighter, goblin, first=fighter)
+    _apply(
+        engine,
+        game,
+        combat,
+        collector,
+        fighter,
+        ActiveCondition(type=ConditionType.POISONED),
+    )
+
+    assert engine.resolve(
+        game, combat, AttackProposal(actor_id=fighter.id, target_id=goblin.id), collector
+    ).valid
+    assert _last(collector, "attack_resolved").payload["roll"] == 3  # min(20, 3)
+
+    # The check is the fighter's NEXT turn's action (one action per turn).
+    engine.advance_turn(game, combat, collector)  # the goblin's turn
+    engine.advance_turn(game, combat, collector)  # the fighter's next turn
+    check = GenericActionProposal(
+        actor_id=fighter.id,
+        action_type=ActionType.ABILITY_CHECK,
+        ability=AbilityType.WISDOM,
+        dc=10,
+    )
+    assert engine.resolve(game, combat, check, collector).valid
+    resolved = _last(collector, "ability_check_resolved")
+    assert resolved.payload["roll"] == 4  # min(4, 15)
+    assert resolved.payload["total"] == 5  # Wisdom +1
+    assert resolved.payload["success"] is False
+
+
+# --- prone ---------------------------------------------------------------------
+
+
+def test_prone_adjacent_advantage_ranged_and_prone_attacker_disadvantage() -> None:
+    """SRD 5.2, ch. 9 Prone: "the only movement options... are to crawl...
+    an attack roll against the creature has advantage if the attacker is
+    within 5 feet, otherwise disadvantage; the creature's own attack rolls
+    have disadvantage." Three plays: adjacent melee attack keeps the HIGHER
+    of [3, 18]; a 15 ft ranged attack keeps the LOWER of [18, 5]; the prone
+    fighter's own melee attack keeps the LOWER of [18, 5]."""
+    # (a) adjacent melee attack against a prone goblin: advantage.
+    fighter = _fighter()
+    goblin = _goblin()
+    seed = _seed_with_rolls([15, 3, 3, 18])
+    game, engine, combat, collector = _scene(seed, fighter, goblin, first=fighter)
+    _apply(
+        engine, game, combat, collector, goblin,
+        ActiveCondition(type=ConditionType.PRONE),
+    )
+    assert engine.resolve(
+        game, combat, AttackProposal(actor_id=fighter.id, target_id=goblin.id), collector
+    ).valid
+    assert _last(collector, "attack_resolved").payload["roll"] == 18  # max(3, 18)
+
+    # (b) ranged attack from 15 ft against a prone goblin: disadvantage.
+    # SRD 5.2 weapons table: shortbow, 1d6 piercing, dexterity, 80/320 ft.
+    archer = _fighter(weapon=Weapon(
+        weapon_id="shortbow", name="Shortbow",
+        damage_die_count=1, damage_die_size=6,
+        ability=AbilityType.DEXTERITY, range_ft=80,
+    ))
+    goblin = _goblin()
+    seed = _seed_after(2, [18, 5])
+    game, engine, combat, collector = _scene(seed, archer, goblin, first=archer)
+    _apply(
+        engine, game, combat, collector, goblin,
+        ActiveCondition(type=ConditionType.PRONE),
+    )
+    # Reposition the goblin 15 ft away: the default spawn square is adjacent,
+    # and adjacency would flip the prone row to its within-5-ft advantage.
+    combat.positions[goblin.id] = Square(3, 3)
+    assert engine.resolve(
+        game, combat, AttackProposal(actor_id=archer.id, target_id=goblin.id), collector
+    ).valid
+    assert _last(collector, "attack_resolved").payload["roll"] == 5  # min(18, 5)
+
+    # (c) the prone fighter's own melee attack: disadvantage.
+    fighter = _fighter()
+    goblin = _goblin()
+    seed = _seed_with_rolls([15, 3, 18, 5])
+    game, engine, combat, collector = _scene(seed, fighter, goblin, first=fighter)
+    _apply(
+        engine, game, combat, collector, fighter,
+        ActiveCondition(type=ConditionType.PRONE),
+    )
+    assert engine.resolve(
+        game, combat, AttackProposal(actor_id=fighter.id, target_id=goblin.id), collector
+    ).valid
+    assert _last(collector, "attack_resolved").payload["roll"] == 5  # min(18, 5)
+
+
+# --- restrained ----------------------------------------------------------------
+
+
+def test_restrained_advantage_against_dex_save_autofail_speed_zero() -> None:
+    """SRD 5.2, ch. 9 Restrained: "attack rolls against you have advantage...
+    your attack rolls have disadvantage... you have disadvantage on
+    Dexterity saving throws... speed becomes 0." The attack keeps the HIGHER
+    of [2, 7]; the goblin's Dexterity save rolls a natural 20 (total 22 vs
+    DC 10) and still fails; the turn-start economy zeroes its speed."""
+    fighter = _fighter()
+    goblin = _goblin()
+    # init x2 (unpinned), the attack-against pair, then the goblin's d20
+    # save. The attack MISSES (7 + 5 < AC 13): no damage roll shifts the
+    # d20 stream before the save.
+    seed = _seed_after(2, [2, 7, 20])
+    game, engine, combat, collector = _scene(seed, fighter, goblin, first=fighter)
+    _apply(
+        engine, game, combat, collector, goblin,
+        ActiveCondition(type=ConditionType.RESTRAINED),
+    )
+
+    assert engine.resolve(
+        game, combat, AttackProposal(actor_id=fighter.id, target_id=goblin.id), collector
+    ).valid
+    assert _last(collector, "attack_resolved").payload["roll"] == 7  # max(2, 7)
+
+    engine.advance_turn(game, combat, collector)  # the goblin's turn
+    assert combat.economy.movement_budget_ft == 0  # restrained speed is 0
+    save = GenericActionProposal(
+        actor_id=goblin.id,
+        action_type=ActionType.SAVING_THROW,
+        ability=AbilityType.DEXTERITY,
+        dc=10,
+    )
+    assert engine.resolve(game, combat, save, collector).valid
+    resolved = _last(collector, "saving_throw_resolved")
+    assert resolved.payload["roll"] == 20
+    assert resolved.payload["total"] == 22  # Dexterity +2
+    assert resolved.payload["success"] is False  # restrained DEX auto-fail
+
+
+# --- stunned -------------------------------------------------------------------
+
+
+def test_stunned_advantage_against_and_cannot_act() -> None:
+    """SRD 5.2, ch. 9 Stunned: "incapacitated... attack rolls against you
+    have advantage." The adjacent attack keeps the HIGHER of [3, 18]; the
+    stunned goblin's own attack is rejected by the action gate. (Its STR/DEX
+    save auto-fail has no reachable resolution point: an incapacitated
+    creature cannot take the voluntary save action, and spell-driven saves
+    resolve without the auto-fail table — a coverage gap R10 documents, not
+    a defect it fixes.)"""
+    fighter = _fighter()
+    goblin = _goblin(hp=20)  # sturdy enough that the hit does not kill it
+    seed = _seed_with_rolls([15, 3, 3, 18])
+    game, engine, combat, collector = _scene(seed, fighter, goblin, first=fighter)
+    _apply(
+        engine, game, combat, collector, goblin,
+        ActiveCondition(type=ConditionType.STUNNED, source_id=fighter.id),
+    )
+
+    assert engine.resolve(
+        game, combat, AttackProposal(actor_id=fighter.id, target_id=goblin.id), collector
+    ).valid
+    assert _last(collector, "attack_resolved").payload["roll"] == 18  # max(3, 18)
+
+    engine.advance_turn(game, combat, collector)  # the goblin's turn
+    result = engine.resolve(
+        game, combat, AttackProposal(actor_id=goblin.id, target_id=fighter.id), collector
+    )
+    assert result.valid is False
+    assert result.error_code == "action_unavailable"
+
+
+# --- unconscious ---------------------------------------------------------------
+
+
+def test_unconscious_dropped_adjacent_attack_auto_crits_and_cannot_act() -> None:
+    """SRD 5.2, ch. 9 Unconscious: "incapacitated... any attack that hits
+    the creature is a critical hit if the attacker is within 5 feet."
+    The goblin is dropped through the shared R5 drop path, then the
+    adjacent attack auto-crits (roll 0, critical True) and lands an
+    automatic death-save failure (a critical adds two, R5)."""
+    fighter = _fighter()
+    goblin = _goblin(hp=20)
+    seed = _seed_with_rolls([15, 3])
+    game, engine, combat, collector = _scene(seed, fighter, goblin, first=fighter)
+    # Setup, not assertion: drop the goblin through the shared R5 drop path.
+    _drop(game, combat, collector, goblin)
+
+    assert engine.resolve(
+        game, combat, AttackProposal(actor_id=fighter.id, target_id=goblin.id), collector
+    ).valid
+    attack = _last(collector, "attack_resolved")
+    assert attack.payload["roll"] == 0  # deterministic auto-crit: no d20
+    assert attack.payload["critical"] is True
+    # The critical hit at 0 hp is two automatic death-save failures (R5).
+    assert combat.dying[goblin.id].failures == 2
+
+    engine.advance_turn(game, combat, collector)  # the goblin's turn
+    assert combat.economy.movement_budget_ft == 0  # unconscious speed is 0
+    result = engine.resolve(
+        game, combat, AttackProposal(actor_id=goblin.id, target_id=fighter.id), collector
+    )
+    assert result.valid is False
+    # The shared turn gate rejects a defeated (0 hp) actor before the
+    # incapacitation branch: "actor cannot act" — the unconscious creature
+    # cannot take actions either way.
+    assert result.error_code == "not_your_turn"
+    assert result.reason == "actor cannot act"
+
+
+# --- R4 recovery machinery: repeat saves and duration expiry --------------------
+
+
+def test_condition_recovery_and_expiry() -> None:
+    """SRD 5.2, ch. 9 conditions end by successful repeat saves or by
+    duration. A poisoned goblin with a Constitution save (DC 13) fails the
+    first end-of-turn save (natural 8) and keeps the condition, then passes
+    the second (natural 18) and loses it with reason "recovered". A blinded
+    goblin carrying a 2-round duration and no save machinery ticks one round
+    per turn end and expires at zero with reason "removed"."""
+    fighter = _fighter()
+    goblin = _goblin()
+    # init x2 (unpinned); then two recovery saves at the goblin's turn ends:
+    # the first fails (natural 8), the second passes (natural 18).
+    seed = _seed_after(2, [8, 18])
+    game, engine, combat, collector = _scene(seed, fighter, goblin, first=fighter)
+    _apply(
+        engine, game, combat, collector, goblin,
+        ActiveCondition(
+            type=ConditionType.POISONED,
+            source_id=fighter.id,
+            save_ability=AbilityType.CONSTITUTION,
+            save_dc=13,
+        ),
+    )
+
+    engine.advance_turn(game, combat, collector)  # the goblin's turn
+    engine.advance_turn(game, combat, collector)  # save 1 at the goblin's turn end
+    requested = _last(collector, "recovery_save_requested")
+    assert requested.payload["condition_type"] == "poisoned"
+    assert requested.payload["ability"] == "constitution"
+    assert requested.payload["dc"] == 13
+    first = _last(collector, "recovery_save_resolved")
+    assert first.payload["condition_type"] == "poisoned"
+    assert first.payload["roll"] == 8
+    assert first.payload["success"] is False
+    assert goblin.has_condition(ConditionType.POISONED)  # failure keeps it
+
+    engine.advance_turn(game, combat, collector)  # the fighter's next turn
+    engine.advance_turn(game, combat, collector)  # save 2 at the goblin's turn end
+    second = _last(collector, "recovery_save_resolved")
+    assert second.payload["roll"] == 18
+    assert second.payload["success"] is True
+    assert not goblin.has_condition(ConditionType.POISONED)
+    removed = _last(collector, "condition_removed")
+    assert removed.payload["condition_type"] == "poisoned"
+    assert removed.payload["reason"] == "recovered"
+
+    # Duration expiry: a 2-round blinded condition with no save machinery
+    # ticks at each turn end and is removed with reason "removed" at zero.
+    fighter = _fighter()
+    goblin = _goblin()
+    # init x2; the two turn ends tick the duration (no d20 rolls).
+    seed = _seed_with_rolls([15, 3])
+    game, engine, combat, collector = _scene(seed, fighter, goblin, first=fighter)
+    _apply(
+        engine, game, combat, collector, goblin,
+        ActiveCondition(type=ConditionType.BLINDED, rounds_remaining=2),
+    )
+    assert goblin.conditions[0].rounds_remaining == 2
+
+    engine.advance_turn(game, combat, collector)  # the fighter's turn ends
+    engine.advance_turn(game, combat, collector)  # the goblin's turn ends: tick 1
+    assert goblin.conditions[0].rounds_remaining == 1
+    assert "condition_removed" not in _types(collector)
+    engine.advance_turn(game, combat, collector)  # the fighter's turn ends
+    engine.advance_turn(game, combat, collector)  # the goblin's turn ends: tick 2
+    assert not goblin.has_condition(ConditionType.BLINDED)
+    expired = _last(collector, "condition_removed")
+    assert expired.payload["condition_type"] == "blinded"
+    assert expired.payload["reason"] == "removed"
