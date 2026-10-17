@@ -429,7 +429,7 @@ def test_active_deferred_split_matches_curation() -> None:
     assert wish.is_deferred
     assert wish.deferred_reason.strip()
     # Every deferred row names its reason; every active row is castable data.
-    for spell in ruleset._spells.values():
+    for spell in ruleset.spells().values():
         if spell.is_deferred:
             assert spell.deferred_reason.strip(), spell.spell_id
         else:
@@ -437,6 +437,16 @@ def test_active_deferred_split_matches_curation() -> None:
 
 
 # --- documented deviations, pinned (R10 spec §3, R9 carry-ins) --------------------
+
+
+def test_ruleset_spells_accessor_matches_private_registry() -> None:
+    """The public ``spells()`` accessor is the registry — Bridge carry-in 2:
+    downstream readers (coverage report, conformance) stop touching
+    ``ruleset._spells`` directly."""
+    ruleset = load_srd_ruleset()
+    assert ruleset.spells() == ruleset._spells
+    assert set(ruleset.spells()) == set(ruleset._spells)
+    assert ruleset.spells()["wish"] is ruleset.spell("wish")
 
 
 def _blessed_death_save_roll(blessed: bool) -> int:

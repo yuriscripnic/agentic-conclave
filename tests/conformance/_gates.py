@@ -4,6 +4,12 @@ Test infrastructure, not shipped code: an AST import walker that maps each
 module's relative path to the set of top-level names it imports, so the
 gates in ``test_gates.py`` can assert layer purity without grepping source
 text (comment strings and identifiers must not false-positive).
+
+The conformance gate's two-name network-client pin — ``httpx``, ``openai``
+(see ``CONFORMANCE_FORBIDDEN``) — is deliberate (R10 final review,
+recommendation 3): those are the codebase's only network clients (OpenRouter
+transport and its SDK), so gating exactly those two names closes the only
+realistic path by which an LLM call could enter the conformance suite.
 """
 
 from __future__ import annotations

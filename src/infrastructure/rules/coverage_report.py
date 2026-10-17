@@ -273,7 +273,7 @@ _DEFERRED_GAPS: dict[str, str] = {
 def _spells_section(ruleset: TomlRuleset) -> list[str]:
     active, deferred = spell_coverage(ruleset)
     deferred_spells: list[SpellData] = [
-        spell for spell in ruleset._spells.values() if spell.is_deferred
+        spell for spell in ruleset.spells().values() if spell.is_deferred
     ]
     buckets = Counter(spell.deferred_reason for spell in deferred_spells)
     lines = [

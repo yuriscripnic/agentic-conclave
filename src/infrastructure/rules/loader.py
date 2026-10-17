@@ -94,6 +94,10 @@ class TomlRuleset:
         except KeyError:
             raise UnknownRuleEntry("spell", spell_id) from None
 
+    def spells(self) -> dict[str, SpellData]:
+        """The full spell registry, active and deferred, keyed by spell id."""
+        return self._spells
+
     def spells_for(self, class_id: str) -> tuple[SpellData, ...]:
         """Active spells the class list contains; deferred rows are excluded."""
         class_data = self.character_class(class_id)
