@@ -37,7 +37,7 @@ def _render_agent_turn(console: Console, report: AgentTurnReport, view: GameView
         console.print(f"[cyan]{report.actor_name} says:[/cyan] {report.party_message}")
     if report.proposal_source == "fallback" and report.fallback_reason:
         console.print(
-            f"[yellow]Fell back to a deterministic attack: {report.fallback_reason}[/yellow]"
+            f"[yellow]Fell back to a deterministic action: {report.fallback_reason}[/yellow]"
         )
     console.print(
         f"[dim]agent {report.actor_id} — source: {report.proposal_source}, "

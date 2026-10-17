@@ -52,7 +52,7 @@ mandated by the Implementation Plan document.
 | 21 | `2026-10-09-rules-core-r8-progression.md` | R8 Progression - XP, level-up, hit dice, ASI, class features | Complete |
 | 22 | `2026-10-16-rules-core-r9-spells.md` | R9 Spellcasting - slots, casting, AoE templates, concentration | Complete |
 | 23 | `2026-10-16-rules-core-r10-conformance.md` | R10 Conformance - seeded SRD conformance and coverage report | Complete |
-| 24 | `<date>-rules-core-bridge.md` | Bridge - re-integrate agents onto the new interfaces; unpause Part III | Planned |
+| 24 | `2026-10-17-rules-core-bridge.md` | Bridge - re-integrate agents onto the new interfaces; unpause Part III | Complete (unfrozen at the Bridge) |
 
 Row 23 completion note: the seeded SRD 5.2 conformance suite, the property
 suite, and the structural no-LLM/dependency gates are green, and the generated

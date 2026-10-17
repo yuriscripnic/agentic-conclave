@@ -80,7 +80,7 @@ the encounter lives in `config/encounter.toml` and is loaded in every mode;
 retry budgets sit under `[agent]`. Agents may broadcast one short
 `party_message` per accepted turn; the last 8 messages join every agent's
 prompt. The agent proposes, the rules engine decides — invalid proposals are
-retried with the rejection reason, then a deterministic fallback attack.
+retried with the rejection reason, then a deterministic fallback action.
 
 ## Agent memory (offline by default)
 
