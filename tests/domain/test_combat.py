@@ -837,7 +837,7 @@ def test_clear_turn_effects_removes_every_entry_for_the_actor() -> None:
     combat.disengaging.add(actor)
     combat.hidden.add(other)
     combat.helped[ally] = actor      # actor is the helper -> cleared
-    combat.helped[actor] = other     # actor is the helped ally -> cleared
+    combat.helped[actor] = other     # actor is the helped ally -> KEPT
     combat.readied[actor] = "when the goblin moves"
 
     combat.clear_turn_effects(actor)
@@ -845,7 +845,10 @@ def test_clear_turn_effects_removes_every_entry_for_the_actor() -> None:
     assert combat.dodging == {other}
     assert combat.disengaging == set()
     assert combat.hidden == {other}
-    assert combat.helped == {}       # both entries involved the actor
+    # The help actor RECEIVED survives its own turn start: the benefit is
+    # the actor's to claim on this turn (R6 spec §3); it expires when the
+    # helper's next turn starts or when it is claimed.
+    assert combat.helped == {actor: other}
     assert combat.readied == {}
 
 

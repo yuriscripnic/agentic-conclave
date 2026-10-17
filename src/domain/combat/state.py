@@ -91,11 +91,19 @@ class Combat:
         return self.entries[self.turn_index].character_id
 
     def clear_turn_effects(self, actor_id: CharacterId) -> None:
-        """Drop every turn-scoped effect created by or for ``actor_id``."""
+        """Drop every turn-scoped effect created by or for ``actor_id``.
+
+        The one exception is help the actor RECEIVED: the benefit is the
+        actor's to claim on their own turn (R6 spec §3 — "their next
+        ability check", claimed once), so clearing it at the start of that
+        very turn would make it unclaimable whenever the helper acts later
+        in the initiative order. It expires when the HELPER's next turn
+        starts (R3's anti-leak rule — nothing survives a full round) or
+        when it is claimed.
+        """
         self.dodging.discard(actor_id)
         self.disengaging.discard(actor_id)
         self.hidden.discard(actor_id)
-        self.helped.pop(actor_id, None)          # actor was the helped ally
         for ally in [a for a, helper in self.helped.items() if helper == actor_id]:
             del self.helped[ally]                # actor was the helper
         self.readied.pop(actor_id, None)
