@@ -118,10 +118,12 @@ active work. Phase 2 in `CLAUDE.md` §52 is this programme; it is not complete
 until R10 and the Bridge are done.
 
 > **PART II GATE: No Part III work resumes, and no new agentic plan is written, until R10 and the Bridge are complete.**
+(historical — satisfied by R10 + the Bridge, 2026-10)
 
 **Part III - AI platform.** Phases 9-21. Built and tested. Complete (unfrozen at the Bridge).
 
 > **FROZEN ADAPTER LICENCE: Part III adapters may be updated only enough to keep the existing suite green; no new agent capability is added until the Bridge.**
+(historical — satisfied by R10 + the Bridge, 2026-10)
 
 ---
 

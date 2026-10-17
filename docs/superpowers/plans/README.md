@@ -10,6 +10,7 @@ Multi-Agent RPG. Plans are derived from, and must not contradict:
 ## Roadmap structure
 
 > **PART II GATE: No Part III work resumes, and no new agentic plan is written, until R10 and the Bridge are complete.**
+(historical — satisfied by R10 + the Bridge, 2026-10)
 
 **Part I - Deterministic core.** Plans 1-2. Complete; unchanged.
 
