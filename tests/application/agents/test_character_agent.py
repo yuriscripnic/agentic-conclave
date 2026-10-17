@@ -167,6 +167,27 @@ def test_schema_rejects_wrong_length_square() -> None:
         bounds = properties[name]
         assert bounds["minItems"] == 2
         assert bounds["maxItems"] == 2
+    # Behavioral: the project's own validator enforces the bounds.
+    with pytest.raises(ModelInvalidResponseError):
+        validate_against_schema(
+            {"action_type": "move", "square": [1, 2, 3], "public_message": "x"},
+            DECISION_SCHEMA,
+        )
+    with pytest.raises(ModelInvalidResponseError):
+        validate_against_schema(
+            {
+                "action_type": "cast_spell",
+                "spell_id": "fireball",
+                "origin": [1, 2, 3],
+                "direction": "n",
+                "public_message": "x",
+            },
+            DECISION_SCHEMA,
+        )
+    validate_against_schema(
+        {"action_type": "move", "square": [1, 2], "public_message": "x"},
+        DECISION_SCHEMA,
+    )  # does not raise
 
 
 def test_schema_rejects_extra_keys_and_unknown_actions() -> None:
