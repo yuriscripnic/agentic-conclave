@@ -686,9 +686,10 @@ class GameService:
         duplicates): every id must be a known, active spell on the class's
         list; the cantrip count is capped by ``cantrips_known[level-1]`` and
         the prepared count by ``prepared_count[level-1]`` plus the
-        spellcasting-ability modifier. Any failure rejects the WHOLE list and
-        nothing changes. Decision: NO event — the prepared list is visible
-        state, like gold.
+        spellcasting-ability modifier, clamped to a minimum of one (SRD 5.2:
+        a prepared caster prepares at least one spell). Any failure rejects
+        the WHOLE list and nothing changes. Decision: NO event — the prepared
+        list is visible state, like gold.
         """
         game = self._game(game_id)
         character = self._require_character(game, character_id)
@@ -746,15 +747,17 @@ class GameService:
                 f"class {class_data.class_id!r} has an unusable "
                 f"spellcasting_ability {class_data.spellcasting_ability!r}"
             ) from error
-        prepared_cap = prepared_base + (
-            character.ability_scores.modifier(ability)
+        prepared_cap = max(
+            1,
+            prepared_base + character.ability_scores.modifier(ability),
         )
         if len(prepared) > prepared_cap:
             raise InvalidActionError(
                 f"prepared spells cap a level-{character.level} "
                 f"{class_data.name} at {prepared_cap} "
                 f"({class_data.prepared_count[character.level - 1]} + the "
-                f"{ability.value} modifier); {len(prepared)} requested"
+                f"{ability.value} modifier, minimum one); "
+                f"{len(prepared)} requested"
             )
         character.prepare_spells(cantrips, prepared)
         self._persist(game)
@@ -767,7 +770,9 @@ class GameService:
         SRD rituals trade a 10-minute casting time for the slot; the engine
         has no timed-wait concept, so the ritual path is out-of-combat only
         (during combat the normal action/slot rules govern). Validation:
-        the spell must exist, be a ritual, and be prepared by a caster.
+        the caster must be alive and standing (the combat path's
+        validate_turn guard does not run here), the spell must exist, be a
+        ritual, and be prepared by a caster.
         Events: ``SpellCast`` (slot_level 0 — no slot was spent) plus the
         utility marker ``SpellEffectApplied(kind="utility")``.
         """
@@ -776,6 +781,11 @@ class GameService:
         if combat is not None and combat.status is CombatStatus.ACTIVE:
             raise InvalidActionError("cannot cast a ritual during combat")
         character = self._require_character(game, character_id)
+        if character.is_dead() or character.is_defeated():
+            raise InvalidActionError(
+                f"'{character.name}' cannot cast a ritual while "
+                f"dead or defeated"
+            )
         if self._ruleset is None:
             raise InvalidActionError(
                 "no ruleset is loaded; spells cannot be cast"

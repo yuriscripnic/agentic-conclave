@@ -1444,13 +1444,14 @@ def test_prepare_spells_validates_count_and_membership() -> None:
     # An unknown id is not castable at all.
     with pytest.raises(InvalidActionError, match="unknown spell"):
         service.prepare_spells(game_id, wiz_id, ["fire_bolt", "nope"])
-    # prepared_count[0] = 0 plus the ability modifier: a level-1 wizard with
-    # intelligence 10 (mod +0) may prepare NO leveled spell.
+    # prepared_count[0] = 0 plus the ability modifier, clamped to a minimum
+    # of one: a level-1 wizard with intelligence 10 (mod +0) may prepare
+    # exactly ONE leveled spell, so two are still over the cap.
     fresh = _spell_service()
     fresh_id = fresh.create_game(CreateGameCommand(seed=1, campaign_name="Ruins"))
     dim_id = fresh.add_character(fresh_id, _wizard_command("Dim", intelligence=10))
     with pytest.raises(InvalidActionError, match="prepared"):
-        fresh.prepare_spells(fresh_id, dim_id, ["fire_bolt", "magic_missile"])
+        fresh.prepare_spells(fresh_id, dim_id, ["magic_missile", "thunderwave"])
     # A non-caster cannot prepare anything.
     fresh.add_character(fresh_id, _fighter_command())
     fighter_id = next(
@@ -1465,6 +1466,20 @@ def test_prepare_spells_validates_count_and_membership() -> None:
     assert wiz.prepared_spells == frozenset(
         {"fire_bolt", "magic_missile", "thunderwave"}
     ), "failed preparations must not change the seeded list"
+
+
+def test_prepare_spells_caps_a_low_ability_caster_at_one_minimum() -> None:
+    # SRD 5.2: a prepared caster prepares at least one spell. A level-1
+    # wizard with intelligence 10 (prepared_count[0] = 0, mod +0) would
+    # otherwise be stranded at a cap of 0; the runtime clamps to 1.
+    fresh = _spell_service()
+    fresh_id = fresh.create_game(CreateGameCommand(seed=1, campaign_name="Ruins"))
+    dim_id = fresh.add_character(fresh_id, _wizard_command("Dim", intelligence=10))
+
+    fresh.prepare_spells(fresh_id, dim_id, ["magic_missile"])
+
+    dim = _party_member(fresh, fresh_id, "Dim")
+    assert dim.prepared_spells == ("magic_missile",)
 
 
 def test_prepare_spells_replaces_the_list_within_the_caps() -> None:
@@ -1594,6 +1609,26 @@ def test_ritual_cast_spends_no_slot() -> None:
     assert marker.payload["kind"] == "utility"
     cast = next(e for e in events if e.event_type == "spell_cast")
     assert cast.payload["slot_level"] == 0
+
+
+def test_ritual_cast_rejects_a_dead_or_defeated_caster() -> None:
+    # The combat path rejects a defeated actor through validate_turn; the
+    # ritual path bypasses it, so it needs its own guard (R9 review).
+    service, game_id, wiz_id = _ritual_game()
+    _kill(service, game_id, wiz_id)
+
+    with pytest.raises(InvalidActionError):
+        service.cast_ritual(game_id, wiz_id, "detect_magic")
+
+
+def test_ritual_cast_rejects_a_dying_caster() -> None:
+    # A merely-defeated (0 hp, dying) caster cannot ritually cast either —
+    # the same is_defeated semantics the combat-path guard applies.
+    service, game_id, wiz_id = _ritual_game()
+    _stabilize(service, game_id, wiz_id)
+
+    with pytest.raises(InvalidActionError):
+        service.cast_ritual(game_id, wiz_id, "detect_magic")
 
 
 def test_ritual_cast_rejects_a_non_ritual_spell() -> None:

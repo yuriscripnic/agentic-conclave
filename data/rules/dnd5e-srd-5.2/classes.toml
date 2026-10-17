@@ -25,7 +25,8 @@ preparation = "known_list"
 # index = class level - 1 (SRD 5.2 full-caster table).
 cantrips_known = [3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5]
 # SRD prepared count is class level + intelligence modifier; this array
-# carries the level component, the runtime adds the ability modifier.
+# carries the level component, the runtime adds the ability modifier and
+# clamps the total to a minimum of one (the level-1 entry is 0).
 prepared_count = [0, 2, 3, 4, 4, 4, 4, 5, 5, 5, 6, 6, 6, 6, 7, 7, 7, 8, 8, 8]
 
 [[class]]
