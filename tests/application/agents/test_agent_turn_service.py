@@ -818,13 +818,14 @@ def test_one_correlation_id_spans_the_decision_and_memory_calls() -> None:
     assert all(record.game_id == str(game_id) for record in telemetry.records)
 
 
-def test_stranded_fallback_yields_the_turn() -> None:
-    """R1 grid: an agent with no living foe in reach yields instead of deadlocking.
+def test_stranded_fallback_moves_toward_the_foe() -> None:
+    """Bridge Task 3: a stranded agent closes distance instead of deadlocking.
 
-    A rejected proposal does not advance the turn (CLAUDE.md §28 keeps the
-    human in control), so the agent fallback — whose every attempt the engine
-    rejected — must end the turn itself or the fight spins on this actor
-    forever: positions are static until R3 movement exists.
+    R1 pinned "yield when no foe is in reach" because positions were static.
+    The grid-aware fallback can now propose a move, so the stranded agent
+    walks toward its foe and the fight keeps moving. The yield survives only
+    when the fallback has no legal proposal at all (an engine rejection that
+    also yields is pinned by test_fallback_proposals_are_engine_legal).
     """
     from application.world_catalog import BattleMap
     from domain.space.board import Board, Spawns
@@ -858,13 +859,13 @@ def test_stranded_fallback_yields_the_turn() -> None:
 
     report = service.take_turn(game_id, brix_id)
 
-    assert report.accepted is False  # the fallback strike was out of range
+    assert report.accepted is True  # the fallback move toward the goblin
     assert report.proposal_source == "fallback"
     view = game_service.get_view(game_id)
     assert view.combat is not None
-    assert view.combat.active_actor_id != brix_id.value, (
-        "a stranded agent must yield the turn, not deadlock the fight"
-    )
+    assert view.combat.map is not None
+    position = view.combat.map.positions[brix_id.value]
+    assert position != (5, 5), "the stranded agent must close distance, not stall"
 
 
 # --- Bridge Task 2: every action type submits through the service -------------

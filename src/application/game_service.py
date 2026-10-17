@@ -146,6 +146,12 @@ class GameService:
         # read spell data; without one, cast_spell validates to invalid_action.
         return CombatEngine(dice, diagonal_rule=diagonal, ruleset=self._ruleset)
 
+    @property
+    def ruleset(self) -> Ruleset | None:
+        """The active ruleset for application-layer consumers (the agent
+        fallback's caster and cantrip lookups, Bridge design §4)."""
+        return self._ruleset
+
     def _persist(self, game: Game) -> list[EventEnvelope]:
         drained = self._collector(game).drain()
         self._games.save(game, drained)

@@ -16,11 +16,11 @@ from application.agents.character_agent import (
     CharacterAgent,
     InvalidAgentDecisionError,
 )
+from application.agents.fallback import deterministic_fallback
 from application.agents.party_board import PartyMessage, PartyMessageBoard
 from application.agents.perception import (
     AgentPerception,
     build_perception,
-    first_living_opponent,
 )
 from application.agents.profiles import AgentProfile, AgentProfileCatalog
 from application.commands import SubmitActionCommand
@@ -244,8 +244,10 @@ class AgentTurnService:
         correlation_id: str,
     ) -> AgentTurnReport:
         view = self._game_service.get_view(game_id)
-        target_id = first_living_opponent(view, actor_id.value)
-        if target_id is None:
+        decision = deterministic_fallback(
+            view, actor_id.value, self._game_service.ruleset
+        )
+        if decision is None:
             # R5: every opponent is dropped (dying, not dead) — no legal attack
             # exists for the fallback. Yield the turn or the fight spins on
             # this actor (§28); death saves resolve the stall in Task 5. The
@@ -278,14 +280,10 @@ class AgentTurnService:
                 memory_retrieved=len(memories),
             )
         detail = "; ".join(rejection_reasons) if rejection_reasons else "no model decision"
-        turn_report = self._game_service.submit_action(
-            SubmitActionCommand(
-                game_id=game_id,
-                actor_id=actor_id,
-                action_type="attack",
-                target_id=CharacterId(target_id),
-            )
-        )
+        # The fallback only proposes (§2.1, Bridge design §4): the grid-aware
+        # decision flows through the one submit path, where the engine — not
+        # the fallback — is the authority.
+        turn_report = self._submit(game_id, actor_id, decision)
         if not turn_report.accepted:
             # The fallback's only action was rejected too (e.g. out of reach on
             # the grid): yield the turn or the fight spins on this actor (§28).

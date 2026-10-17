@@ -1,16 +1,36 @@
-"""Perception projection tests — the §20 information-asymmetry boundary."""
+"""Perception projection tests — the §20 information-asymmetry boundary.
+
+The Bridge Task 3 section below also pins the grid-aware deterministic
+fallback (`application.agents.fallback`), including the Review Focus 3
+engine-legality test that submits every fallback proposal through the
+service.
+"""
 
 from dataclasses import fields, replace
+from pathlib import Path
 
 import pytest
 
+from ai.agents.retry import RetryPolicy
+from ai.agents.runtime import AgentRuntime
+from ai.models.errors import ModelTimeoutError
+from ai.models.fake import FakeModelGateway
+from ai.models.profiles import ModelProfile, ModelProfileCatalog
+from application.agents.agent_turn_service import AgentTurnService
+from application.agents.fallback import deterministic_fallback, nearest_target
 from application.agents.perception import (
     OBSERVABLE_CONDITIONS,
     AgentNotInCombatError,
     OpponentBrief,
     build_perception,
-    first_living_opponent,
 )
+from application.agents.profiles import AgentProfile, AgentProfileCatalog, AgentStats
+from application.commands import (
+    AddCharacterCommand,
+    CreateGameCommand,
+    WeaponSpec,
+)
+from application.game_service import GameService
 from application.views import (
     BattleMapView,
     CharacterView,
@@ -18,8 +38,17 @@ from application.views import (
     GameView,
     InitiativeEntryView,
 )
+from application.world_catalog import BattleMap
+from domain.common.ids import CharacterId, GameId
+from domain.rules.actions import AttackProposal, MoveProposal, SpellCastProposal
+from domain.space.board import Board, Spawns
 from domain.space.geometry import distance_ft
 from domain.space.square import Square
+from infrastructure.events.in_memory import InMemoryEventRepository
+from infrastructure.persistence.in_memory import InMemoryGameRepository
+from infrastructure.rules.loader import load_ruleset
+
+_RULES_DATA = Path("data/rules/dnd5e-srd-5.2")
 
 
 def _character(
@@ -246,22 +275,416 @@ def test_enemy_side_actor_is_supported() -> None:
     assert {opponent.id for opponent in perception.opponents} == {"arin", "brix"}
 
 
-def test_first_living_opponent_from_party_side() -> None:
-    assert first_living_opponent(_view(), "brix") == "gob"
+def test_nearest_target_from_party_side() -> None:
+    assert nearest_target(_view(), "brix", load_ruleset(_RULES_DATA)) == "gob"
 
 
-def test_first_living_opponent_targets_a_down_but_not_dead_opponent() -> None:
+def test_nearest_target_targets_a_down_but_not_dead_opponent() -> None:
     # R5 final review: 0 hp without confirmed death is still a legal target.
     assert (
-        first_living_opponent(_view(goblin_defeated=True), "brix") == "gob"
+        nearest_target(
+            _view(goblin_defeated=True), "brix", load_ruleset(_RULES_DATA)
+        )
+        == "gob"
     )
 
 
-def test_first_living_opponent_returns_none_when_all_dead() -> None:
+def test_nearest_target_returns_none_when_all_dead() -> None:
     assert (
-        first_living_opponent(_view(goblin_dead=True), "brix") is None
+        nearest_target(_view(goblin_dead=True), "brix", load_ruleset(_RULES_DATA))
+        is None
     )
 
 
-def test_first_living_opponent_from_enemy_side() -> None:
-    assert first_living_opponent(_view(active="gob"), "gob") == "arin"
+def test_nearest_target_from_enemy_side() -> None:
+    # Off-board ties (no distances) fall back to id order: arin before brix.
+    assert nearest_target(_view(active="gob"), "gob", load_ruleset(_RULES_DATA)) == "arin"
+
+
+# --- Bridge Task 3: the grid-aware deterministic fallback ----------------------
+
+
+def _fb_character(
+    character_id: str,
+    name: str,
+    *,
+    character_class: str | None = "fighter",
+    prepared_spells: tuple[str, ...] = (),
+    spell_slots: tuple[int, ...] = (),
+    dead: bool = False,
+) -> CharacterView:
+    return CharacterView(
+        id=character_id,
+        name=name,
+        character_class=character_class,
+        level=1,
+        hp_current=5,
+        hp_max=12,
+        armor_class=16,
+        conditions=[],
+        is_defeated=False,
+        is_dead=dead,
+        prepared_spells=prepared_spells,
+        spell_slots=spell_slots,
+    )
+
+
+def _fb_view(
+    actor: CharacterView,
+    opponents: tuple[CharacterView, ...],
+    positions: dict[str, tuple[int, int]] | None,
+) -> GameView:
+    """A one-actor view: the actor on the party side, everyone else opposing."""
+    combat = CombatView(
+        round_number=1,
+        status="active",
+        active_actor_id=actor.id,
+        initiative_order=(
+            InitiativeEntryView(character_id=actor.id, name=actor.name, total=20),
+            *(
+                InitiativeEntryView(character_id=opponent.id, name=opponent.name, total=10)
+                for opponent in opponents
+            ),
+        ),
+        map=(
+            BattleMapView(width=20, height=20, walls=(), positions=positions)
+            if positions is not None
+            else None
+        ),
+    )
+    return GameView(
+        game_id="g1",
+        campaign_name="The Forgotten Ruins",
+        status="running",
+        party=[actor],
+        enemies=list(opponents),
+        combat=combat,
+    )
+
+
+_RULESET = load_ruleset(_RULES_DATA)
+
+
+def test_fallback_targets_the_nearest_opponent() -> None:
+    """Nearest by distance wins; an exact tie is broken by id order."""
+    actor = _fb_character("brix", "Brix")
+    near = _fb_character("zed", "Zed")  # larger id, smaller distance
+    far = _fb_character("yob", "Yob")  # smaller id, larger distance
+
+    spread = _fb_view(
+        actor,
+        (near, far),
+        {"brix": (2, 2), "zed": (3, 2), "yob": (9, 2)},  # 5 ft vs 35 ft
+    )
+    assert nearest_target(spread, "brix", _RULESET) == "zed"
+    decision = deterministic_fallback(spread, "brix", _RULESET)
+    assert isinstance(decision.proposal, AttackProposal)
+    assert decision.proposal.target_id.value == "zed"
+
+    tied = _fb_view(
+        actor,
+        (near, far),
+        {"brix": (2, 2), "zed": (3, 2), "yob": (2, 3)},  # both 5 ft
+    )
+    assert nearest_target(tied, "brix", _RULESET) == "yob"
+    decision = deterministic_fallback(tied, "brix", _RULESET)
+    assert decision.proposal.target_id.value == "yob"
+
+
+def test_fallback_moves_toward_when_out_of_reach() -> None:
+    """Out of reach, the fallback proposes one greedy step toward the foe."""
+    actor = _fb_character("brix", "Brix")
+    goblin = _fb_character("gob", "Goblin")
+    view = _fb_view(actor, (goblin,), {"brix": (2, 2), "gob": (8, 8)})  # 45 ft
+
+    decision = deterministic_fallback(view, "brix", _RULESET)
+    assert isinstance(decision.proposal, MoveProposal)
+    destination = decision.proposal.square
+    # The pinned greedy step: the one neighbour that shrinks the distance most.
+    assert destination == Square(3, 3)
+    assert distance_ft(destination, Square(8, 8)) < distance_ft(
+        Square(2, 2), Square(8, 8)
+    )
+    # The proposal is on-board and never the occupied target square — the
+    # engine still re-validates all of it (§2.1: the fallback only proposes).
+    assert 0 <= destination.x < 20 and 0 <= destination.y < 20
+    assert destination != Square(8, 8)
+
+
+def test_fallback_casts_a_prepared_cantrip_in_range() -> None:
+    """A caster with an in-range prepared damage cantrip casts it."""
+    actor = _fb_character(
+        "wex", "Wex", character_class="wizard", prepared_spells=("fire_bolt",)
+    )
+    goblin = _fb_character("gob", "Goblin", character_class=None)
+    view = _fb_view(actor, (goblin,), {"wex": (2, 2), "gob": (5, 5)})  # 20 ft
+
+    decision = deterministic_fallback(view, "wex", _RULESET)
+    assert isinstance(decision.proposal, SpellCastProposal)
+    assert decision.proposal.spell_id == "fire_bolt"
+    assert decision.proposal.slot_level == 0  # a cantrip takes no slot
+    assert decision.proposal.target_id.value == "gob"
+
+    # Out of cantrip range the same caster closes distance instead: the
+    # 20x20 board's far corner is 125 ft, past fire_bolt's 120 ft.
+    far_view = _fb_view(actor, (goblin,), {"wex": (2, 2), "gob": (19, 19)})
+    decision = deterministic_fallback(far_view, "wex", _RULESET)
+    assert isinstance(decision.proposal, MoveProposal)
+    assert decision.proposal.square == Square(3, 3)
+
+
+def test_fallback_never_casts_for_a_fighter() -> None:
+    """A spell-less class never casts, even with a cantrip on its view list."""
+    actor = _fb_character(
+        "brix", "Brix", character_class="fighter", prepared_spells=("fire_bolt",)
+    )
+    goblin = _fb_character("gob", "Goblin", character_class=None)
+    view = _fb_view(actor, (goblin,), {"brix": (2, 2), "gob": (3, 2)})  # 5 ft
+
+    decision = deterministic_fallback(view, "brix", _RULESET)
+    assert isinstance(decision.proposal, AttackProposal)
+    assert not isinstance(decision.proposal, SpellCastProposal)
+    assert decision.proposal.target_id.value == "gob"
+
+
+# -- Review Focus 3: every fallback proposal goes through the engine ------------
+
+_MODEL_CATALOG = ModelProfileCatalog(
+    default_provider="fake",
+    profiles={
+        "player": ModelProfile(
+            name="player",
+            provider="fake",
+            model="test-model",
+            temperature=0.1,
+            max_tokens=64,
+        )
+    },
+    pricing={},
+)
+
+
+def _profile(name: str, character_class: str, weapon: WeaponSpec) -> AgentProfile:
+    return AgentProfile(
+        name=name,
+        character_name=name.capitalize(),
+        character_class=character_class,
+        persona="A dutiful combatant.",
+        objective="Engage the nearest threat.",
+        model_profile="player",
+        stats=AgentStats(
+            strength=16,
+            dexterity=13,
+            constitution=15,
+            intelligence=10,
+            wisdom=12,
+            charisma=9,
+            armor_class=16,
+            speed_ft=30,
+            max_hp=12,
+            weapon_id=weapon.weapon_id,
+            weapon=weapon,
+        ),
+    )
+
+
+_LONGSWORD = WeaponSpec(
+    weapon_id="longsword", name="Longsword", damage_die_count=1, damage_die_size=8
+)
+_QUARTERSTAFF = WeaponSpec(
+    weapon_id="quarterstaff", name="Quarterstaff", damage_die_count=1, damage_die_size=6
+)
+_SCIMITAR = WeaponSpec(
+    weapon_id="scimitar", name="Scimitar", damage_die_count=1, damage_die_size=6
+)
+
+
+def _fighter_command(name: str, weapon: WeaponSpec) -> AddCharacterCommand:
+    return AddCharacterCommand(
+        name=name,
+        character_type="player",
+        character_class="fighter",
+        level=1,
+        strength=16,
+        dexterity=13,
+        constitution=15,
+        intelligence=10,
+        wisdom=12,
+        charisma=9,
+        armor_class=16,
+        speed_ft=30,
+        max_hp=12,
+        weapon=weapon,
+    )
+
+
+def _wizard_command(name: str, weapon: WeaponSpec | None) -> AddCharacterCommand:
+    return AddCharacterCommand(
+        name=name,
+        character_type="player",
+        character_class="wizard",
+        level=1,
+        strength=8,
+        dexterity=14,
+        constitution=12,
+        intelligence=16,
+        wisdom=12,
+        charisma=10,
+        armor_class=12,
+        speed_ft=30,
+        max_hp=8,
+        weapon=weapon,
+    )
+
+
+def _goblin_command() -> AddCharacterCommand:
+    return AddCharacterCommand(
+        name="Goblin",
+        character_type="enemy",
+        level=1,
+        strength=8,
+        dexterity=14,
+        constitution=10,
+        intelligence=10,
+        wisdom=8,
+        charisma=8,
+        armor_class=13,
+        speed_ft=30,
+        max_hp=7,
+        weapon=_SCIMITAR,
+    )
+
+
+def _grid_game(
+    game_service: GameService,
+    actor_command: AddCharacterCommand,
+    *,
+    party_spawn: tuple[int, int] | None = None,
+    enemy_spawn: tuple[int, int] | None = None,
+) -> tuple[GameId, CharacterId]:
+    """A ruleset-backed battle-map game whose actor acts first."""
+    for seed in range(1, 500):
+        game_id = game_service.create_game(CreateGameCommand(seed=seed))
+        actor_id = game_service.add_character(game_id, actor_command)
+        game_service.add_character(game_id, _goblin_command())
+        game_service.start_combat(game_id)
+        view = game_service.get_view(game_id)
+        if view.combat is not None and view.combat.active_actor_id == actor_id.value:
+            return game_id, actor_id
+    raise AssertionError("no seed in 1..499 lets the fallback actor act first")
+
+
+def _fallback_service(
+    game_service: GameService, actor_id: CharacterId, profile: AgentProfile
+) -> AgentTurnService:
+    """An agent service whose model always fails, so the fallback decides."""
+    gateway = FakeModelGateway()
+    for _ in range(9):  # 3 decision attempts x 3 transport attempts
+        gateway.enqueue_error(ModelTimeoutError("boom"))
+    runtime = AgentRuntime(gateway, RetryPolicy(max_attempts=3))
+    catalog = AgentProfileCatalog(max_action_retries=2, agents={"actor": profile})
+    service = AgentTurnService(game_service, runtime, _MODEL_CATALOG, catalog)
+    service.register(actor_id, profile)
+    return service
+
+
+def test_fallback_proposals_are_engine_legal() -> None:
+    """Review Focus 3: each fallback proposal is submitted through the service
+    and is accepted or rejected by the engine — never crashed on."""
+    # Adjacent fighter: the fallback attack is accepted and resolved.
+    game_service = GameService(
+        InMemoryGameRepository(InMemoryEventRepository()),
+        InMemoryEventRepository(),
+        battle_map=BattleMap(
+            board=Board(width=20, height=20),
+            spawns=Spawns(party=(Square(2, 8),), enemies=(Square(3, 8),)),
+        ),
+        ruleset=load_ruleset(_RULES_DATA),
+    )
+    game_id, actor_id = _grid_game(
+        game_service,
+        _fighter_command("Brix", _LONGSWORD),
+        party_spawn=(2, 8),
+        enemy_spawn=(3, 8),
+    )
+    report = _fallback_service(
+        game_service, actor_id, _profile("brix", "fighter", _LONGSWORD)
+    ).take_turn(game_id, actor_id)
+    assert report.accepted is True
+    assert report.proposal_source == "fallback"
+    assert any(
+        event.event_type == "attack_resolved" for event in report.turn_report.events
+    )
+
+    # Distant fighter: the fallback move is accepted and resolves on the grid.
+    game_service = GameService(
+        InMemoryGameRepository(InMemoryEventRepository()),
+        InMemoryEventRepository(),
+        battle_map=BattleMap(
+            board=Board(width=20, height=20),
+            spawns=Spawns(party=(Square(2, 2),), enemies=(Square(10, 10),)),
+        ),
+        ruleset=load_ruleset(_RULES_DATA),
+    )
+    game_id, actor_id = _grid_game(
+        game_service,
+        _fighter_command("Brix", _LONGSWORD),
+        party_spawn=(2, 2),
+        enemy_spawn=(10, 10),
+    )
+    report = _fallback_service(
+        game_service, actor_id, _profile("brix", "fighter", _LONGSWORD)
+    ).take_turn(game_id, actor_id)
+    assert report.accepted is True
+    assert report.proposal_source == "fallback"
+    assert any(
+        event.event_type == "moved" for event in report.turn_report.events
+    )
+    combat = report.turn_report.view.combat
+    assert combat is not None and combat.map is not None
+    assert combat.map.positions[actor_id.value] != (2, 2)
+
+    # Wizard with the ruleset-seeded fire_bolt: the fallback cast is accepted.
+    game_service = GameService(
+        InMemoryGameRepository(InMemoryEventRepository()),
+        InMemoryEventRepository(),
+        battle_map=BattleMap(
+            board=Board(width=20, height=20),
+            spawns=Spawns(party=(Square(2, 2),), enemies=(Square(5, 5),)),
+        ),
+        ruleset=load_ruleset(_RULES_DATA),
+    )
+    game_id, actor_id = _grid_game(
+        game_service,
+        _wizard_command("Wex", _QUARTERSTAFF),
+        party_spawn=(2, 2),
+        enemy_spawn=(5, 5),
+    )
+    report = _fallback_service(
+        game_service, actor_id, _profile("wex", "wizard", _QUARTERSTAFF)
+    ).take_turn(game_id, actor_id)
+    assert report.accepted is True
+    assert report.proposal_source == "fallback"
+    assert any(
+        event.event_type == "spell_cast" for event in report.turn_report.events
+    )
+
+    # A weaponless caster off the grid: the fallback attack is rejected by the
+    # engine and the turn is yielded — a rejection, never a crash.
+    game_service = GameService(
+        InMemoryGameRepository(InMemoryEventRepository()), InMemoryEventRepository()
+    )
+    game_id, actor_id = _grid_game(game_service, _wizard_command("Wex", None))
+    report = _fallback_service(
+        game_service, actor_id, _profile("wex", "wizard", _QUARTERSTAFF)
+    ).take_turn(game_id, actor_id)
+    assert report.accepted is False
+    assert report.proposal_source == "fallback"
+    # The engine rejected the unarmed attack and the fallback yielded the
+    # turn (a TurnEnded event) — a rejection, never a crash. The engine's
+    # own enemy chain may cycle back to the wizard by the time the yield's
+    # view is taken, so the pin is the rejection plus the ended turn.
+    assert report.turn_report.accepted is False
+    assert any(
+        event.event_type == "turn_ended" for event in report.turn_report.events
+    )
