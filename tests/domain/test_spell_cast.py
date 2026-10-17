@@ -294,6 +294,27 @@ class _FakeRuleset:
                 duration_rounds=0,
                 status="active",
             ),
+            "test_buff": SpellData(
+                spell_id="test_buff",
+                name="Test Buff",
+                level=1,
+                classes=("wizard",),
+                casting_time="action",
+                range_ft=0,  # a hypothetical self-range buff row
+                aoe="",
+                concentration=False,
+                ritual=False,
+                effect="buff",
+                damage_die_count=0,
+                damage_die_size=0,
+                damage_type="",
+                scaling="none",
+                save_ability="",
+                save_success="",
+                condition="",
+                duration_rounds=0,
+                status="active",
+            ),
             "test_utility": SpellData(
                 spell_id="test_utility",
                 name="Test Utility",
@@ -446,6 +467,45 @@ def test_slot_level_below_base_level_rejected(ruleset):
 
     assert not result.valid
     assert result.error_code == "invalid_action"
+
+
+def test_slot_level_above_nine_rejected_without_crashing(ruleset):
+    # A slot level outside 1-9 is a domain rejection, not an IndexError:
+    # slot_totals is a 9-tuple, so an unbounded index would crash validate.
+    engine, combat, collector, game, wizard, goblin = _spell_setup(ruleset)
+    proposal = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="magic_missile",
+        target_id=goblin.id,
+        slot_level=10,
+    )
+
+    result = engine.resolve(game, combat, proposal, collector)
+
+    assert not result.valid
+    assert result.error_code == "invalid_action"
+    assert wizard.spell_slots_used == (0, 0, 0, 0, 0, 0, 0, 0, 0)
+    assert _payloads(collector, "slot_spent") == []
+    assert _types(collector)[-1] == "action_rejected"
+
+
+def test_slot_level_zero_on_a_leveled_spell_rejected(ruleset):
+    # slot_level 0 means "no slot named"; on a leveled spell it must be a
+    # domain rejection, never a totals[-1] read (a phantom 9th-level slot).
+    engine, combat, collector, game, wizard, goblin = _spell_setup(ruleset)
+    proposal = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="magic_missile",
+        target_id=goblin.id,
+        slot_level=0,
+    )
+
+    result = engine.resolve(game, combat, proposal, collector)
+
+    assert not result.valid
+    assert result.error_code == "invalid_action"
+    assert wizard.spell_slots_used == (0, 0, 0, 0, 0, 0, 0, 0, 0)
+    assert _payloads(collector, "slot_spent") == []
 
 
 def test_upcast_adds_dice_and_spends_the_higher_slot(ruleset):
@@ -634,6 +694,27 @@ def test_non_action_casting_time_rejected():
 
     assert not result.valid
     assert result.error_code == "invalid_action"
+
+
+def test_range_zero_buff_without_a_target_rejects():
+    # A range-0 (self) row skips the geometry target checks, but buff is a
+    # targeted effect: a cast without a target_id must be a clean domain
+    # rejection, never an AttributeError inside _buff (R9 review).
+    engine, combat, collector, game, wizard, goblin = _spell_setup(_FakeRuleset())
+    wizard.prepare_spells(cantrips=(), prepared=("test_buff",))
+    proposal = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="test_buff",
+        slot_level=1,
+    )
+
+    result = engine.resolve(game, combat, proposal, collector)
+
+    assert not result.valid
+    assert result.error_code in ("invalid_target", "invalid_action")
+    assert wizard.spell_slots_used == (0, 0, 0, 0, 0, 0, 0, 0, 0)
+    assert _payloads(collector, "spell_effect_applied") == []
+    assert _types(collector)[-1] == "action_rejected"
 
 
 def test_cone_without_a_direction_rejects_at_validate_time():

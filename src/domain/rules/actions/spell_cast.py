@@ -74,6 +74,8 @@ from domain.rules.dice import DiceRoller, RollMode
 from domain.rules.errors import UnknownRuleEntry
 from domain.rules.progression import proficiency_bonus
 from domain.rules.spells import (
+    MAX_SPELL_LEVEL,
+    MIN_SLOT_LEVEL,
     SpellData,
     bless_d4_bonus,
     slot_totals,
@@ -104,9 +106,18 @@ _SAVE_ABILITY: dict[str, AbilityType] = {
 #: The effects this resolver dispatches that name a target on the proposal.
 #: The 9b ``save_condition`` effect joined the 9a damage effects; 9c's
 #: ``heal`` joins them — its target is an ally, checked by
-#: ``_heal_target_check`` instead of the enemy-facing identity rule.
+#: ``_heal_target_check`` instead of the enemy-facing identity rule. The
+#: 9b ``buff`` effect is targeted too (the blessed ally), which also keeps
+#: a range-0 buff row from slipping past the self-cast early return.
 _TARGETED_EFFECTS: frozenset[str] = frozenset(
-    {"spell_attack_damage", "save_damage", "auto_damage", "save_condition", "heal"}
+    {
+        "spell_attack_damage",
+        "save_damage",
+        "auto_damage",
+        "save_condition",
+        "heal",
+        "buff",
+    }
 )
 
 #: Casting times the engine can spend today (9c added the bonus action).
@@ -201,6 +212,15 @@ class SpellCastResolver:
                     "a cantrip takes no spell slot", "invalid_action"
                 )
             return None
+        if not MIN_SLOT_LEVEL <= proposal.slot_level <= MAX_SPELL_LEVEL:
+            # Bounds before indexing: slot_totals is a 9-tuple, so an
+            # unbounded level would raise IndexError and slot_level 0
+            # would read totals[-1] (a phantom 9th-level slot).
+            return ValidationResult.reject(
+                f"slot level {proposal.slot_level} is outside "
+                f"{MIN_SLOT_LEVEL}-{MAX_SPELL_LEVEL}",
+                "invalid_action",
+            )
         if proposal.slot_level < spell.level:
             return ValidationResult.reject(
                 "the slot level is below the spell's level", "invalid_action"
@@ -239,7 +259,15 @@ class SpellCastResolver:
         if spell.aoe:
             return self._aoe_geometry_check(game, combat, spell, proposal)
         if spell.range_ft == 0:
-            return None  # self-cast: no target square to reach
+            # Self-cast: no target square to reach. A targeted effect still
+            # needs a target on the proposal — _targets drops it for a
+            # range-0 row, so without this rejection the effect resolver
+            # would crash on the missing target instead of rejecting.
+            if spell.effect in _TARGETED_EFFECTS:
+                return ValidationResult.reject(
+                    "the spell needs a target", "invalid_target"
+                )
+            return None
         if proposal.target_id is None:
             return ValidationResult.reject("the spell needs a target", "invalid_target")
         if spell.effect == "buff":
@@ -389,8 +417,9 @@ class SpellCastResolver:
 
         target = game.characters[targets[0]] if targets else None
         if target is None and spell.effect in _TARGETED_EFFECTS:
-            # Damage effects always name a target in validated data; a
-            # range-0 row that slips through would otherwise crash below.
+            # Targeted effects always name a target in validated data; a
+            # row that slips through validation would otherwise crash
+            # below, so this is a data-programming defect guard.
             raise ValidationError(
                 f"spell {spell.spell_id!r} effect {spell.effect!r} needs a target"
             )
