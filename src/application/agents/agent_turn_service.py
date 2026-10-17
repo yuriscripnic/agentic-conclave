@@ -114,7 +114,16 @@ class AgentTurnService:
         # Rejected actions never mutate game state (§28), so one perception serves
         # every attempt; hoisting it also makes memory retrieval once-per-turn.
         view = self._game_service.get_view(game_id)
-        perception = build_perception(view, actor_id.value)
+        # Spec §2.1: perception distances must match the engine's cost model,
+        # so the ruleset's diagonal rule is threaded into every distance call.
+        ruleset = self._game_service.ruleset
+        perception = build_perception(
+            view,
+            actor_id.value,
+            diagonal_rule=(
+                ruleset.diagonal_rule if ruleset is not None else "5_10_5"
+            ),
+        )
         memories = self._retrieve_memories(game_id, perception, invocations, correlation_id)
 
         for attempt in range(1, self._max_action_retries + 2):

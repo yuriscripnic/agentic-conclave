@@ -65,6 +65,11 @@ def _find(characters: list[CharacterView], actor_id: str) -> CharacterView | Non
     return None
 
 
+def _actor_view(view: GameView, actor_id: str) -> CharacterView | None:
+    """The actor's own view, party side or enemy side alike."""
+    return _find(view.party, actor_id) or _find(view.enemies, actor_id)
+
+
 def _opponents_of(view: GameView, self_view: CharacterView) -> list[CharacterView]:
     is_party = any(character.id == self_view.id for character in view.party)
     return view.enemies if is_party else view.party
@@ -92,6 +97,7 @@ def _brief(
     character: CharacterView,
     positions: dict[str, tuple[int, int]],
     self_square: Square | None,
+    diagonal_rule: str,
 ) -> OpponentBrief:
     square: Square | None = None
     feet: int | None = None
@@ -99,7 +105,9 @@ def _brief(
     if own is not None:
         square = Square(*own)
         if self_square is not None:
-            feet = distance_ft(self_square, square)
+            feet = distance_ft(
+                self_square, square, diagonal_rule=diagonal_rule
+            )
     return OpponentBrief(
         id=character.id,
         name=character.name,
@@ -110,9 +118,15 @@ def _brief(
     )
 
 
-def build_perception(view: GameView, actor_id: str) -> AgentPerception:
+def build_perception(
+    view: GameView, actor_id: str, *, diagonal_rule: str = "5_10_5"
+) -> AgentPerception:
     """Project the actor's slice of the GameView: identity, position, own spell
-    readiness, and observable opponent state — nothing hidden (§20)."""
+    readiness, and observable opponent state — nothing hidden (§20).
+
+    ``diagonal_rule`` is the active ruleset's grid cost model (R2): opponent
+    distances must match the engine's movement/reach arithmetic, so the caller
+    threads the rule it configured the engine with (spec §2.1)."""
     if view.combat is None or view.combat.active_actor_id is None:
         raise AgentNotInCombatError(f"character {actor_id} has no active combat turn")
     if view.combat.active_actor_id != actor_id:
@@ -120,7 +134,7 @@ def build_perception(view: GameView, actor_id: str) -> AgentPerception:
             f"character {actor_id} is not the active combatant "
             f"(active: {view.combat.active_actor_id})"
         )
-    self_view = _find(view.party, actor_id) or _find(view.enemies, actor_id)
+    self_view = _actor_view(view, actor_id)
     if self_view is None:
         raise AgentNotInCombatError(f"character {actor_id} is not part of this game")
 
@@ -130,7 +144,7 @@ def build_perception(view: GameView, actor_id: str) -> AgentPerception:
     if own is not None:
         self_square = Square(*own)
     opponents = tuple(
-        _brief(character, positions, self_square)
+        _brief(character, positions, self_square, diagonal_rule)
         for character in _opponents_of(view, self_view)
     )
     initiative_order = tuple(entry.name for entry in view.combat.initiative_order)

@@ -41,6 +41,8 @@ from application.views import (
 from application.world_catalog import BattleMap
 from domain.common.ids import CharacterId, GameId
 from domain.rules.actions import AttackProposal, MoveProposal, SpellCastProposal
+from domain.rules.classes import ClassData
+from domain.rules.spells import SpellData
 from domain.space.board import Board, Spawns
 from domain.space.geometry import distance_ft
 from domain.space.square import Square
@@ -49,6 +51,23 @@ from infrastructure.persistence.in_memory import InMemoryGameRepository
 from infrastructure.rules.loader import load_ruleset
 
 _RULES_DATA = Path("data/rules/dnd5e-srd-5.2")
+
+
+class _FiveFiveRuleset:
+    """A Ruleset stub carrying only what the fallback path reads: the 5_5_5
+    diagonal rule and a non-caster class row."""
+
+    ruleset_id = "test-5_5_5"
+    diagonal_rule = "5_5_5"
+
+    def character_class(self, class_id: str) -> ClassData:
+        return ClassData(class_id=class_id, name=class_id.title(), hit_die_size=10)
+
+    def spell(self, spell_id: str) -> SpellData:
+        raise AssertionError(f"spell {spell_id!r} not used in these tests")
+
+
+_FIVE_FIVE_RULESET = _FiveFiveRuleset()
 
 
 def _character(
@@ -188,6 +207,48 @@ def test_distances_use_the_r1_rule_for_straight_lines() -> None:
         _view(positions={"brix": (1, 1), "gob": (4, 1)}), "brix"
     )
     assert perception.opponents[0].distance_ft == 15
+
+
+def test_perception_distances_honor_the_ruleset_diagonal_rule() -> None:
+    """A 5_5_5 game reads distances through the ruleset's own cost model.
+
+    The (2,2)-offset goblin is 10 ft under 5_5_5, not the 5_10_5 default's
+    15 ft — the number an agent reasons from must match the engine's.
+    """
+    positions = {"brix": (1, 1), "gob": (3, 3)}
+    perception = build_perception(
+        _view(positions=positions), "brix", diagonal_rule="5_5_5"
+    )
+    assert perception.opponents[0].distance_ft == 10
+    # The default stays 5_10_5: the shipped ruleset's numbers are unchanged.
+    assert build_perception(_view(positions=positions), "brix").opponents[
+        0
+    ].distance_ft == 15
+
+
+def test_fallback_distances_match_perception() -> None:
+    """The fallback ranks and steps by the same rule the perception reports."""
+    actor = _fb_character("brix", "Brix")
+    goblin = _fb_character("gob", "Goblin", character_class=None)
+    view = _fb_view(actor, (goblin,), {"brix": (2, 2), "gob": (4, 5)})
+    # Perception reads the (2,3) offset as 15 ft under 5_5_5, 20 ft under the
+    # 5_10_5 default -- and the fallback's greedy step follows the same rule:
+    # under 5_5_5 the diagonal and straight steps tie at 10 ft left, broken
+    # by (x, y) to (2, 3); under 5_10_5 the diagonal costs 10, so (3, 3)
+    # strictly wins.
+    assert (
+        build_perception(view, "brix", diagonal_rule="5_5_5")
+        .opponents[0]
+        .distance_ft
+        == 15
+    )
+    decision = deterministic_fallback(view, "brix", _FIVE_FIVE_RULESET)
+    assert isinstance(decision.proposal, MoveProposal)
+    assert decision.proposal.square == Square(2, 3)
+    assert build_perception(view, "brix").opponents[0].distance_ft == 20
+    default_decision = deterministic_fallback(view, "brix", None)
+    assert isinstance(default_decision.proposal, MoveProposal)
+    assert default_decision.proposal.square == Square(3, 3)
 
 
 def test_observable_conditions_set_is_closed() -> None:
@@ -586,6 +647,34 @@ def _fallback_service(
     service = AgentTurnService(game_service, runtime, _MODEL_CATALOG, catalog)
     service.register(actor_id, profile)
     return service
+
+
+def test_agent_turn_service_threads_the_ruleset_diagonal_rule(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Spec §2.1: the service passes its game's ruleset diagonal rule into
+    build_perception, so every agent-facing distance matches the engine."""
+    import application.agents.agent_turn_service as ats
+
+    captured: dict[str, object] = {}
+    real = ats.build_perception
+
+    def spy(view: GameView, actor_id: str, **kwargs: object) -> object:
+        captured.update(kwargs)
+        return real(view, actor_id, **kwargs)
+
+    monkeypatch.setattr(ats, "build_perception", spy)
+    game_service = GameService(
+        InMemoryGameRepository(InMemoryEventRepository()),
+        InMemoryEventRepository(),
+        ruleset=_FiveFiveRuleset(),
+    )
+    game_id, actor_id = _grid_game(game_service, _fighter_command("Brix", _LONGSWORD))
+    service = _fallback_service(
+        game_service, actor_id, _profile("brix", "fighter", _LONGSWORD)
+    )
+    service.take_turn(game_id, actor_id)
+    assert captured == {"diagonal_rule": "5_5_5"}
 
 
 def test_fallback_proposals_are_engine_legal() -> None:

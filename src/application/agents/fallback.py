@@ -21,8 +21,15 @@ deterministic, and the engine still validates the real weapon range.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from application.agents.character_agent import AgentDecision
-from application.agents.perception import AgentNotInCombatError
+from application.agents.perception import (
+    AgentNotInCombatError,
+    _actor_view,
+    _opponents_of,
+    _positions_of,
+)
 from application.views import BattleMapView, CharacterView, GameView
 from domain.common.ids import CharacterId
 from domain.rules.actions import AttackProposal, MoveProposal, SpellCastProposal
@@ -45,18 +52,6 @@ _FALLBACK_CANTRIP_EFFECTS = frozenset(
 _DEFAULT_DIAGONAL_RULE = "5_10_5"
 
 
-def _actor_view(view: GameView, actor_id: str) -> CharacterView | None:
-    for character in (*view.party, *view.enemies):
-        if character.id == actor_id:
-            return character
-    return None
-
-
-def _opponents_of(view: GameView, self_view: CharacterView) -> list[CharacterView]:
-    is_party = any(character.id == self_view.id for character in view.party)
-    return view.enemies if is_party else view.party
-
-
 def _map_view(view: GameView) -> BattleMapView | None:
     return view.combat.map if view.combat is not None else None
 
@@ -65,40 +60,70 @@ def _diagonal_rule(ruleset: Ruleset | None) -> str:
     return ruleset.diagonal_rule if ruleset is not None else _DEFAULT_DIAGONAL_RULE
 
 
-def nearest_target(
+@dataclass(frozen=True)
+class _FallbackContext:
+    """The one lookup pass (spec §2.4): self view, opponents, positions, and
+    the ruleset's diagonal rule, derived once and shared by the ranking and
+    the proposal instead of re-derived per call."""
+
+    self_view: CharacterView
+    opponents: list[CharacterView]
+    positions: dict[str, tuple[int, int]]
+    self_square: Square | None
+    diagonal: str
+
+
+def _context(
     view: GameView, actor_id: str, ruleset: Ruleset | None
-) -> str | None:
+) -> _FallbackContext:
+    """Derive the fallback's whole view of the actor in one pass.
+
+    The lookups are perception's own module helpers — the fallback never
+    re-implements them."""
+    self_view = _actor_view(view, actor_id)
+    if self_view is None:
+        raise AgentNotInCombatError(f"character {actor_id} is not part of this game")
+    positions = _positions_of(view)
+    self_square = Square(*positions[actor_id]) if actor_id in positions else None
+    return _FallbackContext(
+        self_view=self_view,
+        opponents=_opponents_of(view, self_view),
+        positions=positions,
+        self_square=self_square,
+        diagonal=_diagonal_rule(ruleset),
+    )
+
+
+def _nearest_opponent_id(context: _FallbackContext) -> str | None:
     """The nearest living opponent by distance, ties broken by id order.
 
     A down-but-not-dead opponent (0 hp, dying or stabilized) is still a legal
     attack target, so only confirmed death removes one from consideration
     (R5 final review — otherwise the fallback stalls an all-down fight).
-    Off-board pairs (no map, or either side unpositioned) have no distance
-    and sort last; among themselves id order decides.
+    Off-board pairs (either side unpositioned) have no distance and sort
+    last; among themselves id order decides.
     """
-    self_view = _actor_view(view, actor_id)
-    if self_view is None:
-        raise AgentNotInCombatError(f"character {actor_id} is not part of this game")
-    map_view = _map_view(view)
-    positions = map_view.positions if map_view is not None else {}
-    self_square = (
-        Square(*positions[actor_id]) if actor_id in positions else None
-    )
-    diagonal = _diagonal_rule(ruleset)
     ranked: list[tuple[float, str]] = []
-    for opponent in _opponents_of(view, self_view):
+    for opponent in context.opponents:
         if opponent.is_dead:
             continue
         feet: float = float("inf")
-        own = positions.get(opponent.id)
-        if self_square is not None and own is not None:
+        own = context.positions.get(opponent.id)
+        if context.self_square is not None and own is not None:
             feet = distance_ft(
-                self_square, Square(*own), diagonal_rule=diagonal
+                context.self_square, Square(*own), diagonal_rule=context.diagonal
             )
         ranked.append((feet, opponent.id))
     if not ranked:
         return None
     return min(ranked)[1]
+
+
+def nearest_target(
+    view: GameView, actor_id: str, ruleset: Ruleset | None
+) -> str | None:
+    """The nearest living opponent by distance, ties broken by id order."""
+    return _nearest_opponent_id(_context(view, actor_id, ruleset))
 
 
 def _fallback_cantrip(
@@ -189,30 +214,30 @@ def deterministic_fallback(
     None means no living opponent exists — the caller yields the turn
     rather than spinning on this actor (CLAUDE.md §28).
     """
-    target_id = nearest_target(view, actor_id, ruleset)
+    context = _context(view, actor_id, ruleset)
+    target_id = _nearest_opponent_id(context)
     if target_id is None:
         return None
-    self_view = _actor_view(view, actor_id)
-    if self_view is None:  # pragma: no cover - nearest_target already checked
-        return None
     brief = next(
-        opponent for opponent in _opponents_of(view, self_view) if opponent.id == target_id
+        opponent
+        for opponent in context.opponents
+        if opponent.id == target_id
     )
     actor = CharacterId(actor_id)
     target = CharacterId(target_id)
 
-    map_view = _map_view(view)
-    positions = map_view.positions if map_view is not None else {}
-    self_square = Square(*positions[actor_id]) if actor_id in positions else None
     target_square = (
-        Square(*positions[target_id]) if target_id in positions else None
+        Square(*context.positions[target_id])
+        if target_id in context.positions
+        else None
     )
-    diagonal = _diagonal_rule(ruleset)
     distance: int | None = None
-    if self_square is not None and target_square is not None:
-        distance = distance_ft(self_square, target_square, diagonal_rule=diagonal)
+    if context.self_square is not None and target_square is not None:
+        distance = distance_ft(
+            context.self_square, target_square, diagonal_rule=context.diagonal
+        )
 
-    cantrip = _fallback_cantrip(self_view, ruleset, distance)
+    cantrip = _fallback_cantrip(context.self_view, ruleset, distance)
     if cantrip is not None:
         return AgentDecision(
             proposal=SpellCastProposal(
@@ -228,8 +253,14 @@ def deterministic_fallback(
             proposal=AttackProposal(actor_id=actor, target_id=target),
             public_message=f"I strike {brief.name}.",
         )
-    if self_square is not None and target_square is not None:
-        step = _greedy_step(view, actor_id, self_square, target_square, diagonal)
+    if context.self_square is not None and target_square is not None:
+        step = _greedy_step(
+            view,
+            actor_id,
+            context.self_square,
+            target_square,
+            context.diagonal,
+        )
         if step is not None:
             return AgentDecision(
                 proposal=MoveProposal(actor_id=actor, square=step),
