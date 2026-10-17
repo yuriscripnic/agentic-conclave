@@ -62,6 +62,22 @@ by `tests/docs/test_rules_coverage.py`).
 Rows 14-24 name their plan files as `<date>-rules-core-<id>.md`; the owning plan
 substitutes its real `YYYY-MM-DD` date when written. Row 13 is this plan.
 
+**Part IV - Backlog Resumption.** Rows 25-31. The Rules Core is complete; these
+plans close the documented gaps the R10 coverage report and the R9/R10/Bridge
+final reviews left on the record. Ordering is the recommended priority: hardening
+first (cheap, clears the deck), then rules-correctness closures (the conformance
+suite makes each closure safe), then new rules content, then measurement.
+
+| # | Plan file | Covers | Status |
+|---|-----------|--------|--------|
+| 25 | `<date>-backlog-hardening.md` | Part III backlog items from the Bridge final review, stale test-hygiene minors, suite warning, historical markers | Planned |
+| 26 | `<date>-deviation-closures.md` | Close the documented SRD deviations the vocabulary already supports: cantrip level scaling, cover on spell saves + sacred-flame rider, dropped riders (sunburst, ray_of_sickness, guiding bolt, thunderwave push), Extra Attack at 17, bless d4 on death saves | Planned |
+| 27 | `<date>-conditions-completion.md` | Charmed and exhaustion conditions with mechanical effects; petrified stays deferred unless vocabulary grows | Planned |
+| 28 | `<date>-armor-equipment-data.md` | Armor item data file, AC from armor data, don/doff off real data | Planned |
+| 29 | `<date>-reaction-economy.md` | Reaction pool, opportunity attacks, reaction trigger wiring | Planned |
+| 30 | `<date>-spell-vocabulary-growth.md` | Activate deferred spells by bucket (largest vocabulary gaps first) | Planned |
+| 31 | `<date>-evaluation-metrics.md` | CLAUDE.md §65 metric set: legal action rate, invalid tool calls, rule adherence, memory relevance, information leakage, cost/latency per game | Planned |
+
 ## Known documentation gaps (resolve before the corresponding plan)
 
 - Resolved (Plan 2): PostgreSQL test/dev strategy uses `pgserver` (pip-installable,
