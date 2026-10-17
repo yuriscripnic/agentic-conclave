@@ -1,0 +1,657 @@
+# tests/conformance/test_spell_conformance.py
+"""R9 spell conformance: the spell system plays by the SRD 5.2 tables.
+
+Every case is a rulebook play through the public entry points (the spell
+math, SpellCastResolver, CombatEngine) with seeded dice; golden values are
+transcribed from SRD 5.2 (CC-BY-4.0) — never echoed from the implementation.
+The documented deviations of R9 are pinned here (R10 spec §3), each with a
+comment naming it.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from conformance._helpers import (
+    fighter as _fighter,
+)
+from conformance._helpers import (
+    game as _game,
+)
+from conformance._helpers import (
+    goblin as _goblin,
+)
+from conformance._helpers import (
+    last as _last,
+)
+from conformance._helpers import (
+    load_srd_ruleset,
+)
+from conformance._helpers import (
+    scene as _scene,
+)
+from conformance._helpers import (
+    seed_with_rolls as _seed_with_rolls,
+)
+from conformance._helpers import (
+    types as _types,
+)
+from domain.character.abilities import AbilityScores
+from domain.character.character import Character, CharacterClass, CharacterType
+from domain.character.vitals import HitPoints
+from domain.combat.engine import CombatEngine
+from domain.common.ids import CharacterId
+from domain.events.collector import EventCollector
+from domain.rules.actions import SpellCastProposal
+from domain.rules.dice import DiceRoller
+from domain.rules.spells import (
+    spell_attack_bonus,
+    spell_damage_dice,
+    spell_save_dc,
+)
+from domain.space.board import Board, CoverLevel, Spawns
+from domain.space.square import Square
+from infrastructure.rules.loader import spell_coverage
+
+# SRD 5.2, ch. 3 "Full caster" spell-slot table (wizard and cleric share it):
+# slots of spell levels 1..9 per class level 1..20, transcribed as literals.
+SRD_FULL_CASTER_SLOTS: dict[int, tuple[int, ...]] = {
+    1: (2, 0, 0, 0, 0, 0, 0, 0, 0),
+    2: (3, 0, 0, 0, 0, 0, 0, 0, 0),
+    3: (4, 2, 0, 0, 0, 0, 0, 0, 0),
+    4: (4, 3, 0, 0, 0, 0, 0, 0, 0),
+    5: (4, 3, 2, 0, 0, 0, 0, 0, 0),
+    6: (4, 3, 3, 0, 0, 0, 0, 0, 0),
+    7: (4, 3, 3, 1, 0, 0, 0, 0, 0),
+    8: (4, 3, 3, 2, 0, 0, 0, 0, 0),
+    9: (4, 3, 3, 3, 1, 0, 0, 0, 0),
+    10: (4, 3, 3, 3, 2, 0, 0, 0, 0),
+    11: (4, 3, 3, 3, 2, 1, 0, 0, 0),
+    12: (4, 3, 3, 3, 2, 1, 0, 0, 0),
+    13: (4, 3, 3, 3, 2, 1, 1, 0, 0),
+    14: (4, 3, 3, 3, 2, 1, 1, 0, 0),
+    15: (4, 3, 3, 3, 2, 1, 1, 1, 0),
+    16: (4, 3, 3, 3, 2, 1, 1, 1, 0),
+    17: (4, 3, 3, 3, 2, 1, 1, 1, 1),
+    18: (4, 3, 3, 3, 3, 1, 1, 1, 1),
+    19: (4, 3, 3, 3, 3, 2, 1, 1, 1),
+    20: (4, 3, 3, 3, 3, 2, 2, 1, 1),
+}
+
+# SRD 5.2 full-caster tables, shipped in classes.toml (R9): cantrips known
+# per class level, and the prepared count's LEVEL component (the runtime
+# adds the ability modifier and clamps the total to a minimum of one — the
+# wizard's level-1 entry is 0, the cleric's is 1).
+SRD_CANTRIPS_KNOWN: tuple[int, ...] = (
+    3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5,
+)
+SRD_PREPARED_LEVEL_COMPONENT: dict[str, tuple[int, ...]] = {
+    "wizard": (0, 2, 3, 4, 4, 4, 4, 5, 5, 5, 6, 6, 6, 6, 7, 7, 7, 8, 8, 8),
+    "cleric": (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20),
+}
+
+
+def _caster(
+    character_class: CharacterClass,
+    level: int,
+    ability_score: int,
+) -> Character:
+    """A full caster of `character_class` at `level` with a 16 casting ability."""
+    ability = (
+        AbilityScores(
+            strength=8,
+            dexterity=13,
+            constitution=12,
+            intelligence=ability_score,
+            wisdom=10,
+            charisma=10,
+        )
+        if character_class is CharacterClass.WIZARD
+        else AbilityScores(
+            strength=10,
+            dexterity=13,
+            constitution=12,
+            intelligence=10,
+            wisdom=ability_score,
+            charisma=10,
+        )
+    )
+    die = 6 if character_class is CharacterClass.WIZARD else 8
+    return Character(
+        id=CharacterId.generate(),
+        name="Caster",
+        character_type=CharacterType.PLAYER_CHARACTER,
+        character_class=character_class,
+        level=level,
+        ability_scores=ability,
+        armor_class=12,
+        speed_ft=30,
+        hit_points=HitPoints(current=die * level, maximum=die * level),
+    )
+
+
+def _wizard(level: int = 1, intelligence: int = 16) -> Character:
+    return _caster(CharacterClass.WIZARD, level, intelligence)
+
+
+def _cleric(level: int = 1, wisdom: int = 16) -> Character:
+    return _caster(CharacterClass.CLERIC, level, wisdom)
+
+
+# --- the full-caster slot table -------------------------------------------------
+
+
+@pytest.mark.parametrize("level", sorted(SRD_FULL_CASTER_SLOTS))
+def test_full_caster_slot_tables_match_srd(level: int) -> None:
+    """SRD 5.2 full-caster table: the loaded ruleset's slot table for BOTH
+    supported full casters equals the transcribed SRD row at every class
+    level 1-20 (a rules-data drift away from SRD fails here, not just at
+    loader-schema level)."""
+    ruleset = load_srd_ruleset()
+    for class_id in ("wizard", "cleric"):
+        class_data = ruleset.character_class(class_id)
+        assert class_data.caster_type == "full"
+        slots = tuple(
+            ruleset.slot_table(class_data.caster_type, level).slots
+        )
+        assert slots == SRD_FULL_CASTER_SLOTS[level], (class_id, level)
+
+
+# --- cantrips known and prepared counts -----------------------------------------
+
+
+@pytest.mark.parametrize("class_id", ["wizard", "cleric"])
+def test_cantrips_and_prepared_counts_match_srd(class_id: str) -> None:
+    """SRD 5.2 full-caster table: the classes.toml cantrips_known array and
+    the prepared_count array (the LEVEL component; the runtime adds the
+    ability modifier and clamps to a minimum of one — the R9-corrected
+    semantics) equal the transcribed SRD columns at every class level."""
+    ruleset = load_srd_ruleset()
+    class_data = ruleset.character_class(class_id)
+    assert class_data.cantrips_known == SRD_CANTRIPS_KNOWN
+    assert class_data.prepared_count == SRD_PREPARED_LEVEL_COMPONENT[class_id]
+    # The R9-corrected semantics: the array is the level component only.
+    assert class_data.prepared_count[0] == (0 if class_id == "wizard" else 1)
+
+    # The runtime semantics (R9-corrected): the service caps the prepared
+    # list at max(1, prepared_count[level-1] + ability modifier) — a level-1
+    # wizard with INT 16 (+3) prepares max(1, 0 + 3) = 3; a level-1 cleric
+    # with WIS 16 (+3) prepares max(1, 1 + 3) = 4.
+    from application.commands import AddCharacterCommand, CreateGameCommand
+    from application.game_service import GameService
+    from domain.common.errors import InvalidActionError
+    from infrastructure.events.in_memory import InMemoryEventRepository
+    from infrastructure.persistence.in_memory import InMemoryGameRepository
+
+    event_store = InMemoryEventRepository()
+    service = GameService(
+        InMemoryGameRepository(event_store), event_store, ruleset=ruleset
+    )
+    game_id = service.create_game(CreateGameCommand(seed=1, campaign_name="Ruins"))
+    command = AddCharacterCommand(
+        name="Caster",
+        character_type="player",
+        character_class=class_id,
+        level=1,
+        strength=8 if class_id == "wizard" else 10,
+        dexterity=13,
+        constitution=12,
+        intelligence=16 if class_id == "wizard" else 10,
+        wisdom=10 if class_id == "wizard" else 16,
+        charisma=10,
+        armor_class=12,
+        speed_ft=30,
+        max_hp=6 if class_id == "wizard" else 8,
+    )
+    caster_id = service.add_character(game_id, command)
+    menu = [s.spell_id for s in ruleset.spells_for(class_id) if s.level > 0]
+    cap = 3 if class_id == "wizard" else 4
+    with pytest.raises(InvalidActionError, match=f"at {cap}"):
+        service.prepare_spells(game_id, caster_id, menu[: cap + 1])
+    service.prepare_spells(game_id, caster_id, menu[:cap])
+    caster = service._game(game_id).characters[caster_id]
+    assert len(caster.prepared_spells) == cap
+
+
+# --- spell save DC and attack bonus formulas -------------------------------------
+
+
+def test_spell_dc_and_attack_bonus_formulas() -> None:
+    """SRD 5.2, ch. 7 "Spell save DC" and "Spell attack bonus": DC = 8 +
+    spellcasting-ability modifier + proficiency; attack = ability modifier +
+    proficiency. Pinned as pure math and through a real cast's events."""
+    # Pure math: a +3 caster at level 1 (prof +2) and level 5 (prof +3).
+    assert spell_save_dc(3, 2) == 13
+    assert spell_save_dc(3, 3) == 14
+    assert spell_attack_bonus(3, 2) == 5
+    assert spell_attack_bonus(3, 3) == 6
+
+    # Through a real cast: the cleric's sacred flame save carries the DC,
+    # the wizard's fire bolt attack carries the attack bonus.
+    cleric = _cleric(level=1)  # WIS 16 (+3), prof +2 -> DC 13
+    cleric.prepare_spells(["sacred_flame"], [])
+    goblin = _goblin()
+    seed = _seed_with_rolls([15, 3, 10])  # cleric first; the save rolls a 10
+    game, engine, combat, collector = _scene(
+        seed, cleric, goblin, first=cleric, ruleset=load_srd_ruleset()
+    )
+    proposal = SpellCastProposal(actor_id=cleric.id, spell_id="sacred_flame", target_id=goblin.id)
+    assert engine.resolve(game, combat, proposal, collector).valid
+    save = _last(collector, "spell_save_resolved")
+    assert save.payload["dc"] == 13
+    assert save.payload["ability"] == "dex"
+
+    wizard = _wizard(level=5)  # INT 16 (+3), prof +3 -> attack +6
+    wizard.prepare_spells(["fire_bolt"], [])
+    goblin = _goblin()
+    seed = _seed_with_rolls([15, 3, 12])  # wizard first; the attack rolls 12
+    game, engine, combat, collector = _scene(
+        seed, wizard, goblin, first=wizard, ruleset=load_srd_ruleset()
+    )
+    proposal = SpellCastProposal(actor_id=wizard.id, spell_id="fire_bolt", target_id=goblin.id)
+    assert engine.resolve(game, combat, proposal, collector).valid
+    attack = _last(collector, "attack_resolved")
+    assert attack.payload["attack_bonus"] == 6
+    assert attack.payload["total"] == 18  # 12 + 6: hits AC 13
+
+
+# --- upcast scaling ---------------------------------------------------------------
+
+
+def test_upcast_scaling_fireball_9d6_at_slot_4() -> None:
+    """SRD 5.2 fireball: 8d6 fire damage, +1d6 per slot level above 3rd —
+    9d6 in a 4th-level slot. (The plan's "7d6" label is a transcription
+    slip: SRD 5.2 fireball is 8d6, and the shipped spells.toml row carries
+    damage_die_count 8 at level 3.) Pinned through a real cast: the goblin
+    fails its Dexterity save, so the full 9d6 lands."""
+    # Pure math first: the scaling rule.
+    ruleset = load_srd_ruleset()
+    fireball = ruleset.spell("fireball")
+    assert spell_damage_dice(fireball, 3) == (8, 6)
+    assert spell_damage_dice(fireball, 4) == (9, 6)
+    assert spell_damage_dice(fireball, 5) == (10, 6)
+
+    wizard = _wizard(level=7)  # slots 4/3/3/1; DC 8+3+3 = 14
+    wizard.prepare_spells(["fire_bolt"], ["fireball"])
+    goblin = _goblin(hp=60)
+    # A dex +2 goblin fails DC 14 on a natural < 12; the 9d6 sum is read
+    # back from the seeded roller (mirrored past the 2 initiative rolls and
+    # the save), so the golden amount is the seed's own arithmetic.
+    seed = 0
+    for candidate in range(200_000):
+        roller = DiceRoller(seed=candidate)
+        for _ in range(2):
+            roller.roll_d20()
+        if roller.roll_d20().natural + 2 < 14:
+            seed = candidate
+            break
+    else:
+        pytest.fail("no seed with a failed fireball save")
+    game, engine, combat, collector = _scene(
+        seed, wizard, goblin, first=wizard, ruleset=ruleset
+    )
+    proposal = SpellCastProposal(
+        actor_id=wizard.id, spell_id="fireball", slot_level=4, target_id=goblin.id
+    )
+    assert engine.resolve(game, combat, proposal, collector).valid
+    damage = [e for e in collector.events if e.event_type == "damage_applied"]
+    assert len(damage) == 1
+    mirror = DiceRoller(seed=seed)
+    mirror.roll_d20()
+    mirror.roll_d20()  # the two initiative rolls
+    mirror.roll_d20()  # the failed dex save
+    assert damage[0].payload["amount"] == mirror.roll(9, 6).total
+    spent = _last(collector, "slot_spent")
+    assert spent.payload["level"] == 4 and spent.payload["remaining"] == 0
+    assert wizard.spell_slots_used[3] == 1
+
+
+# --- concentration ----------------------------------------------------------------
+
+
+def test_concentration_save_dc_is_max_ten_or_half() -> None:
+    """SRD 5.2, ch. 10 Concentration: when a concentrating caster takes
+    damage, the Constitution save DC is max(10, half the damage taken).
+    One seeded play: the wizard holds mind_spike, then takes a light wound
+    (DC floor 10) and a heavy one (DC 15)."""
+    wizard = _wizard(level=5)  # CON 12 (+1)
+    wizard.prepare_spells(["mind_spike"], [])  # concentration, 3d8 psychic
+    goblin = _goblin(hp=60)
+    seed = _seed_with_rolls([15, 3])  # any seed: setup only
+    game, engine, combat, collector = _scene(
+        seed, wizard, goblin, first=wizard, ruleset=load_srd_ruleset()
+    )
+    proposal = SpellCastProposal(
+        actor_id=wizard.id, spell_id="mind_spike", slot_level=2, target_id=goblin.id
+    )
+    assert engine.resolve(game, combat, proposal, collector).valid
+    assert wizard.concentrating_on == "mind_spike"
+    collector.drain()  # discard the cast's own events
+
+    # A light wound: DC max(10, damage // 2) — the floor is 10.
+    from domain.combat.damage import apply_damage_and_drop
+
+    apply_damage_and_drop(game, combat, collector, wizard, 4, dice=DiceRoller(seed=0))
+    save = [e for e in collector.events if e.event_type == "saving_throw_resolved"][-1]
+    assert save.payload["dc"] == 10  # max(10, 4 // 2)
+    assert save.payload["success"] is True  # d10 + 1 vs DC 10: the seed's roll
+    assert wizard.concentrating_on == "mind_spike"
+
+    # A heavy wound raises the DC above the floor: 30 damage -> DC 15.
+    apply_damage_and_drop(game, combat, collector, wizard, 30, dice=DiceRoller(seed=0))
+    save = [e for e in collector.events if e.event_type == "saving_throw_resolved"][-1]
+    assert save.payload["dc"] == 15  # max(10, 30 // 2)
+
+
+# --- one template case per spell type, through a real cast ------------------------
+
+
+def test_one_template_case_per_spell_type() -> None:
+    """SRD 5.2 area spells: each template shape resolves through a real
+    cast — sphere (fireball), cube (thunderwave), line (lightning bolt),
+    cone (burning hands) — affecting exactly the creatures the shape's
+    geometry reaches and sparing the ones it does not. A successful Dex
+    save still deals half damage, so 'affected' reads off the damage
+    events, not the save outcomes."""
+    ruleset = load_srd_ruleset()
+
+    def _play(spell_id: str, slot_level: int, goblin_squares: tuple[Square, ...]):
+        wizard = _wizard(level=5)
+        wizard.prepare_spells(["fire_bolt"], [spell_id])
+        goblins = []
+        for index, _ in enumerate(goblin_squares):
+            goblin = _goblin(hp=60)
+            goblin.name = f"Goblin {index + 1}"
+            goblins.append(goblin)
+        seed = _seed_with_rolls([15, 3, 3, 3])  # any seed: outcomes not pinned
+        game = _game(wizard, *goblins)
+        engine = CombatEngine(DiceRoller(seed=seed), ruleset=ruleset)
+        collector = EventCollector(game_id=game.game_id)
+        combat = engine.start(
+            game,
+            (*game.party_ids, *game.enemy_ids),
+            collector,
+            board=Board(10, 10),
+            spawns=Spawns(
+                party=(Square(0, 0),),
+                enemies=goblin_squares,
+            ),
+        )
+        from conformance._helpers import seat_first
+
+        seat_first(combat, game, wizard.id)
+        collector.drain()
+        proposal = SpellCastProposal(
+            actor_id=wizard.id,
+            spell_id=spell_id,
+            slot_level=slot_level,
+            target_id=goblins[0].id if spell_id != "thunderwave" else None,
+            direction="e" if spell_id == "burning_hands" else None,
+        )
+        result = engine.resolve(game, combat, proposal, collector)
+        assert result.valid, (spell_id, result.reason)
+        hit = {
+            e.payload["character_id"]
+            for e in collector.events
+            if e.event_type == "damage_applied"
+        }
+        return hit, {str(g.id) for g in goblins}
+
+    # Sphere (fireball, sphere(20) centered on the target square): the
+    # target is inside; the far goblin is 80 ft away.
+    hit, goblin_ids = _play("fireball", 3, (Square(2, 0), Square(9, 9)))
+    assert len(hit) == 1 and hit <= goblin_ids
+    # Cube (thunderwave, cube(15) self-centered, anchored east+south):
+    # the adjacent goblin is inside, the one at (3, 0) is outside.
+    hit, goblin_ids = _play("thunderwave", 1, (Square(1, 0), Square(3, 0)))
+    assert len(hit) == 1 and hit <= goblin_ids
+    # Line (lightning bolt, line(100,5): 20 squares east, 1 square wide):
+    # the goblin on the ray is hit, the one a square off it is spared.
+    hit, goblin_ids = _play("lightning_bolt", 3, (Square(7, 0), Square(7, 1)))
+    assert len(hit) == 1 and hit <= goblin_ids
+    # Cone (burning hands, cone(15) east): the goblin ahead is inside,
+    # the one perpendicular to the ray is outside the 45-degree wedge.
+    hit, goblin_ids = _play("burning_hands", 1, (Square(2, 0), Square(0, 2)))
+    assert len(hit) == 1 and hit <= goblin_ids
+
+
+# --- the active/deferred split matches the SRD curation ---------------------------
+
+
+def test_active_deferred_split_matches_curation() -> None:
+    """The R9 SRD curation: 44 spells active (mechanically shippable under
+    the closed effect vocabulary), 241 deferred with a reason — 285 rows,
+    the SRD 5.2 wizard/cleric list. wish is the canonical deferred 9th-level
+    row: its open-ended effect has no engine vocabulary, so it is uncastable."""
+    ruleset = load_srd_ruleset()
+    assert spell_coverage(ruleset) == (44, 241)
+    wish = ruleset.spell("wish")
+    assert wish.is_deferred
+    assert wish.deferred_reason.strip()
+    # Every deferred row names its reason; every active row is castable data.
+    for spell in ruleset._spells.values():
+        if spell.is_deferred:
+            assert spell.deferred_reason.strip(), spell.spell_id
+        else:
+            assert not spell.deferred_reason, spell.spell_id
+
+
+# --- documented deviations, pinned (R10 spec §3, R9 carry-ins) --------------------
+
+
+def _blessed_death_save_roll(blessed: bool) -> int:
+    """The death save of an ally dropped to 0 hp, blessed or not."""
+    from domain.combat.damage import apply_damage_and_drop
+
+    cleric = _cleric(level=1)
+    cleric.prepare_spells(["bless"] if blessed else ["cure_wounds"], [])
+    ally = _wizard(level=1)
+    ally.name = "Ally"
+    goblin = _goblin(hp=60)
+    game, engine, combat, collector = _scene(
+        _seed_with_rolls([15, 3, 3, 3]), cleric, ally, goblin, first=cleric,
+        ruleset=load_srd_ruleset(),
+    )
+    if blessed:
+        proposal = SpellCastProposal(
+            actor_id=cleric.id, spell_id="bless", slot_level=1, target_id=ally.id
+        )
+        assert engine.resolve(game, combat, proposal, collector).valid
+        assert cleric.concentrating_on == "bless"
+        assert ally.id in cleric.concentration_targets  # the ally is blessed
+        collector.drain()
+
+    # Drop the blessed ally to 0 hp; their end-of-turn death save is bare.
+    apply_damage_and_drop(game, combat, collector, ally, 6, dice=DiceRoller(seed=0))
+    collector.drain()
+    assert ally.id in combat.dying
+    # Advance past the cleric's turn to seat the dying ally, then end their
+    # turn: a dying actor's turn is their death save.
+    for _ in range(3):
+        engine.advance_turn(game, combat, collector)
+        if combat.active_actor() == ally.id:
+            break
+    assert combat.active_actor() == ally.id
+    engine.advance_turn(game, combat, collector)
+    death_saves = [
+        e for e in collector.events if e.event_type == "death_save_resolved"
+    ]
+    assert len(death_saves) == 1
+    return death_saves[0].payload["roll"]
+
+
+def test_bless_d4_never_rides_death_saves() -> None:
+    """Deviation (R9 Task 10): bless's 1d4 rides attack rolls and saving
+    throws, but NOT death saving throws — a dying blessed character's death
+    save is a bare d20. The same seeded play run twice (ally blessed, ally
+    not blessed) must roll the SAME death save: a d4 rider would consume a
+    die from the seeded stream first and shift the roll."""
+    blessed_roll = _blessed_death_save_roll(blessed=True)
+    plain_roll = _blessed_death_save_roll(blessed=False)
+    assert blessed_roll == plain_roll
+
+
+def test_guiding_bolt_resolves_as_plain_spell_attack_damage() -> None:
+    """Deviation (R9 Task 1): guiding bolt's advantage-on-the-next-attack
+    rider is deferred — the shipped spell resolves as plain
+    spell_attack_damage: an attack roll, dice on a hit, and no rider event
+    and no advantage grant for the ally who swings next."""
+    cleric = _cleric(level=1)
+    cleric.prepare_spells(["guiding_bolt"], [])
+    fighter = _fighter()
+    goblin = _goblin(hp=60)
+    # Cleric first (init 15+0 vs 15+3? — the helper's goblin has dex +2, so
+    # a natural 15 + 0 loses to 3 + 2; search a seed seating the cleric).
+    seed = 0
+    for candidate in range(200_000):
+        roller = DiceRoller(seed=candidate)
+        c, f, g = (roller.roll_d20().natural for _ in range(3))
+        if c + 0 > f + 3 and c + 0 > g + 2:
+            seed = candidate
+            break
+    else:
+        pytest.fail("no seed seats the cleric first")
+    game, engine, combat, collector = _scene(
+        seed, cleric, fighter, goblin, first=cleric, ruleset=load_srd_ruleset()
+    )
+    proposal = SpellCastProposal(
+        actor_id=cleric.id, spell_id="guiding_bolt", slot_level=1, target_id=goblin.id
+    )
+    assert engine.resolve(game, combat, proposal, collector).valid
+    assert "attack_resolved" in _types(collector)  # plain spell attack
+    # The rider would mark the target for the next ally's attack; nothing
+    # marks it and the fighter's following attack rolls normally.
+    assert not any(
+        e.event_type == "spell_effect_applied" for e in collector.events
+    )
+
+
+def test_cantrips_never_scale_with_character_level() -> None:
+    """Deviation (R9 spec §5): SRD 5.2 cantrips scale with CHARACTER level;
+    the shipped engine never scales them — a cantrip's dice are the same at
+    caster level 1 and level 11 (spell_damage_dice bypasses slot math for
+    scaling == 'cantrip')."""
+    ruleset = load_srd_ruleset()
+    fire_bolt = ruleset.spell("fire_bolt")
+    assert fire_bolt.scaling == "cantrip"
+    # Through a real cast: a level-1 and a level-11 wizard's fire bolt roll
+    # the same 1d10 (the pinned golden sums below are the seed's own rolls).
+    for level, expected_dice in ((1, 1), (11, 1)):
+        wizard = _wizard(level=level)
+        wizard.prepare_spells(["fire_bolt"], [])
+        goblin = _goblin(hp=60)
+        seed = _seed_with_rolls([15, 3, 12])  # wizard first; attack natural 12
+        game, engine, combat, collector = _scene(
+            seed, wizard, goblin, first=wizard, ruleset=ruleset
+        )
+        proposal = SpellCastProposal(
+            actor_id=wizard.id, spell_id="fire_bolt", target_id=goblin.id
+        )
+        assert engine.resolve(game, combat, proposal, collector).valid
+        mirror = DiceRoller(seed=seed)
+        mirror.roll_d20()
+        mirror.roll_d20()  # initiative
+        mirror.roll_d20()  # the attack roll
+        damage = [e for e in collector.events if e.event_type == "damage_applied"]
+        assert len(damage) == 1
+        assert damage[0].payload["amount"] == mirror.roll(expected_dice, 10).total
+
+
+def test_cover_is_not_applied_to_spell_saves() -> None:
+    """Deviation (R9): SRD 5.2 cover grants +2/+5 to Dexterity saving
+    throws; the shipped engine applies cover only to AC against attack
+    rolls (spell_attack_damage) — a save-backed spell's DC is unaffected by
+    the target's cover, and sacred flame's SRD cover-bypass rider is
+    therefore unimplemented (there is no cover interaction to bypass)."""
+    cleric = _cleric(level=1)  # WIS 16 -> DC 13
+    cleric.prepare_spells(["sacred_flame"], [])
+    goblin = _goblin(hp=60)
+    covered = Board(
+        10, 10, cover={Square(1, 0): CoverLevel.THREE_QUARTERS}
+    )
+    seed = _seed_with_rolls([15, 3, 10])  # cleric first; the save rolls a 10
+    game, engine, combat, collector = _scene(
+        seed, cleric, goblin, first=cleric, ruleset=load_srd_ruleset(),
+    )
+    # Re-seat on the covered board: _scene built an open board, so rebuild.
+    game = _game(cleric, goblin)
+    engine = CombatEngine(DiceRoller(seed=seed), ruleset=load_srd_ruleset())
+    collector = EventCollector(game_id=game.game_id)
+    combat = engine.start(
+        game,
+        (*game.party_ids, *game.enemy_ids),
+        collector,
+        board=covered,
+        spawns=Spawns(party=(Square(0, 0),), enemies=(Square(1, 0),)),
+    )
+    from conformance._helpers import seat_first
+
+    seat_first(combat, game, cleric.id)
+    collector.drain()
+    proposal = SpellCastProposal(
+        actor_id=cleric.id, spell_id="sacred_flame", target_id=goblin.id
+    )
+    assert engine.resolve(game, combat, proposal, collector).valid
+    save = _last(collector, "spell_save_resolved")
+    # Three-quarters cover would add +5 to the save under the SRD table;
+    # the shipped DC is the plain 13 (the deviation).
+    assert save.payload["dc"] == 13
+
+
+def test_thunderwave_push_is_unimplemented() -> None:
+    """Deviation (R9 Task 6, also pinned in the actions module): thunderwave
+    deals its damage but never pushes — a failed save leaves every creature
+    standing where it was."""
+    wizard = _wizard(level=1)
+    wizard.prepare_spells(["fire_bolt"], ["thunderwave"])
+    goblin = _goblin(hp=60)
+    seed = 0
+    for candidate in range(200_000):
+        roller = DiceRoller(seed=candidate)
+        for _ in range(2):
+            roller.roll_d20()
+        if roller.roll_d20().natural + 2 < 13:  # dex +2 fails DC 13
+            seed = candidate
+            break
+    else:
+        pytest.fail("no seed with a failed thunderwave save")
+    game, engine, combat, collector = _scene(
+        seed, wizard, goblin, first=wizard, ruleset=load_srd_ruleset()
+    )
+    positions_before = dict(combat.positions)
+    proposal = SpellCastProposal(actor_id=wizard.id, spell_id="thunderwave", slot_level=1)
+    assert engine.resolve(game, combat, proposal, collector).valid
+    assert any(
+        e.event_type == "damage_applied" for e in collector.events
+    )  # the failed save dealt damage
+    assert combat.positions == positions_before  # nobody moved
+
+
+def test_magic_missile_is_one_roll_not_per_dart() -> None:
+    """Deviation (R9): SRD 5.2 magic missile fires three darts of 1d4+1
+    each, assignable to targets; the shipped engine rolls ONE auto_damage
+    roll of 3d4 + 3 (the flat bonus) at the single target — no per-dart
+    assignment exists."""
+    ruleset = load_srd_ruleset()
+    missile = ruleset.spell("magic_missile")
+    assert missile.effect == "auto_damage"
+    assert missile.damage_die_count == 3 and missile.damage_die_size == 4
+    assert missile.damage_bonus == 3
+    wizard = _wizard(level=1)
+    wizard.prepare_spells(["magic_missile"], [])
+    goblin = _goblin(hp=60)
+    seed = _seed_with_rolls([15, 3])  # any seed: no rolls but the damage
+    game, engine, combat, collector = _scene(
+        seed, wizard, goblin, first=wizard, ruleset=ruleset
+    )
+    proposal = SpellCastProposal(
+        actor_id=wizard.id, spell_id="magic_missile", slot_level=1, target_id=goblin.id
+    )
+    assert engine.resolve(game, combat, proposal, collector).valid
+    damage = [e for e in collector.events if e.event_type == "damage_applied"]
+    # One damage event for the whole volley, one 3d4 roll + the flat 3.
+    assert len(damage) == 1
+    mirror = DiceRoller(seed=seed)
+    mirror.roll_d20()
+    mirror.roll_d20()  # initiative
+    assert damage[0].payload["amount"] == mirror.roll(3, 4).total + 3

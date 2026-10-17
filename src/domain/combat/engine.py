@@ -16,6 +16,7 @@ from domain.events.events import (
     CombatStarted,
     ConditionRemoved,
     DeathSaveResolved,
+    HealingApplied,
     InitiativeRolled,
     RecoverySaveRequested,
     RecoverySaveResolved,
@@ -373,7 +374,18 @@ class CombatEngine:
                 )
             )
             actor = game.characters[actor_id]
+            # The stand-up's 1 hp is healing (SRD: "it regains 1 hit point"):
+            # record it so the event ledger matches the state change.
+            hp_before = actor.hit_points.current
             actor.apply_healing(1)
+            collector.record(
+                HealingApplied(
+                    character_id=actor_id,
+                    amount=1,
+                    hp_before=hp_before,
+                    hp_after=actor.hit_points.current,
+                )
+            )
             del combat.dying[actor_id]
             actor.remove_condition(ConditionType.UNCONSCIOUS)
             collector.record(
