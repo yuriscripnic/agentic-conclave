@@ -15,6 +15,7 @@ from typing import Any, Mapping
 
 from domain.character.abilities import AbilityType
 from domain.character.weapon import Weapon
+from domain.rules.armor import ArmorCategory, ArmorData
 from domain.rules.classes import ClassData
 from domain.rules.conditions import ConditionType
 from domain.rules.dice import DIE_SIZES
@@ -59,6 +60,7 @@ class TomlRuleset:
     _id: str
     _diagonal_rule: str
     _weapons: dict[str, Weapon]
+    _armor: dict[str, ArmorData]
     _statblocks: dict[str, Statblock]
     _classes: dict[str, ClassData]
     _spells: dict[str, SpellData]
@@ -78,6 +80,16 @@ class TomlRuleset:
             return self._weapons[weapon_id]
         except KeyError:
             raise UnknownRuleEntry("weapon", weapon_id) from None
+
+    def armor(self, armor_id: str) -> ArmorData:
+        try:
+            return self._armor[armor_id]
+        except KeyError:
+            raise UnknownRuleEntry("armor", armor_id) from None
+
+    def armors(self) -> Mapping[str, ArmorData]:
+        """The full armor registry, keyed by armor id. Read-only."""
+        return MappingProxyType(self._armor)
 
     def statblock(self, statblock_id: str) -> Statblock:
         try:
@@ -205,6 +217,48 @@ def _weapons(directory: Path) -> dict[str, Weapon]:
             range_ft=_positive(row, "range_ft", where),
         )
     return weapons
+
+
+def _weight(row: dict[str, Any], key: str, where: str) -> float:
+    value = row.get(key)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise RulesetError(f"{where} {key} must be a number")
+    return float(value)
+
+
+def _dex_cap(row: dict[str, Any], where: str) -> int | None:
+    value = row.get("dex_cap")
+    if value is None:
+        return None
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise RulesetError(f"{where} dex_cap must be a non-negative int or absent")
+    return value
+
+
+def _armor(directory: Path) -> dict[str, ArmorData]:
+    armors: dict[str, ArmorData] = {}
+    for row in _rows(_read_table(directory, "armor.toml"), "armor.toml"):
+        where = f"armor.toml armor {row.get('armor_id')!r}"
+        armor_id = _string(row, "armor_id", where)
+        if armor_id in armors:
+            raise RulesetError(f"duplicate armor id {armor_id!r} in armor.toml")
+        category = _optional_choice(
+            row, "category", where, [member.value for member in ArmorCategory], default=""
+        )
+        base_ac = _positive(row, "base_ac", where)
+        if ArmorCategory(category) is ArmorCategory.SHIELD and base_ac != 2:
+            raise RulesetError(
+                f"{where} shield base_ac must be 2 (the SRD +2 bonus), got {base_ac}"
+            )
+        armors[armor_id] = ArmorData(
+            armor_id=armor_id,
+            name=_string(row, "name", where),
+            category=ArmorCategory(category),
+            base_ac=base_ac,
+            dex_cap=_dex_cap(row, where),
+            weight_lbs=_weight(row, "weight_lbs", where),
+        )
+    return armors
 
 
 def _statblocks(directory: Path, weapons: dict[str, Weapon]) -> dict[str, Statblock]:
@@ -721,11 +775,13 @@ def load_ruleset(directory: Path) -> TomlRuleset:
     _cross_validate_spell_classes(spells, classes)
     starting_spells = _starting_spells(directory, classes, spells)
     weapons = _weapons(directory)
+    armor = _armor(directory)
     statblocks = _statblocks(directory, weapons)
     return TomlRuleset(
         _id=ruleset_id,
         _diagonal_rule=diagonal_rule,
         _weapons=weapons,
+        _armor=armor,
         _statblocks=statblocks,
         _classes=classes,
         _spells=spells,

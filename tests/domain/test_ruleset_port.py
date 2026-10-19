@@ -5,6 +5,7 @@ import pytest
 from domain.character.abilities import AbilityType
 from domain.character.character import CharacterClass
 from domain.character.weapon import Weapon
+from domain.rules.armor import ArmorData
 from domain.common.errors import ValidationError
 from domain.rules.classes import ClassData
 from domain.rules.errors import RulesetError, UnknownRuleEntry
@@ -26,6 +27,9 @@ class _EmptyRuleset:
 
     def character_class(self, class_id: str) -> ClassData:
         raise UnknownRuleEntry("class", class_id)
+
+    def armor(self, armor_id: str) -> ArmorData:
+        raise UnknownRuleEntry("armor", armor_id)
 
 
 def test_ruleset_protocol_is_satisfied_by_a_plain_class() -> None:

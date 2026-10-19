@@ -48,6 +48,11 @@ def _data_root(tmp_path: Path) -> Path:
     (shipped / "starting_spells.toml").write_text(
         "starting_spells = []\n", encoding="utf-8"
     )
+    (shipped / "armor.toml").write_text(
+        '[[armor]]\narmor_id = "leather"\nname = "Leather Armor"\n'
+        'category = "light"\nbase_ac = 11\nweight_lbs = 10.0\n',
+        encoding="utf-8",
+    )
     return root
 
 

@@ -1,0 +1,106 @@
+# Armor in play, SRD 5.2 ch. 5 (CC-BY-4.0; see data/rules/NOTICE).
+# category: light | medium | heavy | shield.
+# dex_cap: absent = unlimited Dexterity bonus; 0 = no Dexterity bonus.
+# Documented deviations kept: don/doff is a uniform cost (use_item action /
+# unequip_armor FREE), not the SRD's per-armor times; unarmored AC stays the
+# authored statblock state.
+
+[[armor]]
+armor_id = "padded"
+name = "Padded Armor"
+category = "light"
+base_ac = 11
+weight_lbs = 8.0
+
+[[armor]]
+armor_id = "leather"
+name = "Leather Armor"
+category = "light"
+base_ac = 11
+weight_lbs = 10.0
+
+[[armor]]
+armor_id = "studded_leather"
+name = "Studded Leather Armor"
+category = "light"
+base_ac = 12
+weight_lbs = 13.0
+
+[[armor]]
+armor_id = "hide"
+name = "Hide Armor"
+category = "medium"
+base_ac = 12
+dex_cap = 2
+weight_lbs = 12.0
+
+[[armor]]
+armor_id = "chain_shirt"
+name = "Chain Shirt"
+category = "medium"
+base_ac = 13
+dex_cap = 2
+weight_lbs = 20.0
+
+[[armor]]
+armor_id = "scale_mail"
+name = "Scale Mail"
+category = "medium"
+base_ac = 14
+dex_cap = 2
+weight_lbs = 45.0
+
+[[armor]]
+armor_id = "breastplate"
+name = "Breastplate"
+category = "medium"
+base_ac = 14
+dex_cap = 2
+weight_lbs = 20.0
+
+[[armor]]
+armor_id = "half_plate"
+name = "Half Plate Armor"
+category = "medium"
+base_ac = 15
+dex_cap = 2
+weight_lbs = 40.0
+
+[[armor]]
+armor_id = "ring_mail"
+name = "Ring Mail"
+category = "heavy"
+base_ac = 14
+dex_cap = 0
+weight_lbs = 40.0
+
+[[armor]]
+armor_id = "chain_mail"
+name = "Chain Mail"
+category = "heavy"
+base_ac = 16
+dex_cap = 0
+weight_lbs = 55.0
+
+[[armor]]
+armor_id = "splint"
+name = "Splint Armor"
+category = "heavy"
+base_ac = 17
+dex_cap = 0
+weight_lbs = 60.0
+
+[[armor]]
+armor_id = "plate"
+name = "Plate Armor"
+category = "heavy"
+base_ac = 18
+dex_cap = 0
+weight_lbs = 65.0
+
+[[armor]]
+armor_id = "shield"
+name = "Shield"
+category = "shield"
+base_ac = 2
+weight_lbs = 6.0

@@ -76,6 +76,10 @@ def _minimal_ruleset(tmp_path: Path, overrides: dict[str, str] | None = None) ->
         # array is a legal minimal set.
         "spells.toml": "spell = []\nslot_table = []\n",
         "starting_spells.toml": "starting_spells = []\n",
+        "armor.toml": (
+            '[[armor]]\narmor_id = "leather"\nname = "Leather Armor"\n'
+            'category = "light"\nbase_ac = 11\nweight_lbs = 10.0\n'
+        ),
     }
     files.update(overrides or {})
     for name, text in files.items():
@@ -161,6 +165,76 @@ def test_duplicate_weapon_id_is_a_load_error(tmp_path: Path) -> None:
     )
     with pytest.raises(RulesetError, match="duplicate"):
         load_ruleset(directory)
+
+
+def test_loader_parses_armor_rows() -> None:
+    ruleset = load_ruleset(SHIPPED)
+    plate = ruleset.armor("plate")
+    assert plate.category.value == "heavy"
+    assert plate.base_ac == 18
+    assert plate.dex_cap == 0
+    assert plate.weight_lbs == 65.0
+    studded = ruleset.armor("studded_leather")
+    assert studded.dex_cap is None
+    assert len(ruleset.armors()) == 13
+
+
+def test_loader_rejects_duplicate_armor_id(tmp_path: Path) -> None:
+    directory = _minimal_ruleset(
+        tmp_path,
+        {
+            "armor.toml": (
+                '[[armor]]\narmor_id = "leather"\nname = "Leather Armor"\n'
+                'category = "light"\nbase_ac = 11\nweight_lbs = 10.0\n'
+                '[[armor]]\narmor_id = "leather"\nname = "Leather II"\n'
+                'category = "light"\nbase_ac = 12\nweight_lbs = 11.0\n'
+            )
+        },
+    )
+    with pytest.raises(RulesetError, match="armor.toml"):
+        load_ruleset(directory)
+
+
+def test_loader_rejects_unknown_armor_category(tmp_path: Path) -> None:
+    directory = _minimal_ruleset(
+        tmp_path,
+        {
+            "armor.toml": (
+                '[[armor]]\narmor_id = "leather"\nname = "Leather Armor"\n'
+                'category = "medium-light"\nbase_ac = 11\nweight_lbs = 10.0\n'
+            )
+        },
+    )
+    with pytest.raises(RulesetError, match="armor.toml"):
+        load_ruleset(directory)
+
+
+def test_loader_rejects_shield_base_ac_other_than_two(tmp_path: Path) -> None:
+    directory = _minimal_ruleset(
+        tmp_path,
+        {
+            "armor.toml": (
+                '[[armor]]\narmor_id = "shield"\nname = "Shield"\n'
+                'category = "shield"\nbase_ac = 3\nweight_lbs = 6.0\n'
+            )
+        },
+    )
+    with pytest.raises(RulesetError, match="armor.toml"):
+        load_ruleset(directory)
+
+
+def test_armor_accessor_unknown_id_raises() -> None:
+    ruleset = load_ruleset(SHIPPED)
+    with pytest.raises(UnknownRuleEntry) as exc:
+        ruleset.armor("dragon_scale")
+    assert exc.value.kind == "armor"
+    assert exc.value.entry_id == "dragon_scale"
+
+
+def test_armors_accessor_is_read_only() -> None:
+    ruleset = load_ruleset(SHIPPED)
+    with pytest.raises(TypeError):
+        ruleset.armors()["plate"] = ruleset.armor("splint")  # type: ignore[index]
 
 
 def test_unknown_diagonal_rule_is_a_load_error(tmp_path: Path) -> None:

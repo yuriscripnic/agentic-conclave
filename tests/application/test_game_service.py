@@ -22,6 +22,7 @@ from domain.common.errors import (
 )
 from domain.common.ids import CharacterId, GameId
 from domain.rules.classes import ClassData
+from domain.rules.errors import UnknownRuleEntry
 from domain.rules.dice import DiceRoller
 from domain.space.board import Board, Spawns
 from domain.space.square import Square
@@ -321,6 +322,9 @@ class _FiveFiveRuleset:
 
     def statblock(self, statblock_id: str) -> object:
         raise AssertionError("not used in this test")
+
+    def armor(self, armor_id: str) -> object:
+        raise UnknownRuleEntry("armor", armor_id)
 
     def character_class(self, class_id: str) -> ClassData:
         return ClassData(class_id=class_id, name=class_id.title(), hit_die_size=10)

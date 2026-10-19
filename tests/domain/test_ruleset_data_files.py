@@ -68,6 +68,34 @@ def test_statblocks_toml_matches_todays_encounter() -> None:
     assert orc["weapon_id"] == "greataxe"
 
 
+SRD_ARMOR = {
+    "padded": ("light", 11, None, 8.0),
+    "leather": ("light", 11, None, 10.0),
+    "studded_leather": ("light", 12, None, 13.0),
+    "hide": ("medium", 12, 2, 12.0),
+    "chain_shirt": ("medium", 13, 2, 20.0),
+    "scale_mail": ("medium", 14, 2, 45.0),
+    "breastplate": ("medium", 14, 2, 20.0),
+    "half_plate": ("medium", 15, 2, 40.0),
+    "ring_mail": ("heavy", 14, 0, 40.0),
+    "chain_mail": ("heavy", 16, 0, 55.0),
+    "splint": ("heavy", 17, 0, 60.0),
+    "plate": ("heavy", 18, 0, 65.0),
+    "shield": ("shield", 2, None, 6.0),
+}
+
+
+def test_armor_toml_defines_the_thirteen_srd_rows() -> None:
+    rows = {row["armor_id"]: row for row in _rows("armor.toml")}
+    assert set(rows) == set(SRD_ARMOR)
+    for armor_id, (category, base_ac, dex_cap, weight) in SRD_ARMOR.items():
+        row = rows[armor_id]
+        assert row["category"] == category, armor_id
+        assert row["base_ac"] == base_ac, armor_id
+        assert row.get("dex_cap") == dex_cap, armor_id
+        assert row["weight_lbs"] == weight, armor_id
+
+
 def test_notice_is_present_with_attribution() -> None:
     notice = (DATA.parent / "NOTICE").read_text(encoding="utf-8")
     assert "CC-BY-4.0" in notice
