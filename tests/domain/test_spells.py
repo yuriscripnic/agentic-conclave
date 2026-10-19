@@ -105,7 +105,20 @@ def test_dc_and_attack_bonus():
 
 
 def test_fireball_scales_with_slot():
-    assert spell_damage_dice(_spell("fire_bolt"), 1) == (1, 10)      # cantrip: never scales
+    assert spell_damage_dice(_spell("fire_bolt"), 1) == (1, 10)      # cantrip at caster level 1
+
+
+@pytest.mark.parametrize(
+    ("character_level", "expected_dice"),
+    [(1, 1), (4, 1), (5, 2), (10, 2), (11, 3), (16, 3), (17, 4), (20, 4)],
+)
+def test_cantrip_tiers_match_srd(character_level: int, expected_dice: int) -> None:
+    """SRD 5.2 cantrip scaling: damage dice step at character levels 5, 11, 17."""
+    spell = _spell("fire_bolt")  # 1d10 cantrip
+    assert spell_damage_dice(spell, 1, character_level=character_level) == (
+        expected_dice,
+        10,
+    )
     assert spell_damage_dice(_spell("fireball"), 3) == (8, 6)
     assert spell_damage_dice(_spell("fireball"), 5) == (10, 6)       # +1d6 per level above 3
 

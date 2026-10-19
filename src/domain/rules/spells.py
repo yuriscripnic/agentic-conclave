@@ -45,7 +45,8 @@ CASTING_TIMES: frozenset[str] = frozenset(
     {"action", "bonus_action", "reaction", "ritual_note"}
 )
 
-#: Scaling vocabulary: cantrips never scale; slot_level adds dice per level.
+#: Scaling vocabulary: cantrips scale with character level; slot_level adds
+#: dice per level; none never scales.
 SPELL_SCALING: frozenset[str] = frozenset({"cantrip", "none", "slot_level"})
 
 #: Spell save abilities use the SRD short forms (R9 spec §2).
@@ -222,17 +223,44 @@ def spell_attack_bonus(ability_mod: int, proficiency: int) -> int:
     return ability_mod + proficiency
 
 
-def spell_damage_dice(spell: SpellData, slot_level: int) -> tuple[int, int]:
+#: SRD 5.2 cantrip scaling tiers: damage dice step at character levels 5,
+#: 11 and 17. A level maps to the number of damage dice the cantrip rolls.
+_CANTRIP_TIERS: tuple[tuple[int, int], ...] = (
+    (17, 4),
+    (11, 3),
+    (5, 2),
+    (1, 1),
+)
+
+
+def _cantrip_dice_count(character_level: int) -> int:
+    """Dice count for a cantrip cast by a character of ``character_level``."""
+    if not MIN_LEVEL <= character_level <= MAX_LEVEL:
+        raise ValidationError(
+            f"character level must be between {MIN_LEVEL} and {MAX_LEVEL}, "
+            f"got {character_level}"
+        )
+    for threshold, dice in _CANTRIP_TIERS:
+        if character_level >= threshold:
+            return dice
+    raise AssertionError("unreachable: tier table covers every level")
+
+
+def spell_damage_dice(
+    spell: SpellData, slot_level: int, *, character_level: int = 1
+) -> tuple[int, int]:
     """Damage dice for casting ``spell`` in a slot of ``slot_level``.
 
-    Scaling rule (R9 spec §5): ``"cantrip"`` and ``"none"`` never scale;
-    ``"slot_level"`` adds one of the spell's own dice per slot level above
-    its base level. A ``slot_level`` below the spell's base level is a
-    domain ``ValidationError`` — the resolver must never build such a cast.
+    Scaling rule (R9 spec §5): ``"none"`` never scales; ``"slot_level"``
+    adds one of the spell's own dice per slot level above its base level;
+    ``"cantrip"`` scales with the caster's CHARACTER level through the SRD
+    tier table (1-4 → 1, 5-10 → 2, 11-16 → 3, 17-20 → 4 dice). A
+    ``slot_level`` below the spell's base level is a domain
+    ``ValidationError`` — the resolver must never build such a cast.
     """
-    if not MIN_SLOT_LEVEL <= slot_level <= MAX_SPELL_LEVEL:
+    if not 0 <= slot_level <= MAX_SPELL_LEVEL:
         raise ValidationError(
-            f"slot level must be between {MIN_SLOT_LEVEL} and {MAX_SPELL_LEVEL}, "
+            f"slot level must be between 0 (cantrip) and {MAX_SPELL_LEVEL}, "
             f"got {slot_level}"
         )
     if slot_level < spell.level:
@@ -242,6 +270,8 @@ def spell_damage_dice(spell: SpellData, slot_level: int) -> tuple[int, int]:
         )
     if spell.scaling == "slot_level":
         count = spell.damage_die_count + (slot_level - spell.level)
+    elif spell.scaling == "cantrip":
+        count = _cantrip_dice_count(character_level)
     else:
         count = spell.damage_die_count
     return (count, spell.damage_die_size)

@@ -428,7 +428,7 @@ class SpellCastResolver:
         elif spell.effect == "save_damage":
             self._save_damage(game, combat, collector, actor, target, spell, proposal)
         elif spell.effect == "auto_damage":
-            self._auto_damage(game, combat, collector, target, spell, proposal)
+            self._auto_damage(game, combat, collector, actor, target, spell, proposal)
         elif spell.effect == "save_condition":
             self._save_condition(game, combat, collector, actor, target, spell)
         elif spell.effect == "buff":
@@ -505,7 +505,7 @@ class SpellCastResolver:
         the R5 healing rules — ``heal_and_wake`` caps the gain at the
         target's maximum and stands a 0-hp target up.
         """
-        count, size = self._damage_dice(spell, proposal.slot_level)
+        count, size = self._damage_dice(spell, proposal.slot_level, actor)
         modifier = actor.ability_scores.modifier(self._caster_ability(actor))
         amount = max(1, self._dice.roll(count, size).total + modifier)
         heal_and_wake(target, combat, collector, amount)
@@ -644,7 +644,7 @@ class SpellCastResolver:
         )
         if not roll.hit:
             return
-        count, size = self._damage_dice(spell, proposal.slot_level)
+        count, size = self._damage_dice(spell, proposal.slot_level, actor)
         count = count * 2 if roll.is_critical else count
         damage = max(
             0, self._dice.roll(count, size).total + spell.damage_bonus
@@ -659,11 +659,9 @@ class SpellCastResolver:
             dice=self._dice,
         )
 
-    def _damage_dice(self, spell: SpellData, slot_level: int) -> tuple[int, int]:
-        """Dice for this cast; cantrips bypass slot math (slot 0 is legal)."""
-        if spell.scaling == "cantrip":
-            return (spell.damage_die_count, spell.damage_die_size)
-        return spell_damage_dice(spell, slot_level)
+    def _damage_dice(self, spell: SpellData, slot_level: int, actor) -> tuple[int, int]:
+        """Dice for this cast; cantrips scale with the actor's level."""
+        return spell_damage_dice(spell, slot_level, character_level=actor.level)
 
     def _save_damage(
         self, game, combat, collector, actor, target, spell: SpellData, proposal
@@ -696,7 +694,7 @@ class SpellCastResolver:
         )
         if check.success and spell.save_success == "none":
             return
-        count, size = self._damage_dice(spell, proposal.slot_level)
+        count, size = self._damage_dice(spell, proposal.slot_level, actor)
         damage = self._dice.roll(count, size).total + spell.damage_bonus
         if check.success:
             damage = damage // 2
@@ -783,10 +781,10 @@ class SpellCastResolver:
             )
 
     def _auto_damage(
-        self, game, combat, collector, target, spell: SpellData, proposal
+        self, game, combat, collector, actor, target, spell: SpellData, proposal
     ) -> None:
         """No roll: the effect's dice hit the target deterministically."""
-        count, size = self._damage_dice(spell, proposal.slot_level)
+        count, size = self._damage_dice(spell, proposal.slot_level, actor)
         damage = max(
             0, self._dice.roll(count, size).total + spell.damage_bonus
         )

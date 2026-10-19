@@ -548,17 +548,18 @@ def test_guiding_bolt_resolves_as_plain_spell_attack_damage() -> None:
     )
 
 
-def test_cantrips_never_scale_with_character_level() -> None:
-    """Deviation (R9 spec §5): SRD 5.2 cantrips scale with CHARACTER level;
-    the shipped engine never scales them — a cantrip's dice are the same at
-    caster level 1 and level 11 (spell_damage_dice bypasses slot math for
-    scaling == 'cantrip')."""
+def test_cantrips_scale_with_character_level() -> None:
+    """SRD 5.2 (R9 spec §5, deviation closed): a cantrip's damage dice step
+    with CHARACTER level — a level-1 wizard's fire bolt rolls 1d10 while a
+    level-11 wizard's rolls 3d10 (spell_damage_dice applies the cantrip
+    tier table)."""
     ruleset = load_srd_ruleset()
     fire_bolt = ruleset.spell("fire_bolt")
     assert fire_bolt.scaling == "cantrip"
-    # Through a real cast: a level-1 and a level-11 wizard's fire bolt roll
-    # the same 1d10 (the pinned golden sums below are the seed's own rolls).
-    for level, expected_dice in ((1, 1), (11, 1)):
+    # Through a real cast: a level-1 wizard rolls 1d10, a level-11 wizard
+    # rolls 3d10 (the level-1 case pins no change; the pinned golden sums
+    # below are the seed's own rolls).
+    for level, expected_dice in ((1, 1), (11, 3)):
         wizard = _wizard(level=level)
         wizard.prepare_spells(["fire_bolt"], [])
         goblin = _goblin(hp=60)
