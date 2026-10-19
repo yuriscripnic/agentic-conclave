@@ -86,9 +86,9 @@ docs/Agentic Conclave-Implementation Plan.md  # historical markers (T7)
 
 **Files:** whatever the investigation names.
 
-- [ ] **Step 1: identify** the `StarletteDeprecationWarning` source (`pytest -W error::DeprecationWarning` on the offending test, or `-W error` scoped run) →
-- [ ] **Step 2: fix if it is a call-shape change** (behavior-neutral; owning tests unchanged); **if it needs a dependency upgrade, do not upgrade** — document the required upgrade in the completion note →
-- [ ] **Step 3: full suite pristine (or documented) + commit** — `fix(interfaces): resolve the starlette deprecation warning` (or `docs: document the deferred starlette upgrade`).
+- [x] **Step 1: identify** the `StarletteDeprecationWarning` source (`pytest -W error::DeprecationWarning` on the offending test, or `-W error` scoped run) — source: `starlette.testclient` falls back to `httpx` with a warning when `httpx2` is absent.
+- [x] **Step 2: fix if it is a call-shape change** (behavior-neutral; owning tests unchanged); **if it needs a dependency upgrade, do not upgrade** — document the required upgrade in the completion note — outcome: the only fix is installing `httpx2` (a new test-path dependency); deferred and documented in the plans README row 25 note.
+- [x] **Step 3: full suite pristine (or documented) + commit** — `docs: document the deferred starlette upgrade`.
 
 ### Task 7: historical markers
 
