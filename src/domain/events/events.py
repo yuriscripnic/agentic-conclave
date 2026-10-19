@@ -229,6 +229,17 @@ class ConditionApplied(BaseEvent):
     character_id: CharacterId
     condition_type: str
     source_id: str | None
+    # Exhaustion only: the SRD 5.2 track level (1-6) carried by the
+    # application. None for every other condition type.
+    exhaustion_level: int | None = None
+
+    def to_payload(self) -> dict[str, object]:
+        # Omit the field when unset so every existing (non-exhaustion)
+        # payload stays byte-identical.
+        payload = super().to_payload()
+        if self.exhaustion_level is None:
+            del payload["exhaustion_level"]
+        return payload
 
 
 @dataclass(frozen=True)
@@ -236,6 +247,14 @@ class ConditionRemoved(BaseEvent):
     character_id: CharacterId
     condition_type: str
     reason: str
+    # Exhaustion only; None for every other condition type.
+    exhaustion_level: int | None = None
+
+    def to_payload(self) -> dict[str, object]:
+        payload = super().to_payload()
+        if self.exhaustion_level is None:
+            del payload["exhaustion_level"]
+        return payload
 
 
 @dataclass(frozen=True)

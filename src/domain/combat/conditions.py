@@ -59,22 +59,53 @@ def apply_condition(
         blocks_actions = EXHAUSTION_EFFECTS[level].blocks_actions
     else:
         blocks_actions = EFFECTS[condition.type].blocks_actions
-    if not target.has_condition(condition.type):
-        target.add_condition(condition)
-        collector.record(
-            ConditionApplied(
-                character_id=target_id,
-                condition_type=condition.type.value,
-                source_id=(
-                    str(condition.source_id)
-                    if condition.source_id is not None
-                    else None
-                ),
+    existing = next(
+        (c for c in target.conditions if c.type is condition.type), None
+    )
+    if existing is not None:
+        # Exhaustion reapplication escalates (SRD 5.2 track): a strictly
+        # higher level replaces the stored condition and is recorded;
+        # equal or lower is the no-op duplicate rule.
+        if condition.type is ConditionType.EXHAUSTED and (
+            condition.exhaustion_level > existing.exhaustion_level
+        ):
+            target.remove_condition(condition.type)
+            target.add_condition(condition)
+            collector.record(
+                ConditionApplied(
+                    character_id=target_id,
+                    condition_type=condition.type.value,
+                    source_id=(
+                        str(condition.source_id)
+                        if condition.source_id is not None
+                        else None
+                    ),
+                    exhaustion_level=condition.exhaustion_level,
+                )
             )
+            if blocks_actions:
+                break_concentration(target, collector, "incapacitated")
+        return ValidationResult.ok()
+    target.add_condition(condition)
+    collector.record(
+        ConditionApplied(
+            character_id=target_id,
+            condition_type=condition.type.value,
+            source_id=(
+                str(condition.source_id)
+                if condition.source_id is not None
+                else None
+            ),
+            exhaustion_level=(
+                condition.exhaustion_level
+                if condition.type is ConditionType.EXHAUSTED
+                else None
+            ),
         )
-        # An action-blocking condition (incapacitated, paralyzed, stunned,
-        # unconscious) incapacitates the target: a concentrating caster
-        # loses concentration (R9). Holding nothing records nothing.
-        if blocks_actions:
-            break_concentration(target, collector, "incapacitated")
+    )
+    # An action-blocking condition (incapacitated, paralyzed, stunned,
+    # unconscious) incapacitates the target: a concentrating caster
+    # loses concentration (R9). Holding nothing records nothing.
+    if blocks_actions:
+        break_concentration(target, collector, "incapacitated")
     return ValidationResult.ok()

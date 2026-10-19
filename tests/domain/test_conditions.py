@@ -292,6 +292,60 @@ class TestEngineConditionManagement:
         assert len(goblin.conditions) == 1
         assert len(self._applied(collector)) == 1
 
+    def test_exhaustion_escalation_replaces_the_level(self) -> None:
+        engine, game, combat, collector, fighter, goblin = self._setup()
+        assert engine.apply_condition(
+            game, combat, collector, goblin.id,
+            ActiveCondition(ConditionType.EXHAUSTED, exhaustion_level=2),
+        ).valid
+        assert engine.apply_condition(
+            game, combat, collector, goblin.id,
+            ActiveCondition(ConditionType.EXHAUSTED, exhaustion_level=3),
+        ).valid
+        stored = [
+            c for c in goblin.conditions
+            if c.type is ConditionType.EXHAUSTED
+        ]
+        assert len(stored) == 1
+        assert stored[0].exhaustion_level == 3
+        applied = self._applied(collector)
+        assert len(applied) == 2
+        assert applied[1].payload["exhaustion_level"] == 3
+
+    def test_exhaustion_de_escalation_is_a_no_op(self) -> None:
+        engine, game, combat, collector, fighter, goblin = self._setup()
+        assert engine.apply_condition(
+            game, combat, collector, goblin.id,
+            ActiveCondition(ConditionType.EXHAUSTED, exhaustion_level=3),
+        ).valid
+        assert engine.apply_condition(
+            game, combat, collector, goblin.id,
+            ActiveCondition(ConditionType.EXHAUSTED, exhaustion_level=2),
+        ).valid
+        stored = [
+            c for c in goblin.conditions
+            if c.type is ConditionType.EXHAUSTED
+        ]
+        assert len(stored) == 1
+        assert stored[0].exhaustion_level == 3
+        assert len(self._applied(collector)) == 1
+
+    def test_condition_applied_event_carries_exhaustion_level_only_for_exhaustion(
+        self,
+    ) -> None:
+        engine, game, combat, collector, fighter, goblin = self._setup()
+        assert engine.apply_condition(
+            game, combat, collector, goblin.id,
+            ActiveCondition(ConditionType.POISONED),
+        ).valid
+        assert engine.apply_condition(
+            game, combat, collector, goblin.id,
+            ActiveCondition(ConditionType.EXHAUSTED, exhaustion_level=1),
+        ).valid
+        applied = self._applied(collector)
+        assert "exhaustion_level" not in applied[0].payload
+        assert applied[1].payload["exhaustion_level"] == 1
+
     def test_apply_condition_rejects_inactive_combat(self) -> None:
         engine, game, combat, collector, fighter, goblin = self._setup()
         combat.status = CombatStatus.ENDED
