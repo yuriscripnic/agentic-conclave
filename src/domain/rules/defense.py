@@ -13,9 +13,15 @@ from domain.character.character import Character
 
 def effective_ac(character: Character) -> int:
     armor = character.equipped_armor
+    shield = character.equipped_shield
     if armor is None:
-        return character.armor_class
-    dex_mod = character.ability_scores.modifier(AbilityType.DEXTERITY)
-    if armor.dex_cap is None:
-        return armor.armor_class + dex_mod
-    return armor.armor_class + min(dex_mod, armor.dex_cap)
+        authored = character.armor_class
+    else:
+        dex_mod = character.ability_scores.modifier(AbilityType.DEXTERITY)
+        if armor.dex_cap is None:
+            authored = armor.armor_class + dex_mod
+        else:
+            authored = armor.armor_class + min(dex_mod, armor.dex_cap)
+    if shield is None:
+        return authored
+    return authored + shield.armor_class

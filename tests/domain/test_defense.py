@@ -5,7 +5,7 @@ import pytest
 
 from domain.character.abilities import AbilityScores
 from domain.character.character import Character, CharacterClass, CharacterType
-from domain.character.inventory import Item, ItemCategory
+from domain.character.inventory import ArmorCategory, Item, ItemCategory
 from domain.character.vitals import HitPoints
 from domain.character.weapon import Weapon
 from domain.combat.engine import CombatEngine
@@ -83,6 +83,45 @@ def test_negative_dex_reduces_armored_ac_below_the_cap() -> None:
     character = _character(dexterity=8, armor_class=10)
     character.equipped_armor = _armor(armor_class=13, dex_cap=2)
     assert effective_ac(character) == 12
+
+
+# --- Task 3: shield slot + shield-aware effective_ac ---
+
+
+def _shield() -> Item:
+    return Item(
+        item_id="shield",
+        name="Shield",
+        quantity=1,
+        category=ItemCategory.ARMOR,
+        armor_class=2,
+        armor_category=ArmorCategory.SHIELD,
+        weight_lbs=6.0,
+    )
+
+
+def test_shield_adds_two_over_authored_and_armored_ac() -> None:
+    # Authored AC 13 + shield's armor_class 2 = 15.
+    scout = _character(armor_class=13)
+    scout.equipped_shield = _shield()
+    assert effective_ac(scout) == 15
+
+    # Chain shirt 13 + dex 14 (+2, at cap) + shield 2 = 17.
+    wearer = _character(dexterity=14, armor_class=10)
+    wearer.equipped_armor = _armor(armor_class=13, dex_cap=2)
+    wearer.equipped_shield = _shield()
+    assert effective_ac(wearer) == 17
+
+
+def test_legacy_armor_item_behaves_unchanged() -> None:
+    # An armor_category=None item equips into equipped_armor and effective_ac
+    # is identical to the pre-shield formula (base + dex, clamped by cap).
+    character = _character(dexterity=16, armor_class=10)
+    legacy = _armor(armor_class=13, dex_cap=2)
+    assert legacy.armor_category is None
+    character.equipped_armor = legacy
+    assert character.equipped_shield is None
+    assert effective_ac(character) == 15
 
 
 def test_armor_item_must_not_carry_a_weapon() -> None:

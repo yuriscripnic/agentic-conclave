@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from domain.character.inventory import ItemCategory
+from domain.character.inventory import ArmorCategory, ItemCategory
 from domain.combat.healing import heal_and_wake
 from domain.combat.state import Combat
 from domain.events.collector import EventCollector
@@ -253,7 +253,10 @@ class UseItemResolver(_TurnEffectResolver):
                 ItemUsed(actor_id=proposal.actor_id, item_id=item_id, detail="equipped")
             )
         else:  # ARMOR — validate admits only consumable/weapon/armor here
-            actor.equipped_armor = item
+            if item.armor_category is ArmorCategory.SHIELD:
+                actor.equipped_shield = item
+            else:
+                actor.equipped_armor = item
             collector.record(
                 ItemUsed(actor_id=proposal.actor_id, item_id=item_id, detail="equipped")
             )
@@ -275,10 +278,11 @@ class UnequipArmorResolver(_TurnEffectResolver):
         if not result.valid:
             return result
         actor = game.characters[proposal.actor_id]
-        if actor.equipped_armor is None:
-            return ValidationResult.reject(
-                "no armor is equipped", "invalid_action"
-            )
+        if actor.equipped_armor is not None or actor.equipped_shield is not None:
+            return result
+        return ValidationResult.reject(
+            "no armor is equipped", "invalid_action"
+        )
         return result
 
     def _apply(
@@ -289,5 +293,8 @@ class UnequipArmorResolver(_TurnEffectResolver):
         collector: EventCollector,
     ) -> None:
         actor = game.characters[proposal.actor_id]
-        actor.equipped_armor = None
+        if actor.equipped_armor is not None:
+            actor.equipped_armor = None
+        else:
+            actor.equipped_shield = None
         collector.record(ArmorUnequipped(character_id=proposal.actor_id))

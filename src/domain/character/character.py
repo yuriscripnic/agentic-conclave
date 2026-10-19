@@ -106,6 +106,7 @@ class Character:
     # allies). Cleared with the concentration itself, so an active-buff
     # check reads this only while ``concentrating_on`` is set.
     concentration_targets: tuple[CharacterId, ...] = ()
+    equipped_shield: Item | None = None
 
     def __post_init__(self) -> None:
         if not self.name.strip():

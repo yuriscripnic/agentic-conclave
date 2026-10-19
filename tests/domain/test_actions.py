@@ -4,7 +4,7 @@ import pytest
 
 from domain.character.abilities import AbilityScores, AbilityType
 from domain.character.character import Character, CharacterClass, CharacterType
-from domain.character.inventory import Item, ItemCategory
+from domain.character.inventory import ArmorCategory, Item, ItemCategory
 from domain.character.vitals import HitPoints
 from domain.character.weapon import Weapon
 from domain.combat.engine import CombatEngine, heal_and_wake
@@ -2279,6 +2279,54 @@ def test_unequip_armor_is_free_after_the_action_is_spent() -> None:
 def test_unequip_armor_joins_the_action_type_table() -> None:
     assert ActionType.UNEQUIP_ARMOR.value == "unequip_armor"
     assert ACTION_CATEGORY[ActionType.UNEQUIP_ARMOR] is ActionCategory.FREE
+
+
+# --- Task 3: shield slot routing ---
+
+
+def _shield_item() -> Item:
+    return Item(
+        item_id="shield",
+        name="Shield",
+        quantity=1,
+        category=ItemCategory.ARMOR,
+        armor_class=2,
+        armor_category=ArmorCategory.SHIELD,
+        weight_lbs=6.0,
+    )
+
+
+def test_shield_don_fills_shield_slot() -> None:
+    game, engine, combat, collector, fighter, _goblin = _item_setup(_shield_item())
+
+    result = engine.resolve(game, combat, _use(fighter.id, "shield"), collector)
+
+    assert result.valid
+    assert fighter.equipped_shield is not None
+    assert fighter.equipped_shield.item_id == "shield"
+    assert fighter.equipped_armor is None
+    used = [e for e in collector.events if e.event_type == "item_used"]
+    assert used and used[0].payload.get("detail") == "equipped"
+
+
+def test_unequip_doffs_armor_before_shield() -> None:
+    game, engine, combat, collector, fighter, _goblin = _item_setup(_shield_item())
+    fighter.inventory.items["chain"] = _chain_shirt()
+    fighter.equipped_armor = fighter.inventory.items["chain"]
+    fighter.equipped_shield = fighter.inventory.items["shield"]
+    collector.drain()
+
+    proposal = GenericActionProposal(
+        actor_id=fighter.id, action_type=ActionType.UNEQUIP_ARMOR
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid
+    assert fighter.equipped_armor is None
+    assert fighter.equipped_shield is not None
+
+    again = engine.resolve(game, combat, proposal, collector)
+    assert again.valid
+    assert fighter.equipped_shield is None
 
 
 def test_heal_and_wake_is_the_engine_wake_up_block() -> None:
