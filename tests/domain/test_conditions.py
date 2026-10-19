@@ -9,6 +9,7 @@ from domain.rules.conditions import (
     ActiveCondition,
     ConditionEffects,
     ConditionType,
+    EXHAUSTION_EFFECTS,
     combine,
     effects_for,
     find,
@@ -18,7 +19,9 @@ from domain.rules.dice import RollMode
 
 
 def test_every_in_scope_condition_has_a_row() -> None:
-    assert set(EFFECTS) == set(ConditionType)
+    # EXHAUSTED is keyed by level in EXHAUSTION_EFFECTS, not by a single row.
+    assert set(EFFECTS) == set(ConditionType) - {ConditionType.EXHAUSTED}
+    assert set(EXHAUSTION_EFFECTS) == {1, 2, 3, 4, 5, 6}
 
 
 def test_blinded_row_matches_srd() -> None:
@@ -98,6 +101,54 @@ def test_stunned_row_matches_srd() -> None:
     )
     assert row.blocks_actions is True
     assert row.attacks_within_5ft_advantage is True
+
+
+def test_charmed_row_is_empty_gating_only() -> None:
+    assert EFFECTS[ConditionType.CHARMED] == ConditionEffects()
+
+
+def test_exhaustion_rows_match_srd_levels() -> None:
+    assert set(EXHAUSTION_EFFECTS) == {1, 2, 3, 4, 5, 6}
+    # Levels 1, 4 and 6 carry the empty row: speed -10 and HP-max halving are
+    # deferred, and 6 is an application-time death, not a row.
+    for level in (1, 4, 6):
+        assert EXHAUSTION_EFFECTS[level] == ConditionEffects()
+    assert (
+        EXHAUSTION_EFFECTS[2].your_ability_checks is RollMode.DISADVANTAGE
+    )
+    assert EXHAUSTION_EFFECTS[2].your_attack_rolls is RollMode.NORMAL
+    assert EXHAUSTION_EFFECTS[3].your_ability_checks is RollMode.DISADVANTAGE
+    assert EXHAUSTION_EFFECTS[3].your_attack_rolls is RollMode.DISADVANTAGE
+    assert EXHAUSTION_EFFECTS[5].speed_zero is True
+    assert EXHAUSTION_EFFECTS[5].your_attack_rolls is RollMode.NORMAL
+
+
+def test_effects_for_derives_the_exhaustion_row_from_the_level() -> None:
+    class Character:
+        def __init__(self, *conditions):
+            self.conditions = list(conditions)
+
+    character = Character(ActiveCondition(ConditionType.EXHAUSTED, exhaustion_level=3))
+    effects = effects_for(character)
+    assert effects.your_attack_rolls is RollMode.DISADVANTAGE
+    assert effects.your_ability_checks is RollMode.DISADVANTAGE
+    assert effects.speed_zero is False
+
+    # A missing level defaults to 1 (the empty row).
+    default = effects_for(
+        Character(ActiveCondition(ConditionType.EXHAUSTED))
+    )
+    assert default == ConditionEffects()
+
+    # Level 5 is speed zero, and stacks with a second condition.
+    exhausted = effects_for(
+        Character(
+            ActiveCondition(ConditionType.EXHAUSTED, exhaustion_level=5),
+            ActiveCondition(ConditionType.POISONED),
+        )
+    )
+    assert exhausted.speed_zero is True
+    assert exhausted.your_attack_rolls is RollMode.DISADVANTAGE
 
 
 class TestCombine:

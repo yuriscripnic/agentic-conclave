@@ -24,6 +24,8 @@ class ConditionType(StrEnum):
     RESTRAINED = "restrained"
     STUNNED = "stunned"
     UNCONSCIOUS = "unconscious"
+    CHARMED = "charmed"
+    EXHAUSTED = "exhausted"
 
 
 @dataclass(frozen=True)
@@ -35,6 +37,9 @@ class ActiveCondition:
     # Rounds left before a timed condition expires (R9 9b): None means the
     # condition has no duration cap and only its recovery save can end it.
     rounds_remaining: int | None = None
+    # Exhaustion only: the SRD 5.2 exhaustion track level (1-6). None for
+    # every other condition type.
+    exhaustion_level: int | None = None
 
 
 @dataclass(frozen=True)
@@ -109,8 +114,28 @@ _E: dict[ConditionType, ConditionEffects] = {
         attacks_within_5ft_auto_crit=True,
         attacks_within_5ft_advantage=True,
     ),
+    # Charmed is a gating row: its mechanical effects (no attacking the
+    # charmer, social advantage) are enforced by interaction rules, not by
+    # roll-mode modifiers here.
+    ConditionType.CHARMED: ConditionEffects(),
 }
 EFFECTS: dict[ConditionType, ConditionEffects] = _E
+
+# SRD 5.2 exhaustion track, keyed by level (1-6). Levels 1 and 4 carry the
+# empty row: the level-1 speed reduction (10 ft) and the level-4 HP-maximum
+# halving are deferred to their own rules work. Level 6 is also empty here —
+# it is an application-time death, not a row of roll modifiers.
+EXHAUSTION_EFFECTS: dict[int, ConditionEffects] = {
+    1: ConditionEffects(),
+    2: ConditionEffects(your_ability_checks=RollMode.DISADVANTAGE),
+    3: ConditionEffects(
+        your_attack_rolls=RollMode.DISADVANTAGE,
+        your_ability_checks=RollMode.DISADVANTAGE,
+    ),
+    4: ConditionEffects(),
+    5: ConditionEffects(speed_zero=True),
+    6: ConditionEffects(),
+}
 
 
 class _Conditioned(Protocol):
@@ -182,4 +207,10 @@ def find(
 
 def effects_for(character: _Conditioned) -> ConditionEffects:
     """Combined effects of all conditions the character has."""
-    return combine([EFFECTS[c.type] for c in character.conditions])
+    rows: list[ConditionEffects] = []
+    for c in character.conditions:
+        if c.type is ConditionType.EXHAUSTED:
+            rows.append(EXHAUSTION_EFFECTS[c.exhaustion_level or 1])
+        else:
+            rows.append(EFFECTS[c.type])
+    return combine(rows)

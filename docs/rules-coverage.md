@@ -34,14 +34,14 @@ the action pool (R3 spec §1), and resolves through `MoveResolver`
 
 ## Conditions
 
-Implemented: 12 of the 15 SRD 5.2 conditions (SRD 5.2, Appendix A).
+Implemented: 14 of the 15 SRD 5.2 conditions (SRD 5.2, Appendix A).
 
-Implemented: blinded, deafened, frightened, grappled, incapacitated, invisible, paralyzed, poisoned, prone, restrained, stunned, unconscious.
+Implemented: blinded, charmed, deafened, exhausted, frightened, grappled, incapacitated, invisible, paralyzed, poisoned, prone, restrained, stunned, unconscious.
 
-Not implemented: charmed, exhaustion, petrified.
-`petrified` is a documented deviation (see below); `charmed` and
-`exhaustion` are vocabulary gaps — no spell or effect shipped so far
-applies them mechanically.
+Not implemented: exhaustion, petrified.
+`petrified` is a documented deviation (see below). `exhaustion` is
+implemented as a level-keyed track (EXHAUSTION_EFFECTS), so its row
+lives outside the single-row table counted above.
 
 ## Skills
 

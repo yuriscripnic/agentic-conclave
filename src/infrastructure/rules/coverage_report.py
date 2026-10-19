@@ -166,9 +166,9 @@ def _conditions_section() -> list[str]:
         "Implemented: " + ", ".join(sorted(implemented)) + ".",
         "",
         "Not implemented: " + ", ".join(missing) + ".",
-        "`petrified` is a documented deviation (see below); `charmed` and",
-        "`exhaustion` are vocabulary gaps — no spell or effect shipped so far",
-        "applies them mechanically.",
+        "`petrified` is a documented deviation (see below). `exhaustion` is",
+        "implemented as a level-keyed track (EXHAUSTION_EFFECTS), so its row",
+        "lives outside the single-row table counted above.",
     ]
     return lines
 
