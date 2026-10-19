@@ -7,6 +7,7 @@ from enum import StrEnum
 
 from domain.character.weapon import Weapon
 from domain.common.errors import InsufficientResourceError, ValidationError
+from domain.rules.armor import ArmorCategory
 
 
 class ItemCategory(StrEnum):
@@ -27,6 +28,7 @@ class Item:
     armor_class: int = 0
     dex_cap: int | None = None
     weapon: Weapon | None = None
+    armor_category: ArmorCategory | None = None  # armor items only
 
     def __post_init__(self) -> None:
         if not self.item_id.strip():
@@ -54,6 +56,13 @@ def _validate_coherence(item: Item) -> None:
             raise ValidationError("armor dex_cap must be >= 0 or None")
         if item.weapon is not None:
             raise ValidationError("armor items must not carry a weapon")
+    if item.armor_category is not None and item.category is not ItemCategory.ARMOR:
+        raise ValidationError("only armor items may carry an armor_category")
+    if (
+        item.armor_category is ArmorCategory.SHIELD
+        and item.armor_class != 2
+    ):
+        raise ValidationError("a shield item must have armor_class == 2")
     if item.category is ItemCategory.WEAPON and item.weapon is None:
         raise ValidationError("a weapon item must carry a weapon")
     if item.category in (ItemCategory.MISC, ItemCategory.WEAPON):

@@ -323,3 +323,40 @@ def test_can_carry_counts_current_inventory() -> None:
     )
     feather = Item(item_id="feather", name="Feather", quantity=1, weight_lbs=0.1)
     assert arin.can_carry(feather, 1) is False
+
+
+def test_item_armor_category_coherence() -> None:
+    from domain.rules.armor import ArmorCategory
+
+    # SHIELD-category item with armor_class != 2 is rejected.
+    with pytest.raises(ValidationError):
+        Item(
+            item_id="shield", name="Shield", quantity=1,
+            category=ItemCategory.ARMOR, armor_class=3,
+            armor_category=ArmorCategory.SHIELD,
+        )
+    # Non-ARMOR item with a category is rejected.
+    with pytest.raises(ValidationError):
+        Item(
+            item_id="sword", name="Sword", quantity=1,
+            category=ItemCategory.WEAPON, armor_category=ArmorCategory.LIGHT,
+            weapon=Weapon(weapon_id="sword", name="Sword", damage_die_count=1,
+                          damage_die_size=8),
+        )
+    # None default constructs as today.
+    legacy = Item(item_id="leather", name="Leather", quantity=1,
+                  category=ItemCategory.ARMOR, armor_class=11, dex_cap=None)
+    assert legacy.armor_category is None
+    # A well-formed shield item and a body-armor item are accepted.
+    shield = Item(
+        item_id="shield", name="Shield", quantity=1,
+        category=ItemCategory.ARMOR, armor_class=2,
+        armor_category=ArmorCategory.SHIELD,
+    )
+    assert shield.armor_category is ArmorCategory.SHIELD
+    body = Item(
+        item_id="chain_shirt", name="Chain Shirt", quantity=1,
+        category=ItemCategory.ARMOR, armor_class=13, dex_cap=2,
+        armor_category=ArmorCategory.MEDIUM,
+    )
+    assert body.armor_category is ArmorCategory.MEDIUM
