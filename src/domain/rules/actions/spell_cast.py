@@ -607,6 +607,14 @@ class SpellCastResolver:
                 mode = combine_modes(mode, RollMode.ADVANTAGE)
             else:
                 mode = combine_modes(mode, row.attacks_against_you)
+        # Guiding bolt's illumination (deviation closure C3c): a target
+        # illuminated by someone other than the caster grants this spell
+        # attack roll advantage, and the grant is consumed — the caster's
+        # own attack neither benefits nor consumes.
+        granter = combat.illuminated.get(proposal.target_id)
+        if granter is not None and granter != proposal.actor_id:
+            mode = combine_modes(mode, RollMode.ADVANTAGE)
+            del combat.illuminated[proposal.target_id]
         return mode
 
     def _spell_attack_damage(
@@ -658,6 +666,19 @@ class SpellCastResolver:
             is_critical=roll.is_critical,
             dice=self._dice,
         )
+        # Deviation closure C3c (guiding bolt): the hit illuminates the
+        # target — the next attack roll against it by an attacker other
+        # than the caster has advantage, until the caster's next turn
+        # (Combat.clear_turn_effects drops the grant).
+        if spell.spell_id == "guiding_bolt":
+            combat.illuminated[target.id] = actor.id
+            collector.record(
+                SpellEffectApplied(
+                    character_id=target.id,
+                    spell_id=spell.spell_id,
+                    kind="rider",
+                )
+            )
         # Deviation-closures C3b: a spell_attack_damage row may carry a
         # post-hit condition rider (ray of sickness's poison) — on a hit
         # the target saves vs the spell DC; a failed save lands the

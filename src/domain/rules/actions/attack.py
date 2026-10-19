@@ -161,6 +161,14 @@ class AttackResolver:
         target = game.characters[proposal.target_id]
         mode = combine_modes(mode, self._attacker_mode(game, combat, actor))
         mode = combine_modes(mode, self._target_mode(combat, actor.id, target))
+        # Guiding bolt's illumination (deviation closure C3c): a target
+        # illuminated by someone other than the attacker grants this attack
+        # roll advantage, and the grant is consumed — only the next attack
+        # benefits. The caster's own attack neither benefits nor consumes.
+        granter = combat.illuminated.get(proposal.target_id)
+        if granter is not None and granter != actor.id:
+            mode = combine_modes(mode, RollMode.ADVANTAGE)
+            del combat.illuminated[proposal.target_id]
         return mode
 
     def _auto_crit(self, combat, actor, target, weapon) -> bool:

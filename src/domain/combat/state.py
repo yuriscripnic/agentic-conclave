@@ -83,6 +83,11 @@ class Combat:
     hidden: set[CharacterId] = field(default_factory=set)
     helped: dict[CharacterId, CharacterId] = field(default_factory=dict)
     readied: dict[CharacterId, str] = field(default_factory=dict)
+    # Guiding bolt's illumination (deviation closure C3c): target id ->
+    # granting caster id. Turn-scoped like dodge/disengage — the grant
+    # expires at the caster's next turn; the next attack roll against the
+    # target by an attacker other than the caster consumes it.
+    illuminated: dict[CharacterId, CharacterId] = field(default_factory=dict)
     # Dying 0-hp combatants (R5): one tracker per character making death saves.
     # Dead characters leave this map (Task 5); until then, dead ids are derived.
     dying: dict[CharacterId, DeathSaveTracker] = field(default_factory=dict)
@@ -107,3 +112,5 @@ class Combat:
         for ally in [a for a, helper in self.helped.items() if helper == actor_id]:
             del self.helped[ally]                # actor was the helper
         self.readied.pop(actor_id, None)
+        for target in [t for t, caster in self.illuminated.items() if caster == actor_id]:
+            del self.illuminated[target]         # actor was the granting caster

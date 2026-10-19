@@ -30,7 +30,7 @@ from domain.world.game import Game
 
 def _seed_with_rolls(rolls: list[int]) -> int:
     """Find a seed whose d20 sequence equals `rolls` (deterministic test helper)."""
-    for seed in range(100_000):
+    for seed in range(1_000_000):
         roller = DiceRoller(seed=seed)
         if [roller.roll_d20().natural for _ in rolls] == rolls:
             return seed
@@ -839,6 +839,9 @@ def test_clear_turn_effects_removes_every_entry_for_the_actor() -> None:
     combat.helped[ally] = actor      # actor is the helper -> cleared
     combat.helped[actor] = other     # actor is the helped ally -> KEPT
     combat.readied[actor] = "when the goblin moves"
+    target = CharacterId.generate()
+    combat.illuminated[target] = actor     # actor is the caster -> cleared
+    combat.illuminated[actor] = other      # actor is the target -> KEPT
 
     combat.clear_turn_effects(actor)
 
@@ -850,6 +853,98 @@ def test_clear_turn_effects_removes_every_entry_for_the_actor() -> None:
     # helper's next turn starts or when it is claimed.
     assert combat.helped == {actor: other}
     assert combat.readied == {}
+    # The illumination the actor GRANTED expires at the actor's next turn;
+    # a grant by someone else on the actor persists.
+    assert combat.illuminated == {actor: other}
+
+
+def test_illumination_expires_at_the_casters_next_turn() -> None:
+    """Deviation closure C3c: guiding bolt's grant is turn-scoped like
+    dodge/disengage — clear_turn_effects drops every grant the caster made,
+    including after the caster's death (nothing survives a full round)."""
+    caster = CharacterId.generate()
+    other_caster = CharacterId.generate()
+    target = CharacterId.generate()
+    other_target = CharacterId.generate()
+    combat = Combat(entries=[], economy=ActionEconomy(movement_budget_ft=30))
+    combat.illuminated[target] = caster
+    combat.illuminated[other_target] = other_caster
+
+    combat.clear_turn_effects(caster)
+
+    assert combat.illuminated == {other_target: other_caster}
+
+
+def test_illumination_grants_advantage_and_is_consumed_by_the_next_attack() -> None:
+    # Rolls: initiative d20s (fighter's 16 beats the goblin's 10), then the
+    # attack d20s 7 and 15: NORMAL mode would use the 7 (12 vs AC 13, a
+    # miss); ADVANTAGE takes max(7, 15) = 15 (20, a hit).
+    seed = _seed_with_rolls([16, 10, 7, 15])
+    game = _game(_fighter(), _goblin())
+    engine, combat, collector = _start(DiceRoller(seed=seed), game)
+    actor_id = combat.active_actor()
+    target_id = game.opponents_of(actor_id)[0]
+    caster = CharacterId.generate()
+    combat.illuminated[target_id] = caster
+
+    engine.resolve(
+        game, combat, AttackProposal(actor_id=actor_id, target_id=target_id), collector
+    )
+
+    resolved = [e for e in collector.events if e.event_type == "attack_resolved"][-1]
+    assert resolved.payload["hit"] is True
+    # The first attack roll consumes the marker regardless of the outcome.
+    assert combat.illuminated == {}
+
+
+def test_illumination_consumed_second_attack_rolls_normally() -> None:
+    # Rolls: initiative (fighter 16, ally-fighter 7, goblin 3), the first
+    # attack's advantage pair (3, 7 -> max 7: 12 vs AC 13, a miss that still
+    # consumes the marker), then the second attacker's d20 of 7: a plain 12
+    # misses AC 13 — the marker did not grant a second advantage.
+    seed = _seed_with_rolls([16, 7, 3, 3, 7])
+    first = _fighter("First")
+    second = _fighter("Second")
+    goblin = _goblin()
+    game = _game(first, second, goblin)
+    engine, combat, collector = _start(DiceRoller(seed=seed), game)
+    assert combat.active_actor() == first.id
+    combat.illuminated[goblin.id] = CharacterId.generate()
+
+    engine.resolve(
+        game, combat, AttackProposal(actor_id=first.id, target_id=goblin.id), collector
+    )
+    assert combat.illuminated == {}
+    engine.advance_turn(game, combat, collector)
+    assert combat.active_actor() == second.id
+
+    engine.resolve(
+        game, combat, AttackProposal(actor_id=second.id, target_id=goblin.id), collector
+    )
+
+    resolved = [e for e in collector.events if e.event_type == "attack_resolved"][-1]
+    assert resolved.payload["hit"] is False
+    assert combat.illuminated == {}
+
+
+def test_casters_own_attack_gets_no_illumination_advantage() -> None:
+    # Rolls: initiative d20s (fighter's 16 first), then the caster's own
+    # attack d20 of 7: 12 vs AC 13 misses — the caster is the excluded
+    # attacker, and their marker is not consumed by their own attack.
+    seed = _seed_with_rolls([16, 10, 7])
+    game = _game(_fighter(), _goblin())
+    engine, combat, collector = _start(DiceRoller(seed=seed), game)
+    actor_id = combat.active_actor()
+    target_id = game.opponents_of(actor_id)[0]
+    combat.illuminated[target_id] = actor_id
+
+    engine.resolve(
+        game, combat, AttackProposal(actor_id=actor_id, target_id=target_id), collector
+    )
+
+    resolved = [e for e in collector.events if e.event_type == "attack_resolved"][-1]
+    assert resolved.payload["hit"] is False
+    assert combat.illuminated == {target_id: actor_id}
 
 
 # --- End-of-turn recovery saves (R4 task 7) -------------------------------

@@ -43,7 +43,7 @@ from domain.character.vitals import HitPoints
 from domain.combat.engine import CombatEngine
 from domain.common.ids import CharacterId
 from domain.events.collector import EventCollector
-from domain.rules.actions import SpellCastProposal
+from domain.rules.actions import AttackProposal, SpellCastProposal
 from domain.rules.dice import DiceRoller
 from domain.rules.spells import (
     spell_attack_bonus,
@@ -512,41 +512,114 @@ def test_bless_d4_never_rides_death_saves() -> None:
     assert blessed_roll == plain_roll
 
 
-def test_guiding_bolt_resolves_as_plain_spell_attack_damage() -> None:
-    """Deviation (R9 Task 1): guiding bolt's advantage-on-the-next-attack
-    rider is deferred — the shipped spell resolves as plain
-    spell_attack_damage: an attack roll, dice on a hit, and no rider event
-    and no advantage grant for the ally who swings next."""
+def _guiding_bolt_scene(seed: int):
     cleric = _cleric(level=1)
     cleric.prepare_spells(["guiding_bolt"], [])
     fighter = _fighter()
     goblin = _goblin(hp=60)
-    # The cleric must out-initiative both the fighter (dex +3) and the
-    # goblin (dex +2); the hunt below searches for a seed that seats the
-    # cleric first. The condition holds for about 20% of candidate seeds,
-    # so the 200_000-candidate hunt always lands.
-    seed = 0
-    for candidate in range(200_000):
-        roller = DiceRoller(seed=candidate)
-        c, f, g = (roller.roll_d20().natural for _ in range(3))
-        if c + 0 > f + 3 and c + 0 > g + 2:
-            seed = candidate
-            break
-    else:
-        pytest.fail("no seed seats the cleric first")
     game, engine, combat, collector = _scene(
         seed, cleric, fighter, goblin, first=cleric, ruleset=load_srd_ruleset()
+    )
+    return game, engine, combat, collector, cleric, fighter, goblin
+
+
+def _fighter_attack_after_guiding_bolt(seed: int, illuminated: bool) -> dict:
+    """Cast guiding bolt, then have the fighter attack the hit target.
+
+    With ``illuminated`` the rider marker is left in place; without it the
+    marker is stripped right after the cast, so the two runs differ ONLY in
+    the illumination the fighter's attack sees — the seeded stream is
+    identical up to that attack roll.
+    """
+    game, engine, combat, collector, cleric, fighter, goblin = _guiding_bolt_scene(
+        seed
     )
     proposal = SpellCastProposal(
         actor_id=cleric.id, spell_id="guiding_bolt", slot_level=1, target_id=goblin.id
     )
     assert engine.resolve(game, combat, proposal, collector).valid
-    assert "attack_resolved" in _types(collector)  # plain spell attack
-    # The rider would mark the target for the next ally's attack; nothing
-    # marks it and the fighter's following attack rolls normally.
-    assert not any(
-        e.event_type == "spell_effect_applied" for e in collector.events
-    )
+    if not illuminated:
+        combat.illuminated.clear()
+    while combat.active_actor() != fighter.id:
+        engine.advance_turn(game, combat, collector)
+    assert engine.resolve(
+        game,
+        combat,
+        AttackProposal(actor_id=fighter.id, target_id=goblin.id),
+        collector,
+    ).valid
+    return [e for e in collector.events if e.event_type == "attack_resolved"][-1].payload
+
+
+def test_guiding_bolt_grants_advantage_to_the_next_attack() -> None:
+    """Deviation closure C3c: guiding bolt's hit marks the target — the next
+    attack roll against it by an attacker other than the caster rolls with
+    advantage and consumes the marker (a second attack rolls normally)."""
+    # The cleric must out-initiative both the fighter (dex +3) and the
+    # goblin (dex +2); the hunt below searches for a seed that seats the
+    # cleric first AND separates the two variants of the fighter's next
+    # attack: with the illumination the advantaged roll hits while the same
+    # seed's plain roll misses — the advantage demonstrably changed the roll.
+    for seed in range(200_000):
+        roller = DiceRoller(seed=seed)
+        c, f, g = (roller.roll_d20().natural for _ in range(3))
+        if not (c + 0 > f + 3 and c + 0 > g + 2):
+            continue
+        game, engine, combat, collector, cleric, fighter, goblin = _guiding_bolt_scene(
+            seed
+        )
+        proposal = SpellCastProposal(
+            actor_id=cleric.id, spell_id="guiding_bolt", slot_level=1, target_id=goblin.id
+        )
+        assert engine.resolve(game, combat, proposal, collector).valid
+        assert "attack_resolved" in _types(collector)  # plain spell attack
+        if combat.illuminated != {goblin.id: cleric.id}:
+            continue  # the cast missed; hunt on
+        # The hit marks the target for the next attack.
+        riders = [
+            e for e in collector.events if e.event_type == "spell_effect_applied"
+        ]
+        assert len(riders) == 1
+        assert riders[0].payload["kind"] == "rider"
+        assert riders[0].payload["character_id"] == str(goblin.id)
+        with_advantage = _fighter_attack_after_guiding_bolt(seed, illuminated=True)
+        plain = _fighter_attack_after_guiding_bolt(seed, illuminated=False)
+        if with_advantage["hit"] and not plain["hit"]:
+            # The same seed, the same stream: only the illumination differs.
+            assert with_advantage["total"] > plain["total"]
+            # Consumed: the marker is gone after the fighter's attack.
+            (
+                game2,
+                engine,
+                combat,
+                consumed,
+                cleric2,
+                fighter,
+                goblin,
+            ) = _guiding_bolt_scene(seed)
+            engine.resolve(
+                game2,
+                combat,
+                SpellCastProposal(
+                    actor_id=cleric2.id,
+                    spell_id="guiding_bolt",
+                    slot_level=1,
+                    target_id=goblin.id,
+                ),
+                consumed,
+            )
+            while combat.active_actor() != fighter.id:
+                engine.advance_turn(game2, combat, consumed)
+            engine.resolve(
+                game2,
+                combat,
+                AttackProposal(actor_id=fighter.id, target_id=goblin.id),
+                consumed,
+            )
+            assert combat.illuminated == {}
+            break
+    else:
+        pytest.fail("no seed separates the illuminated attack from the plain one")
 
 
 def test_cantrips_scale_with_character_level() -> None:
