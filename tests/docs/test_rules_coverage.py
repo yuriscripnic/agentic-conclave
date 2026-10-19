@@ -37,7 +37,6 @@ DEVIATIONS = (
     "paralyzed",
     "unarmored",
     "Sneak Attack",
-    "armor item data",
     "path-independent straight-line cost",
 )
 

@@ -74,7 +74,7 @@ suite makes each closure safe), then new rules content, then measurement.
 | 25 | `2026-10-17-backlog-hardening.md` | Part III backlog items from the Bridge final review, stale test-hygiene minors, suite warning, historical markers | Complete |
 | 26 | `2026-10-19-deviation-closures.md` | Close the documented SRD deviations the vocabulary already supports: cantrip level scaling, cover on spell saves + sacred-flame rider, dropped riders (sunburst, ray_of_sickness, guiding bolt, thunderwave push), Extra Attack at 17, bless d4 on death saves | Complete |
 | 27 | `2026-10-19-conditions-completion.md` | Charmed and exhaustion conditions with mechanical effects; petrified stays deferred unless vocabulary grows | Complete |
-| 28 | `<date>-armor-equipment-data.md` | Armor item data file, AC from armor data, don/doff off real data | Planned |
+| 28 | `2026-10-19-armor-equipment-data.md` | Armor item data file, AC from armor data, don/doff off real data | Complete |
 | 29 | `<date>-reaction-economy.md` | Reaction pool, opportunity attacks, reaction trigger wiring | Planned |
 | 30 | `<date>-spell-vocabulary-growth.md` | Activate deferred spells by bucket (largest vocabulary gaps first) | Planned |
 | 31 | `<date>-evaluation-metrics.md` | CLAUDE.md §65 metric set: legal action rate, invalid tool calls, rule adherence, memory relevance, information leakage, cost/latency per game | Planned |
@@ -99,6 +99,13 @@ level-6 death at application and reapplication escalating the level. The four
 remaining gaps (charmed social advantage and narrative text, exhaustion
 1/3-save/4, level advancement outside play) are recorded as deviations in the
 coverage report; petrified stays deferred.
+
+Row 28 completion note: all six tasks shipped and reviewed clean (commits
+3187ce9..ce8949a; this report commit closes Task 6). `data/rules/dnd5e-srd-5.2/armor.toml`
+is live behind the Ruleset port, AC resolves from armor data with the shield
+slot, and don/doff is data-driven; the armor-data deviation is closed in the
+coverage report and the unarmored-AC deviation is narrowed to the authored
+statblock state.
 
 ## Known documentation gaps (resolve before the corresponding plan)
 

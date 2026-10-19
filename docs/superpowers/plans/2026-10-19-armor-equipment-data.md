@@ -1,6 +1,6 @@
 # Armor Equipment Data Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Close the R7 deviation "the armor item data file is missing": ship `armor.toml` (SRD 5.2 light/medium/heavy + shield), expose armor through the Ruleset port, give shields a slot, and route don/doff through data-driven items.
 
@@ -64,9 +64,9 @@ docs/rules-coverage.md                        # regenerated (T6)
 
 **Interfaces:** Produces `ArmorCategory(StrEnum)` (light/medium/heavy/shield) and `ArmorData(armor_id: str, name: str, category: ArmorCategory, base_ac: int, dex_cap: int | None, weight_lbs: float)` with constructor validation (non-empty id/name, `base_ac >= 1`, `weight_lbs >= 0`, `dex_cap is None or dex_cap >= 0`, `category is SHIELD implies base_ac == 2`). `Item` gains `armor_category: ArmorCategory | None = None`; `_validate_coherence` rules: non-ARMOR items must have it `None`; a SHIELD-category item must have `armor_class == 2`.
 
-- [ ] **Step 1: failing tests** — `test_armor_data_validates_category_and_caps` (bad `base_ac`, negative `dex_cap`, shield `base_ac != 2` raise `ValidationError`); `test_item_armor_category_coherence` (SHIELD item with `armor_class != 2` rejected; non-ARMOR item with a category rejected; `None` default constructs as today).
-- [ ] **Step 2: FAIL** → **Step 3: implement** → **Step 4: PASS** →
-- [ ] **Step 5: full suite + commit** — `feat(domain): armor data model and item armor category`.
+- [x] **Step 1: failing tests** — `test_armor_data_validates_category_and_caps` (bad `base_ac`, negative `dex_cap`, shield `base_ac != 2` raise `ValidationError`); `test_item_armor_category_coherence` (SHIELD item with `armor_class != 2` rejected; non-ARMOR item with a category rejected; `None` default constructs as today).
+- [x] **Step 2: FAIL** → **Step 3: implement** → **Step 4: PASS** →
+- [x] **Step 5: full suite + commit** — `feat(domain): armor data model and item armor category`.
 
 ### Task 2: armor.toml + loader + Ruleset port
 
@@ -74,9 +74,9 @@ docs/rules-coverage.md                        # regenerated (T6)
 
 **Interfaces:** `_armor(directory: Path) -> dict[str, ArmorData]` parsed in `load_ruleset` (after weapons, before statblocks); duplicate-id, unknown-category, non-int/negative fields and shield-base-ac errors are `RulesetError` naming `armor.toml` and the row. `TomlRuleset` gains `_armor`, `armor(armor_id) -> ArmorData` (`UnknownRuleEntry("armor", armor_id)`), and read-only `armors() -> Mapping[str, ArmorData]`. The `Ruleset` protocol gains `armor`; the `_EmptyRuleset` fakes in `tests/domain/test_ruleset_port.py` and `tests/application/test_game_service.py` gain `def armor(self, armor_id): raise UnknownRuleEntry("armor", armor_id)`.
 
-- [ ] **Step 1: failing tests** — `test_armor_toml_defines_the_thirteen_srd_rows` (ids + categories + caps match spec §2, in `test_ruleset_data_files.py`); `test_loader_parses_armor_rows` (golden `plate` = heavy/18/cap 0/65 lbs; `studded_leather` cap `None`); `test_loader_rejects_duplicate_armor_id`, `test_loader_rejects_unknown_armor_category`, `test_loader_rejects_shield_base_ac_other_than_two`; `test_armor_accessor_unknown_id_raises` and `test_armors_accessor_is_read_only` (port tests).
-- [ ] **Step 2: FAIL** → **Step 3: implement** → **Step 4: PASS** →
-- [ ] **Step 5: full suite + commit** — `feat(rules): SRD 5.2 armor data file behind the ruleset port`.
+- [x] **Step 1: failing tests** — `test_armor_toml_defines_the_thirteen_srd_rows` (ids + categories + caps match spec §2, in `test_ruleset_data_files.py`); `test_loader_parses_armor_rows` (golden `plate` = heavy/18/cap 0/65 lbs; `studded_leather` cap `None`); `test_loader_rejects_duplicate_armor_id`, `test_loader_rejects_unknown_armor_category`, `test_loader_rejects_shield_base_ac_other_than_two`; `test_armor_accessor_unknown_id_raises` and `test_armors_accessor_is_read_only` (port tests).
+- [x] **Step 2: FAIL** → **Step 3: implement** → **Step 4: PASS** →
+- [x] **Step 5: full suite + commit** — `feat(rules): SRD 5.2 armor data file behind the ruleset port`.
 
 ### Task 3: shield slot + shield-aware effective_ac
 
@@ -84,9 +84,9 @@ docs/rules-coverage.md                        # regenerated (T6)
 
 **Interfaces:** `Character` gains `equipped_shield: Item | None = None` (keyword default, last field). `effective_ac(character)` per spec §4 (authored AC when unarmored; base + Dex clamp when armored; + `shield.armor_class` when a shield is equipped). `UseItemResolver`: an ARMOR item with `armor_category is ArmorCategory.SHIELD` sets `equipped_shield` (event `ItemUsed(detail="equipped")`); other ARMOR items keep today's `equipped_armor` path. `UnequipArmorResolver`: doffs `equipped_armor` first; else `equipped_shield` if present; else today's `invalid_action` "no armor is equipped".
 
-- [ ] **Step 1: failing tests** — `test_shield_adds_two_over_authored_and_armored_ac` (authored-13 scout + shield = 15; chain-shirt wearer + shield = 17 with DEX 14); `test_shield_don_fills_shield_slot` (use_item on a SHIELD-category item does not touch `equipped_armor`); `test_unequip_doffs_armor_before_shield` (both equipped → armor goes, shield stays; armor empty → shield goes); `test_legacy_armor_item_behaves_unchanged` (`armor_category=None` item equips into `equipped_armor`; `effective_ac` identical to today's formula).
-- [ ] **Step 2: FAIL** → **Step 3: implement** → **Step 4: PASS** →
-- [ ] **Step 5: full suite + commit** — `feat(rules): shield slot and data-driven shield AC`.
+- [x] **Step 1: failing tests** — `test_shield_adds_two_over_authored_and_armored_ac` (authored-13 scout + shield = 15; chain-shirt wearer + shield = 17 with DEX 14); `test_shield_don_fills_shield_slot` (use_item on a SHIELD-category item does not touch `equipped_armor`); `test_unequip_doffs_armor_before_shield` (both equipped → armor goes, shield stays; armor empty → shield goes); `test_legacy_armor_item_behaves_unchanged` (`armor_category=None` item equips into `equipped_armor`; `effective_ac` identical to today's formula).
+- [x] **Step 2: FAIL** → **Step 3: implement** → **Step 4: PASS** →
+- [x] **Step 5: full suite + commit** — `feat(rules): shield slot and data-driven shield AC`.
 
 ### Task 4: data-driven don via the service path
 
@@ -94,9 +94,9 @@ docs/rules-coverage.md                        # regenerated (T6)
 
 **Interfaces:** `GameService.add_item` gains `armor_id: str | None = None` and `name: str | None = None` (the `name` parameter widens; non-armor callers passing a name are unaffected). Armor path: `ruleset.armor(armor_id)` builds the Item (row's name/base_ac/dex_cap/weight, `armor_category` from the row); `category` must be `"armor"` and no `armor_class`/`dex_cap`/`weight_lbs` stats may be supplied (`ValidationError`); unknown id → `UnknownRuleEntry`. Persistence: `_item_document`/character mapping gains `armor_category` and the `equipped_shield` document slot; deserialization defaults both to `None` for legacy documents.
 
-- [ ] **Step 1: failing tests** — `test_add_item_armor_path_builds_from_ruleset_data` (don `chain_shirt` via `armor_id`, then `use_item` equips it; AC 15 for DEX 16); `test_add_item_armor_path_rejects_hand_supplied_stats` (`armor_class=` alongside `armor_id` → `ValidationError`, nothing added, no `ItemGained`); `test_add_item_armor_path_rejects_wrong_category`; `test_add_item_armor_path_unknown_id_raises`; `test_shield_round_trips_through_persistence` (in-memory + postgres mapping; legacy document without the fields loads with `None`).
-- [ ] **Step 2: FAIL** → **Step 3: implement** → **Step 4: PASS** →
-- [ ] **Step 5: full suite + commit** — `feat(application): data-driven armor don through add_item`.
+- [x] **Step 1: failing tests** — `test_add_item_armor_path_builds_from_ruleset_data` (don `chain_shirt` via `armor_id`, then `use_item` equips it; AC 15 for DEX 16); `test_add_item_armor_path_rejects_hand_supplied_stats` (`armor_class=` alongside `armor_id` → `ValidationError`, nothing added, no `ItemGained`); `test_add_item_armor_path_rejects_wrong_category`; `test_add_item_armor_path_unknown_id_raises`; `test_shield_round_trips_through_persistence` (in-memory + postgres mapping; legacy document without the fields loads with `None`).
+- [x] **Step 2: FAIL** → **Step 3: implement** → **Step 4: PASS** →
+- [x] **Step 5: full suite + commit** — `feat(application): data-driven armor don through add_item`.
 
 ### Task 5: conformance reads the shipped data
 
@@ -104,17 +104,17 @@ docs/rules-coverage.md                        # regenerated (T6)
 
 **Interfaces:** `SRD_ARMOR` inline dict is replaced by the loaded ruleset (`_helpers.load_srd_ruleset()`); `_armor(item_id)` builds the Item from `ruleset.armor(item_id)` plus `ItemCategory.ARMOR`; the shield cases (Review Focus 1/3 additions from Task 3) move here as `test_shield_ac_matches_item_data`. Golden assertions keep the SRD-transcribed numbers; only the source of the item stats changes.
 
-- [ ] **Step 1: failing test first** — rewrite `test_armor_ac_caps_match_item_data` to iterate `ruleset.armors()`; it FAILS only if the data/port wiring regresses (it should pass immediately after Tasks 1-4 — if it does not, fix the wiring, not the test).
-- [ ] **Step 2: PASS** → add `test_shield_ac_matches_item_data` (shield +2 over authored and armored AC through a seeded attack) →
-- [ ] **Step 3: full suite incl. conformance + commit** — `test(conformance): inventory armor cases read the shipped armor data`.
+- [x] **Step 1: failing test first** — rewrite `test_armor_ac_caps_match_item_data` to iterate `ruleset.armors()`; it FAILS only if the data/port wiring regresses (it should pass immediately after Tasks 1-4 — if it does not, fix the wiring, not the test).
+- [x] **Step 2: PASS** → add `test_shield_ac_matches_item_data` (shield +2 over authored and armored AC through a seeded attack) →
+- [x] **Step 3: full suite incl. conformance + commit** — `test(conformance): inventory armor cases read the shipped armor data`.
 
 ### Task 6: deviation bookkeeping + coverage regeneration
 
 **Files:** Modify `src/infrastructure/rules/coverage_report.py` (`_DEVIATIONS` ~lines 320-325); regenerate `docs/rules-coverage.md`.
 
-- [ ] **Step 1: edit the deviation text** — delete "the armor item data file is missing ... (R7)"; replace the unarmored line with "unarmored AC is the authored statblock state, not a computed 10 + Dex (R7); armored AC is data-driven from armor.toml (row 28)".
-- [ ] **Step 2: regenerate** `docs/rules-coverage.md` via the report's own entry point; `tests/docs/test_rules_coverage.py` must pass byte-for-byte.
-- [ ] **Step 3: full suite + commit** — `docs(rules): close the armor-data deviation in the coverage report`.
+- [x] **Step 1: edit the deviation text** — delete "the armor item data file is missing ... (R7)"; replace the unarmored line with "unarmored AC is the authored statblock state, not a computed 10 + Dex (R7); armored AC is data-driven from armor.toml (row 28)".
+- [x] **Step 2: regenerate** `docs/rules-coverage.md` via the report's own entry point; `tests/docs/test_rules_coverage.py` must pass byte-for-byte.
+- [x] **Step 3: full suite + commit** — `docs(rules): close the armor-data deviation in the coverage report`.
 
 ## Self-Review Checklist
 

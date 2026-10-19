@@ -315,12 +315,10 @@ _DEVIATIONS: tuple[str, ...] = (
     " the property cases rather than left ambiguous (R9 Task 4);",
     "- petrified is not shipped in the condition registry (R4);",
     "- paralyzed/stunned STR/DEX save auto-fail is unreachable through public entry points (R4);",
-    "- unarmored AC is the authored statblock state, not a computed 10 + Dex (R7);",
+    "- unarmored AC is the authored statblock state, not a computed 10 + Dex"
+    " (R7); armored AC is data-driven from armor.toml (row 28);",
     "- Sneak Attack triggers only on advantage-mode hits, not on the"
     " other-adjacent-enemy rule (R8);",
-    "- the armor item data file is missing: AC comes from authored statblocks"
-    " and the don/doff armor flow works off `weapons.toml`-adjacent data only"
-    " (R7);",
     "- charmed's \"charmer has advantage on social interaction checks with the"
     " target\" is deferred: no check-with-target vocabulary exists (row 27);",
     "- charmed's narrative text (the charmer can't hear the charmed creature's"
