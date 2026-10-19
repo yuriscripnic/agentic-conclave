@@ -941,11 +941,12 @@ class GameService:
         game_id: GameId,
         character_id: CharacterId,
         item_id: str,
-        name: str,
+        name: str | None,
         category: str = "misc",
         quantity: int = 1,
         *,
         weapon: WeaponSpec | None = None,
+        armor_id: str | None = None,
         **stats: object,
     ) -> None:
         """Give a character an item (GM/scene setup path, R7 spec §4).
@@ -955,10 +956,19 @@ class GameService:
         ``stats`` accepts the Item fields ``healing``, ``armor_class``,
         ``dex_cap`` and ``weight_lbs``; ``weapon`` is a ``WeaponSpec``; any
         other key is a ``ValidationError``.
+
+        Armor plan task 4: with ``armor_id`` the item is built from the
+        ruleset's armor data — ``category`` must be ``"armor"``, no
+        ``armor_class``/``dex_cap``/``weight_lbs`` may be hand-supplied, and
+        ``name`` falls back to the data row's name. An unknown id raises
+        ``UnknownRuleEntry`` before any state change.
         """
         game = self._game(game_id)
         character = self._require_character(game, character_id)
-        item = self._build_item(item_id, name, category, quantity, weapon, stats)
+        item = self._build_item(
+            item_id, name, category, quantity, weapon, stats,
+            armor_id=armor_id, ruleset=self._ruleset,
+        )
         if not character.can_carry(item, quantity):
             raise InsufficientResourceError(
                 f"'{name}' does not fit in {character.name}'s carry capacity"
@@ -974,11 +984,13 @@ class GameService:
     @staticmethod
     def _build_item(
         item_id: str,
-        name: str,
+        name: str | None,
         category: str,
         quantity: int,
         weapon: WeaponSpec | None,
         stats: Mapping[str, object],
+        armor_id: str | None = None,
+        ruleset: Ruleset | None = None,
     ) -> Item:
         try:
             item_category = ItemCategory(category)
@@ -987,6 +999,12 @@ class GameService:
         unknown = set(stats) - {"healing", "armor_class", "dex_cap", "weight_lbs"}
         if unknown:
             raise ValidationError(f"unknown item stats: {sorted(unknown)}")
+        if armor_id is not None:
+            return GameService._armor_item(
+                item_id, name, item_category, quantity, armor_id, stats, ruleset
+            )
+        if name is None:
+            raise ValidationError("an item requires a name")
         return Item(
             item_id=item_id,
             name=name,
@@ -997,6 +1015,47 @@ class GameService:
             armor_class=stats.get("armor_class", 0),  # type: ignore[arg-type]
             dex_cap=stats.get("dex_cap"),  # type: ignore[arg-type]
             weapon=None if weapon is None else _weapon_from_spec(weapon),
+        )
+
+    @staticmethod
+    def _armor_item(
+        item_id: str,
+        name: str | None,
+        category: ItemCategory,
+        quantity: int,
+        armor_id: str,
+        stats: Mapping[str, object],
+        ruleset: Ruleset | None,
+    ) -> Item:
+        """Build an armor Item from the ruleset row (armor plan task 4).
+
+        The data row is authoritative: hand-supplied stats are rejected and
+        the name comes from the row unless the caller passes one.
+        """
+        hand_supplied = {"armor_class", "dex_cap", "weight_lbs"} & set(stats)
+        if hand_supplied:
+            raise ValidationError(
+                "armor stats come from the ruleset data;"
+                f" hand-supplied: {sorted(hand_supplied)}"
+            )
+        if category is not ItemCategory.ARMOR:
+            raise ValidationError(
+                f"an armor_id item requires category 'armor', got '{category.value}'"
+            )
+        if ruleset is None:
+            raise InvalidActionError(
+                "no ruleset is loaded; armor cannot be added from data"
+            )
+        row = ruleset.armor(armor_id)
+        return Item(
+            item_id=item_id,
+            name=row.name if name is None else name,
+            quantity=quantity,
+            category=ItemCategory.ARMOR,
+            weight_lbs=row.weight_lbs,
+            armor_class=row.base_ac,
+            dex_cap=row.dex_cap,
+            armor_category=row.category,
         )
 
     @staticmethod

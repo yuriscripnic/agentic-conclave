@@ -1759,3 +1759,136 @@ def test_proposal_from_requires_a_square_for_a_move() -> None:
     command = SubmitActionCommand(game_id=game_id, actor_id=arin_id, action_type="move")
     with pytest.raises(InvalidActionError):
         service._proposal_from(command)
+
+
+# --- Data-driven armor don via add_item (armor plan task 4) -------------------
+
+
+def _armor_service() -> GameService:
+    """A service wired to the real SRD 5.2 ruleset (armor_id needs it)."""
+    from infrastructure.rules.loader import load_ruleset
+
+    event_store = InMemoryEventRepository()
+    return GameService(
+        InMemoryGameRepository(event_store),
+        event_store,
+        ruleset=load_ruleset(DATA_RULES),
+    )
+
+
+def _dex16_fighter_command() -> AddCharacterCommand:
+    import dataclasses
+
+    return dataclasses.replace(_fighter_command(), dexterity=16)
+
+
+def test_add_item_armor_path_builds_from_ruleset_data() -> None:
+    service = _armor_service()
+    game_id = service.create_game(CreateGameCommand(seed=1, campaign_name="Ruins"))
+    arin_id = service.add_character(game_id, _dex16_fighter_command())
+
+    service.add_item(
+        game_id, arin_id, "chain_shirt", None,
+        category="armor", armor_id="chain_shirt",
+    )
+
+    item = service._game(game_id).characters[arin_id].inventory.get_item(
+        "chain_shirt"
+    )
+    assert item is not None
+    assert item.name == "Chain Shirt"
+    assert item.category is ItemCategory.ARMOR
+    assert item.armor_class == 13
+    assert item.dex_cap == 2
+    assert item.weight_lbs == 20.0
+    assert item.armor_category.value == "medium"
+    gained = [
+        e for e in service.get_events(game_id) if e.event_type == "item_gained"
+    ]
+    assert len(gained) == 1
+
+
+def test_add_item_armor_path_dons_and_sets_ac() -> None:
+    # SRD 5.2: chain shirt 13 + DEX, capped at +2 — DEX 16 (+3) gives AC 15.
+    service = _armor_service()
+    game_id = service.create_game(CreateGameCommand(seed=1, campaign_name="Ruins"))
+    arin_id = service.add_character(game_id, _dex16_fighter_command())
+    service.add_character(game_id, _goblin_command())
+    service.add_item(
+        game_id, arin_id, "chain_shirt", None,
+        category="armor", armor_id="chain_shirt",
+    )
+    service.start_combat(game_id)
+
+    # Wait out the goblin's initiative: dodge until the fighter is active.
+    combat = service._combats[game_id]
+    while combat.active_actor() != arin_id:
+        service.submit_action(
+            SubmitActionCommand(
+                game_id=game_id, actor_id=combat.active_actor(),
+                action_type="dodge",
+            )
+        )
+
+    report = service.submit_action(
+        SubmitActionCommand(
+            game_id=game_id, actor_id=arin_id, action_type="use_item",
+            item_id="chain_shirt",
+        )
+    )
+    assert report.accepted
+
+    character = service._game(game_id).characters[arin_id]
+    assert character.equipped_armor is not None
+    assert character.equipped_armor.item_id == "chain_shirt"
+    from domain.rules.defense import effective_ac
+
+    assert effective_ac(character) == 15
+
+
+def test_add_item_armor_path_rejects_hand_supplied_stats() -> None:
+    service = _armor_service()
+    game_id = service.create_game(CreateGameCommand(seed=1, campaign_name="Ruins"))
+    arin_id = service.add_character(game_id, _dex16_fighter_command())
+
+    with pytest.raises(ValidationError):
+        service.add_item(
+            game_id, arin_id, "chain_shirt", None,
+            armor_id="chain_shirt", armor_class=15,
+        )
+
+    inventory = service._game(game_id).characters[arin_id].inventory
+    assert inventory.get_item("chain_shirt") is None
+    assert not [
+        e for e in service.get_events(game_id) if e.event_type == "item_gained"
+    ]
+
+
+def test_add_item_armor_path_rejects_wrong_category() -> None:
+    service = _armor_service()
+    game_id = service.create_game(CreateGameCommand(seed=1, campaign_name="Ruins"))
+    arin_id = service.add_character(game_id, _dex16_fighter_command())
+
+    with pytest.raises(ValidationError):
+        service.add_item(
+            game_id, arin_id, "chain_shirt", None,
+            category="misc", armor_id="chain_shirt",
+        )
+
+
+def test_add_item_armor_path_unknown_id_raises() -> None:
+    service = _armor_service()
+    game_id = service.create_game(CreateGameCommand(seed=1, campaign_name="Ruins"))
+    arin_id = service.add_character(game_id, _dex16_fighter_command())
+
+    with pytest.raises(UnknownRuleEntry):
+        service.add_item(
+            game_id, arin_id, "mithril", None,
+            category="armor", armor_id="mithril",
+        )
+
+
+def test_add_item_requires_a_name_off_the_armor_path() -> None:
+    service, game_id, arin_id, _ = _quiet_game()
+    with pytest.raises(ValidationError):
+        service.add_item(game_id, arin_id, "torch", None)

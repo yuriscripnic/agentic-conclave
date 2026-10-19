@@ -23,6 +23,7 @@ from domain.common.errors import ValidationError
 from domain.common.ids import CampaignId, CharacterId, EventId, GameId, LocationId
 from domain.events.collector import EventEnvelope
 from domain.rules.conditions import ActiveCondition, ConditionType
+from domain.rules.armor import ArmorCategory
 from domain.rules.skills import SkillType
 from domain.world.game import Game, GameStatus
 
@@ -104,6 +105,9 @@ def _item_document(item: Item) -> dict[str, object]:
         "healing": item.healing,
         "armor_class": item.armor_class,
         "dex_cap": item.dex_cap,
+        "armor_category": (
+            None if item.armor_category is None else item.armor_category.value
+        ),
         "weapon": (
             None if item.weapon is None else _weapon_document(item.weapon)
         ),
@@ -161,6 +165,10 @@ def _character_document(character: Character) -> dict[str, object]:
         "equipped_armor": (
             None if character.equipped_armor is None
             else _item_document(character.equipped_armor)
+        ),
+        "equipped_shield": (
+            None if character.equipped_shield is None
+            else _item_document(character.equipped_shield)
         ),
     }
 
@@ -272,6 +280,20 @@ def _item_from(
         ) from error
     dex_cap_value = document.get("dex_cap")
     weapon_value = document.get("weapon")
+    armor_category_value = document.get("armor_category")
+    # armor_category: legacy documents (pre-armor-plan) hold none.
+    if armor_category_value is None:
+        armor_category = None
+    else:
+        try:
+            armor_category = ArmorCategory(
+                _as_str(armor_category_value, f"{label}.armor_category")
+            )
+        except ValueError as error:
+            raise ValidationError(
+                "corrupt persisted state: unknown armor category"
+                f" '{armor_category_value}'"
+            ) from error
     return Item(
         item_id=resolved_id,
         name=_as_str(_require(document, "name"), f"{label}.name"),
@@ -290,6 +312,7 @@ def _item_from(
             None if weapon_value is None
             else _weapon_from(_require_dict(weapon_value, f"{label}.weapon"))
         ),
+        armor_category=armor_category,
     )
 
 
@@ -468,6 +491,8 @@ def _character_from(document: Mapping[str, object]) -> Character:
     ]
     weapon_value = _require(document, "equipped_weapon")
     armor_value = document.get("equipped_armor")
+    # equipped_shield: legacy documents (pre-armor-plan) hold no shield slot.
+    shield_value = document.get("equipped_shield")
     dead_value = document.get("dead", False)
     if not isinstance(dead_value, bool):
         raise ValidationError("corrupt persisted state: character.dead must be a bool")
@@ -515,6 +540,13 @@ def _character_from(document: Mapping[str, object]) -> Character:
             else _item_from(
                 _require_dict(armor_value, "character.equipped_armor"),
                 "character.equipped_armor",
+            )
+        ),
+        equipped_shield=(
+            None if shield_value is None
+            else _item_from(
+                _require_dict(shield_value, "character.equipped_shield"),
+                "character.equipped_shield",
             )
         ),
     )

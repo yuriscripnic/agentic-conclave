@@ -95,3 +95,29 @@ def test_roundtrip_preserves_placements() -> None:
 
     assert loaded is not None
     assert loaded.placements == game.placements
+
+
+def test_equipped_shield_survives_save_and_get() -> None:
+    from domain.character.inventory import Item, ItemCategory
+    from domain.rules.armor import ArmorCategory
+
+    event_store = InMemoryEventRepository()
+    repository = InMemoryGameRepository(event_store)
+    game = _game()
+    member = _member("Arin")
+    game.add_party_member(member)
+    shield = Item(
+        item_id="shield",
+        name="Shield",
+        quantity=1,
+        category=ItemCategory.ARMOR,
+        armor_class=2,
+        armor_category=ArmorCategory.SHIELD,
+    )
+    member.inventory.items["shield"] = shield
+    member.equipped_shield = shield
+
+    repository.save(game, EventCollector(game_id=game.game_id).drain())
+    loaded = repository.get(game.game_id)
+
+    assert loaded.characters[member.id].equipped_shield == shield

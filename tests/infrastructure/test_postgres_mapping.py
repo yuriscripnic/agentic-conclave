@@ -10,6 +10,7 @@ from domain.character.character import Character, CharacterClass, CharacterType
 from domain.character.inventory import Inventory, Item, ItemCategory
 from domain.character.vitals import HitPoints
 from domain.character.weapon import Weapon
+from domain.rules.armor import ArmorCategory
 from domain.common.errors import ValidationError
 from domain.common.ids import CampaignId, CharacterId, EventId, GameId, LocationId
 from domain.events.collector import EventEnvelope
@@ -373,6 +374,7 @@ def test_armor_item_and_equipped_armor_roundtrip() -> None:
         "armor_class": 13,
         "dex_cap": 2,
         "weapon": None,
+        "armor_category": None,
     }
     assert document["inventory"]["items"]["chain-shirt"] == (
         document["equipped_armor"]
@@ -562,3 +564,62 @@ def test_corrupt_spellcasting_values_raise_corrupt_state() -> None:
     bad_targets["state"]["characters"][0]["concentration_targets"] = [7]
     with pytest.raises(ValidationError, match="corrupt persisted state"):
         game_from_row(bad_targets)
+
+
+# --- armor round-trip (armor plan task 4) -------------------------------------
+
+
+def test_shield_and_armor_category_round_trip() -> None:
+    game = _full_game()
+    hero = game.characters[game.party_ids[0]]
+    shield = Item(
+        item_id="shield",
+        name="Shield",
+        quantity=1,
+        category=ItemCategory.ARMOR,
+        armor_class=2,
+        armor_category=ArmorCategory.SHIELD,
+    )
+    hero.inventory.items["shield"] = shield
+    hero.equipped_shield = shield
+    armor = Item(
+        item_id="chain_shirt",
+        name="Chain Shirt",
+        quantity=1,
+        category=ItemCategory.ARMOR,
+        weight_lbs=20.0,
+        armor_class=13,
+        dex_cap=2,
+        armor_category=ArmorCategory.MEDIUM,
+    )
+    hero.inventory.items["chain_shirt"] = armor
+
+    rebuilt = game_from_row(game_to_row(game))
+    clone = rebuilt.characters[hero.id]
+
+    assert clone.equipped_shield == shield
+    assert clone.inventory.items["shield"] == shield
+    assert clone.inventory.items["chain_shirt"] == armor
+
+
+def test_legacy_documents_load_without_armor_fields() -> None:
+    game = _full_game()
+    row = game_to_row(game)
+    characters = row["state"]["characters"]
+    assert isinstance(characters, list)
+    for entry in characters:
+        assert isinstance(entry, dict)
+        entry.pop("equipped_shield")
+        inventory = entry["inventory"]
+        assert isinstance(inventory, dict)
+        for item in inventory["items"].values():
+            assert isinstance(item, dict)
+            item.pop("armor_category")
+
+    rebuilt = game_from_row(row)
+    for character in rebuilt.characters.values():
+        assert character.equipped_shield is None
+        assert all(
+            item.armor_category is None
+            for item in character.inventory.items.values()
+        )
