@@ -92,8 +92,10 @@ def test_report_conditions_compare_against_srd_list() -> None:
     report = build_coverage_report(_ruleset())
     for condition in SRD_CONDITIONS:
         assert condition in report, condition
-    # The three SRD conditions not shipped are named as gaps.
-    for gap in ("charmed", "exhaustion", "petrified"):
+    # The one SRD condition not shipped is named as a gap. `charmed` and
+    # `exhaustion` are implemented (the latter as the `exhausted` track), so
+    # they no longer count as gaps.
+    for gap in ("petrified",):
         assert gap in report, gap
 
 

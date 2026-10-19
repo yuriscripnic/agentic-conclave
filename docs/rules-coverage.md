@@ -38,10 +38,11 @@ Implemented: 14 of the 15 SRD 5.2 conditions (SRD 5.2, Appendix A).
 
 Implemented: blinded, charmed, deafened, exhausted, frightened, grappled, incapacitated, invisible, paralyzed, poisoned, prone, restrained, stunned, unconscious.
 
-Not implemented: exhaustion, petrified.
-`petrified` is a documented deviation (see below). `exhaustion` is
-implemented as a level-keyed track (EXHAUSTION_EFFECTS), so its row
-lives outside the single-row table counted above.
+Not implemented: petrified.
+`petrified` is a documented deviation (see below). `charmed` gates
+attacks and spell attacks at the charmer; `exhaustion` is implemented
+as a level-keyed track (EXHAUSTION_EFFECTS) resolving at its SRD 5.2
+points, so its row lives outside the single-row table counted above.
 
 ## Skills
 
@@ -82,9 +83,7 @@ Deferred spells by first deferred reason:
 
 ## Documented deviations
 
-SRD 5.2 deviations the R1-R9 programmes deliberately shipped, pinned by
-the conformance suite (R10 spec §3). The report documents them rather
-than hides them:
+SRD 5.2 deviations the R1-R9 programmes and the Part IV closure plans deliberately shipped, pinned by the conformance suite (R10 spec §3). The report documents them rather than hides them:
 
 - "creatures of your choice" AoE targeting resolves to everyone-but-caster, with per-creature independent damage rolls (R9 Task 6);
 - thunderwave's cube anchors east by default (R9 Task 4);
@@ -95,4 +94,8 @@ than hides them:
 - paralyzed/stunned STR/DEX save auto-fail is unreachable through public entry points (R4);
 - unarmored AC is the authored statblock state, not a computed 10 + Dex (R7);
 - Sneak Attack triggers only on advantage-mode hits, not on the other-adjacent-enemy rule (R8);
-- the armor item data file is missing: AC comes from authored statblocks and the don/doff armor flow works off `weapons.toml`-adjacent data only (R7).
+- the armor item data file is missing: AC comes from authored statblocks and the don/doff armor flow works off `weapons.toml`-adjacent data only (R7);
+- charmed's "charmer has advantage on social interaction checks with the target" is deferred: no check-with-target vocabulary exists (row 27);
+- charmed's narrative text (the charmer can't hear the charmed creature's telepathy and the like) has no mechanical substrate and is not modeled (row 27);
+- exhaustion levels 1 and 3's saving-throw half and level 4's hit-point maximum halved are deferred: no partial-speed, save-mode, or hp-max vocabulary exists (row 27);
+- level-6 death at application is the only exhaustion transition shipped; no forced-march or food-and-water rule advances levels in play (row 27).
