@@ -944,6 +944,73 @@ def test_thunderwave_hits_all_creatures_in_cube(ruleset):
         assert payload["amount"] == mirror.roll(2, 8).total
 
 
+def test_push_stops_at_a_wall_or_occupant(ruleset):
+    """Thunderwave push (deviation-closures C3d) — the pinned blocked-push
+    ruling: the ray is walked square by square and stops at the FIRST
+    blocked square, so the creature lands on the last open square along the
+    ray; when the very first square out is blocked the creature does not
+    move at all."""
+    # A wall on the first square out: no push.
+    seed = _seed_where_after_init(4, [5])  # goblin 0 fails the con save
+    board = Board(width=10, height=10, walls=frozenset({Square(4, 2)}))
+    spawns = Spawns(
+        party=(Square(2, 2),),
+        enemies=(Square(3, 2), Square(9, 8), Square(9, 9)),
+    )
+    engine, combat, collector, game, wizard, goblins = _aoe_setup(
+        ruleset, seed, board, spawns, goblin_hp=60
+    )
+    proposal = SpellCastProposal(
+        actor_id=wizard.id, spell_id="thunderwave", slot_level=1
+    )
+    assert engine.resolve(game, combat, proposal, collector).valid
+    assert combat.positions[goblins[0].id] == Square(3, 2)
+    assert _payloads(collector, "moved") == []
+
+    # An occupant on the first square out: no push for the blocked creature,
+    # while the occupant itself (also in the cube) is pushed 10 ft onward.
+    collector.drain()
+    seed = _seed_where_after_init(4, [5, 5])  # both in-cube goblins fail
+    board = Board(width=10, height=10)
+    spawns = Spawns(
+        party=(Square(2, 2),),
+        enemies=(Square(3, 2), Square(4, 2), Square(9, 9)),
+    )
+    engine, combat, collector, game, wizard, goblins = _aoe_setup(
+        ruleset, seed, board, spawns, goblin_hp=60
+    )
+    proposal = SpellCastProposal(
+        actor_id=wizard.id, spell_id="thunderwave", slot_level=1
+    )
+    assert engine.resolve(game, combat, proposal, collector).valid
+    assert combat.positions[goblins[0].id] == Square(3, 2)
+    assert combat.positions[goblins[1].id] == Square(6, 2)
+    moved = _payloads(collector, "moved")
+    assert len(moved) == 1
+    assert moved[0]["character_id"] == str(goblins[1].id)
+    assert moved[0]["feet"] == 10
+
+    # A wall two squares out: the push lands on the last open square.
+    collector.drain()
+    seed = _seed_where_after_init(4, [5])
+    board = Board(width=10, height=10, walls=frozenset({Square(5, 2)}))
+    spawns = Spawns(
+        party=(Square(2, 2),),
+        enemies=(Square(3, 2), Square(9, 8), Square(9, 9)),
+    )
+    engine, combat, collector, game, wizard, goblins = _aoe_setup(
+        ruleset, seed, board, spawns, goblin_hp=60
+    )
+    proposal = SpellCastProposal(
+        actor_id=wizard.id, spell_id="thunderwave", slot_level=1
+    )
+    assert engine.resolve(game, combat, proposal, collector).valid
+    assert combat.positions[goblins[0].id] == Square(4, 2)
+    moved = _payloads(collector, "moved")
+    assert len(moved) == 1
+    assert moved[0]["feet"] == 5
+
+
 def test_fireball_upcast_adds_a_die(ruleset):
     seed = _seed_where_after_init(4, [5])  # the goblin fails the dex save
     board = Board(width=10, height=10)

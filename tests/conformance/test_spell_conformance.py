@@ -734,21 +734,21 @@ def test_sacred_flame_bypasses_cover() -> None:
     assert save.payload["success"] is False
 
 
-def test_thunderwave_push_is_unimplemented() -> None:
-    """Deviation (R9 Task 6, also pinned in the actions module): thunderwave
-    deals its damage but never pushes — a failed save leaves every creature
-    standing where it was."""
+def test_thunderwave_pushes_on_a_failed_save() -> None:
+    """SRD 5.2 thunderwave (deviation-closures C3d): on a failed save the
+    creature is pushed 10 feet directly away from the spell's origin — the
+    move is the spell's effect (a `Moved` event, no movement or action
+    cost); a made save leaves the creature standing where it was."""
     wizard = _wizard(level=1)
     wizard.prepare_spells(["fire_bolt"], ["thunderwave"])
     goblin = _goblin(hp=60)
-    # A dex +2 goblin fails DC 13 on a natural < 11 — a 50% hit rate, so the
-    # 200_000-candidate hunt always lands.
+    # The goblin's constitution save (+0) fails DC 13 on a natural < 13.
     seed = 0
     for candidate in range(200_000):
         roller = DiceRoller(seed=candidate)
         for _ in range(2):
             roller.roll_d20()
-        if roller.roll_d20().natural + 2 < 13:  # dex +2 fails DC 13
+        if roller.roll_d20().natural < 13:  # con +0 fails DC 13
             seed = candidate
             break
     else:
@@ -756,13 +756,38 @@ def test_thunderwave_push_is_unimplemented() -> None:
     game, engine, combat, collector = _scene(
         seed, wizard, goblin, first=wizard, ruleset=load_srd_ruleset()
     )
-    positions_before = dict(combat.positions)
     proposal = SpellCastProposal(actor_id=wizard.id, spell_id="thunderwave", slot_level=1)
     assert engine.resolve(game, combat, proposal, collector).valid
     assert any(
         e.event_type == "damage_applied" for e in collector.events
     )  # the failed save dealt damage
+    # Pushed 10 ft due east, away from the origin (the caster's square).
+    assert combat.positions[goblin.id] == Square(3, 0)
+    moved = [e for e in collector.events if e.event_type == "moved"]
+    assert len(moved) == 1
+    assert moved[0].payload["character_id"] == str(goblin.id)
+    assert moved[0].payload["to_square"] == {"x": 3, "y": 0}
+    assert moved[0].payload["feet"] == 10
+
+    # A made save moves nobody.
+    seed = 0
+    for candidate in range(200_000):
+        roller = DiceRoller(seed=candidate)
+        for _ in range(2):
+            roller.roll_d20()
+        if roller.roll_d20().natural >= 13:  # con +0 makes DC 13
+            seed = candidate
+            break
+    else:
+        pytest.fail("no seed with a made thunderwave save")
+    game, engine, combat, collector = _scene(
+        seed, wizard, goblin, first=wizard, ruleset=load_srd_ruleset()
+    )
+    positions_before = dict(combat.positions)
+    proposal = SpellCastProposal(actor_id=wizard.id, spell_id="thunderwave", slot_level=1)
+    assert engine.resolve(game, combat, proposal, collector).valid
     assert combat.positions == positions_before  # nobody moved
+    assert not [e for e in collector.events if e.event_type == "moved"]
 
 
 def test_magic_missile_is_one_roll_not_per_dart() -> None:

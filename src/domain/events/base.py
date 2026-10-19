@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, is_dataclass
 from enum import Enum
 from typing import Protocol
 
@@ -23,6 +23,10 @@ def _jsonable(value: object) -> object:
         return value.value
     if isinstance(value, (tuple, list)):
         return [_jsonable(item) for item in value]
+    if is_dataclass(value) and not isinstance(value, type):
+        # Nested value objects (e.g. a Moved event's Square) serialize by
+        # their fields, so event payloads stay JSON-serializable.
+        return {key: _jsonable(item) for key, item in vars(value).items()}
     return value
 
 

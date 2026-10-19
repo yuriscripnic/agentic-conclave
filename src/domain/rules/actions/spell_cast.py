@@ -49,6 +49,7 @@ from domain.events.events import (
     ActionRejected,
     AttackResolved,
     ConcentrationStarted,
+    Moved,
     SlotSpent,
     SpellCast,
     SpellEffectApplied,
@@ -102,6 +103,18 @@ _SAVE_ABILITY: dict[str, AbilityType] = {
     "wis": AbilityType.WISDOM,
     "cha": AbilityType.CHARISMA,
 }
+
+#: Deviation-closures C3d: spells whose failed saves push the creature
+#: directly away from the spell's origin, in feet (SRD 5.2 thunderwave).
+_PUSH_FEET: dict[str, int] = {"thunderwave": 10}
+
+
+def _square_occupant(combat: Combat, square: Square) -> CharacterId | None:
+    """The character standing on ``square``, if any."""
+    for character_id, own in combat.positions.items():
+        if own == square:
+            return character_id
+    return None
 
 #: The effects this resolver dispatches that name a target on the proposal.
 #: The 9b ``save_condition`` effect joined the 9a damage effects; 9c's
@@ -776,6 +789,72 @@ class SpellCastResolver:
         # after the damage; a made save lands nothing.
         if not check.success and spell.condition:
             self._apply_condition_rider(game, combat, collector, actor, target, spell)
+        # Deviation-closures C3d: thunderwave pushes a failed saver 10 feet
+        # directly away from the spell's origin — the spell's effect, not
+        # the creature's move (no movement or action cost). A creature
+        # dropped to 0 hp by the damage is not pushed (dying creatures do
+        # not move).
+        if (
+            not check.success
+            and spell.spell_id in _PUSH_FEET
+            and not target.is_defeated()
+        ):
+            self._push(
+                game,
+                combat,
+                collector,
+                target.id,
+                self._origin_square(game, combat, spell, proposal),
+                self._diagonal_rule,
+            )
+
+    def _push(
+        self,
+        game: Game,
+        combat: Combat,
+        collector: EventCollector,
+        creature_id: CharacterId,
+        origin: Square,
+        diagonal_rule: str,
+    ) -> None:
+        """Push a failed saver directly away from the origin (C3d).
+
+        Walk the straight squares from the creature's square directly away
+        from the origin, up to 10 ft under the ruleset's diagonal rule, and
+        land on the last open square before the first blocked one (out of
+        bounds, wall, or occupied); a blocked first square means no push at
+        all — the deterministic ruling for a case SRD 5.2 leaves to the
+        table. The move is recorded as ``Moved`` and updates
+        ``combat.positions`` directly: it costs no movement and no action.
+        """
+        board = combat.board
+        start = combat.positions[creature_id]
+        step = Square(
+            x=(start.x > origin.x) - (start.x < origin.x),
+            y=(start.y > origin.y) - (start.y < origin.y),
+        )
+        if board is None or step == Square(x=0, y=0):
+            return  # no map, or the creature stands on the origin itself
+        destination = start
+        feet = 0
+        for count in (1, 2):  # 10 ft = two 5-ft squares along the ray
+            candidate = Square(x=start.x + step.x * count, y=start.y + step.y * count)
+            if (
+                not board.in_bounds(candidate)
+                or board.is_wall(candidate)
+                or _square_occupant(combat, candidate) is not None
+            ):
+                break
+            candidate_feet = distance_ft(start, candidate, diagonal_rule=diagonal_rule)
+            if candidate_feet > 10:
+                break
+            destination, feet = candidate, candidate_feet
+        if destination == start:
+            return
+        combat.positions[creature_id] = destination
+        collector.record(
+            Moved(character_id=creature_id, to_square=destination, feet=feet)
+        )
 
     def _apply_condition_rider(
         self, game, combat, collector, actor, target, spell: SpellData
