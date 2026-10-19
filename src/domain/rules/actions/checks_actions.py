@@ -18,10 +18,10 @@ from domain.rules.actions.base import ActionType, GenericActionProposal, Validat
 from domain.rules.actions.protocol import validate_turn
 from domain.rules.checks import CheckResolver
 from domain.rules.conditions import (
-    EFFECTS,
     ConditionType,
     combine_modes,
     effects_for,
+    row_for,
 )
 from domain.rules.conditions_sight import fear_source_in_sight
 from domain.rules.dice import DiceRoller, RollMode
@@ -65,7 +65,7 @@ class _CheckResolverBase:
         """
         mode = RollMode.NORMAL
         for condition in actor.conditions:
-            candidate = EFFECTS[condition.type].your_ability_checks
+            candidate = row_for(condition).your_ability_checks
             if (
                 condition.type is ConditionType.FRIGHTENED
                 and not fear_source_in_sight(

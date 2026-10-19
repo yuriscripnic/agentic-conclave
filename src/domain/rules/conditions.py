@@ -190,6 +190,13 @@ def combine(rows: list[ConditionEffects]) -> ConditionEffects:
     )
 
 
+def row_for(condition: ActiveCondition) -> ConditionEffects:
+    """The condition's effects row: exhaustion is keyed by its track level."""
+    if condition.type is ConditionType.EXHAUSTED:
+        return EXHAUSTION_EFFECTS[condition.exhaustion_level or 1]
+    return EFFECTS[condition.type]
+
+
 def has(character: _Conditioned, condition_type: ConditionType) -> bool:
     """True if the character has the given condition active."""
     return any(c.type is condition_type for c in character.conditions)
@@ -209,8 +216,5 @@ def effects_for(character: _Conditioned) -> ConditionEffects:
     """Combined effects of all conditions the character has."""
     rows: list[ConditionEffects] = []
     for c in character.conditions:
-        if c.type is ConditionType.EXHAUSTED:
-            rows.append(EXHAUSTION_EFFECTS[c.exhaustion_level or 1])
-        else:
-            rows.append(EFFECTS[c.type])
+        rows.append(row_for(c))
     return combine(rows)

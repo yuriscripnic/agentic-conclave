@@ -730,6 +730,124 @@ def test_charmed_without_a_source_gates_nothing() -> None:
     assert _last(collector, "attack_resolved").payload["roll"] == 15
 
 
+# --- exhausted ------------------------------------------------------------------
+
+
+def test_exhaustion_level_two_disadvantages_ability_checks() -> None:
+    """SRD 5.2, ch. 9 Exhaustion (level 2): "Speed reduced by 10 feet...
+    disadvantage on ability checks." The exhausted fighter's Wisdom check
+    keeps the LOWER of [4, 15]."""
+    fighter = _fighter()
+    goblin = _goblin()
+    # init x2 (unpinned), then the exhausted check pair.
+    seed = _seed_after(2, [4, 15])
+    game, engine, combat, collector = _scene(seed, fighter, goblin, first=fighter)
+    _apply(
+        engine, game, combat, collector, fighter,
+        ActiveCondition(type=ConditionType.EXHAUSTED, exhaustion_level=2),
+    )
+
+    engine.advance_turn(game, combat, collector)  # the goblin's turn
+    engine.advance_turn(game, combat, collector)  # the fighter's next turn
+    check = GenericActionProposal(
+        actor_id=fighter.id,
+        action_type=ActionType.ABILITY_CHECK,
+        ability=AbilityType.WISDOM,
+        dc=10,
+    )
+    assert engine.resolve(game, combat, check, collector).valid
+    resolved = _last(collector, "ability_check_resolved")
+    assert resolved.payload["roll"] == 4  # min(4, 15)
+    assert resolved.payload["total"] == 5  # Wisdom +1
+    assert resolved.payload["success"] is False
+
+
+def test_exhaustion_level_three_disadvantages_attacks() -> None:
+    """SRD 5.2, ch. 9 Exhaustion (level 3): "Speed halved... disadvantage on
+    attack rolls and ability checks." The exhausted fighter's attack keeps
+    the LOWER of [20, 3]."""
+    fighter = _fighter()
+    goblin = _goblin()
+    # init x2 (unpinned), then the exhausted attack pair. The attack MISSES
+    # (3 + 5 < AC 13): no damage roll shifts the stream.
+    seed = _seed_after(2, [20, 3])
+    game, engine, combat, collector = _scene(seed, fighter, goblin, first=fighter)
+    _apply(
+        engine, game, combat, collector, fighter,
+        ActiveCondition(type=ConditionType.EXHAUSTED, exhaustion_level=3),
+    )
+
+    assert engine.resolve(
+        game, combat, AttackProposal(actor_id=fighter.id, target_id=goblin.id), collector
+    ).valid
+    assert _last(collector, "attack_resolved").payload["roll"] == 3  # min(20, 3)
+
+
+def test_exhaustion_level_five_zeroes_speed() -> None:
+    """SRD 5.2, ch. 9 Exhaustion (level 5): "Speed reduced to 0." The
+    turn-start economy rebuild zeroes the exhausted fighter's speed."""
+    fighter = _fighter()
+    goblin = _goblin()
+    seed = _seed_with_rolls([15, 3])
+    game, engine, combat, collector = _scene(seed, fighter, goblin, first=fighter)
+    _apply(
+        engine, game, combat, collector, fighter,
+        ActiveCondition(type=ConditionType.EXHAUSTED, exhaustion_level=5),
+    )
+
+    engine.advance_turn(game, combat, collector)  # the goblin's turn
+    engine.advance_turn(game, combat, collector)  # the fighter's next turn
+    assert combat.economy.movement_budget_ft == 0
+
+
+def test_exhaustion_level_six_kills_at_application() -> None:
+    """SRD 5.2, ch. 9 Exhaustion (level 6): "Death." Level 6 is an
+    application-time death through the ONE shared confirm_death path: the
+    CharacterDefeated is recorded, XP is paid to the opposing side, and no
+    EXHAUSTED condition is stored on the corpse."""
+    fighter = _fighter()
+    goblin = _goblin()
+    goblin.xp_value = 25
+    seed = _seed_with_rolls([15, 3])
+    game, engine, combat, collector = _scene(seed, fighter, goblin, first=fighter)
+
+    result = engine.apply_condition(
+        game, combat, collector, goblin.id,
+        ActiveCondition(type=ConditionType.EXHAUSTED, exhaustion_level=6),
+    )
+    assert result.valid
+    defeated = _last(collector, "character_defeated")
+    assert defeated.payload["character_id"] == str(goblin.id)
+    awarded = _last(collector, "xp_awarded")
+    assert awarded.payload["character_id"] == str(fighter.id)
+    assert awarded.payload["amount"] == 25
+    assert awarded.payload["source_id"] == str(goblin.id)
+    assert goblin.is_marked_dead()
+    assert not goblin.has_condition(ConditionType.EXHAUSTED)
+    assert goblin.id not in combat.dying
+    assert "condition_applied" not in _types(collector)
+
+
+def test_exhaustion_application_requires_a_level_in_range() -> None:
+    """An EXHAUSTED condition carries its SRD 5.2 track level (1-6): an
+    application without a level, or outside the track, is rejected before
+    anything is stored or recorded."""
+    fighter = _fighter()
+    goblin = _goblin()
+    seed = _seed_with_rolls([15, 3])
+    game, engine, combat, collector = _scene(seed, fighter, goblin, first=fighter)
+    for level in (None, 0, 7):
+        result = engine.apply_condition(
+            game, combat, collector, fighter.id,
+            ActiveCondition(type=ConditionType.EXHAUSTED, exhaustion_level=level),
+        )
+        assert result.valid is False
+        assert result.error_code == "invalid_action"
+        assert result.reason == "exhaustion requires a level in 1..6"
+    assert not fighter.has_condition(ConditionType.EXHAUSTED)
+    assert "condition_applied" not in _types(collector)
+
+
 # --- R4 recovery machinery: repeat saves and duration expiry --------------------
 
 

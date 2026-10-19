@@ -10,12 +10,18 @@ cannot reach the engine object that registered it.
 from __future__ import annotations
 
 from domain.combat.concentration import break_concentration
+from domain.combat.death import confirm_death
 from domain.combat.state import Combat, CombatStatus
 from domain.common.ids import CharacterId
 from domain.events.collector import EventCollector
 from domain.events.events import ConditionApplied
 from domain.rules.actions.base import ValidationResult
-from domain.rules.conditions import EFFECTS, ActiveCondition
+from domain.rules.conditions import (
+    EFFECTS,
+    EXHAUSTION_EFFECTS,
+    ActiveCondition,
+    ConditionType,
+)
 from domain.world.game import Game
 
 
@@ -36,6 +42,23 @@ def apply_condition(
     target = game.characters.get(target_id)
     if target is None or target.is_defeated():
         return ValidationResult.reject("invalid target", "invalid_target")
+    # Exhaustion carries its SRD 5.2 track level (1-6); anything else is not
+    # a well-formed exhaustion application.
+    if condition.type is ConditionType.EXHAUSTED:
+        level = condition.exhaustion_level
+        if level is None or not 1 <= level <= 6:
+            return ValidationResult.reject(
+                "exhaustion requires a level in 1..6", "invalid_action"
+            )
+        # Level 6 is death at the moment of application: the ONE shared
+        # confirm_death path (R5) marks the character dead and pays XP, and
+        # no EXHAUSTED condition is stored on the corpse.
+        if level == 6:
+            confirm_death(game, combat, collector, target_id)
+            return ValidationResult.ok()
+        blocks_actions = EXHAUSTION_EFFECTS[level].blocks_actions
+    else:
+        blocks_actions = EFFECTS[condition.type].blocks_actions
     if not target.has_condition(condition.type):
         target.add_condition(condition)
         collector.record(
@@ -52,6 +75,6 @@ def apply_condition(
         # An action-blocking condition (incapacitated, paralyzed, stunned,
         # unconscious) incapacitates the target: a concentrating caster
         # loses concentration (R9). Holding nothing records nothing.
-        if EFFECTS[condition.type].blocks_actions:
+        if blocks_actions:
             break_concentration(target, collector, "incapacitated")
     return ValidationResult.ok()

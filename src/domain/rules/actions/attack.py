@@ -20,11 +20,11 @@ from domain.rules.actions.base import (
 from domain.rules.actions.protocol import validate_turn
 from domain.rules.checks import CheckResolver
 from domain.rules.conditions import (
-    EFFECTS,
     ConditionType,
     combine_modes,
     effects_for,
     find,
+    row_for,
 )
 from domain.rules.conditions_sight import fear_source_in_sight
 from domain.rules.defense import effective_ac
@@ -115,7 +115,7 @@ class AttackResolver:
         """The attacker's conditions' effect on their own attack rolls."""
         mode = RollMode.NORMAL
         for condition in actor.conditions:
-            row = EFFECTS[condition.type]
+            row = row_for(condition)
             candidate = row.your_attack_rolls
             if (
                 condition.type is ConditionType.FRIGHTENED
@@ -151,7 +151,7 @@ class AttackResolver:
             )
         mode = RollMode.NORMAL
         for condition in target.conditions:
-            row = EFFECTS[condition.type]
+            row = row_for(condition)
             if adjacent and row.attacks_within_5ft_advantage:
                 mode = combine_modes(mode, RollMode.ADVANTAGE)
             else:
