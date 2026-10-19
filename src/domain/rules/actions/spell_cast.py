@@ -68,6 +68,7 @@ from domain.rules.conditions import (
     ActiveCondition,
     ConditionType,
     combine_modes,
+    find,
 )
 from domain.rules.conditions_sight import fear_source_in_sight
 from domain.rules.defense import effective_ac
@@ -1012,6 +1013,13 @@ class SpellCastResolver:
         if game.side_of(target.id) == game.side_of(proposal.actor_id):
             return ValidationResult.reject(
                 "cannot target a member of your own side", "invalid_target"
+            )
+        # Charmed (R4): the charmed creature cannot target its charmer with
+        # a harmful spell either (SRD 5.2). No source, no gate.
+        charmed = find(game.characters[proposal.actor_id], ConditionType.CHARMED)
+        if charmed is not None and charmed.source_id == proposal.target_id:
+            return ValidationResult.reject(
+                "you are charmed by the target", "invalid_target"
             )
         if proposal.target_id in combat.hidden:
             return ValidationResult.reject("target is hidden", "invalid_target")

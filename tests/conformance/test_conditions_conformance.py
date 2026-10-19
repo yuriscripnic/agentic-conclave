@@ -20,6 +20,9 @@ from conformance._helpers import (
     last as _last,
 )
 from conformance._helpers import (
+    load_srd_ruleset,
+)
+from conformance._helpers import (
     scene as _scene,
 )
 from conformance._helpers import (
@@ -32,13 +35,14 @@ from conformance._helpers import (
     types as _types,
 )
 from domain.character.abilities import AbilityType
-from domain.character.character import Character
+from domain.character.character import Character, CharacterType
 from domain.character.weapon import Weapon
 from domain.combat.damage import apply_damage_and_drop
 from domain.rules.actions import (
     ActionType,
     AttackProposal,
     GenericActionProposal,
+    SpellCastProposal,
 )
 from domain.rules.conditions import EFFECTS, ActiveCondition, ConditionType
 from domain.rules.dice import DiceRoller
@@ -574,6 +578,156 @@ def test_unconscious_dropped_adjacent_attack_auto_crits_and_cannot_act() -> None
     # cannot take actions either way.
     assert result.error_code == "not_your_turn"
     assert result.reason == "actor cannot act"
+
+
+# --- charmed --------------------------------------------------------------------
+
+
+def _wizard() -> Character:
+    """A level-1 wizard: INT 16, AC 12, 6 hp (the spell-conformance caster)."""
+    from domain.character.abilities import AbilityScores as _AS
+    from domain.character.character import CharacterClass as _CC
+    from domain.character.vitals import HitPoints as _HP
+    from domain.common.ids import CharacterId as _CID
+
+    return Character(
+        id=_CID.generate(),
+        name="Wren",
+        character_type=CharacterType.PLAYER_CHARACTER,
+        character_class=_CC.WIZARD,
+        level=1,
+        ability_scores=_AS(
+            strength=8, dexterity=13, constitution=12,
+            intelligence=16, wisdom=10, charisma=10,
+        ),
+        armor_class=12,
+        speed_ft=30,
+        hit_points=_HP(current=6, maximum=6),
+    )
+
+
+def test_charmed_cannot_attack_the_charmer() -> None:
+    """SRD 5.2, ch. 9 Charmed: "can't attack the charmer"; the charmed
+    fighter's attack on the charmer is rejected before any roll — the
+    seeded d20 is untouched and lands on the next legal attack instead."""
+    fighter = _fighter()
+    charmer = _goblin()
+    other = _goblin()
+    other.name = "Goblin B"
+    # init x3 (unpinned); the rejected attempt consumes nothing, so the
+    # legal attack against the second goblin rolls the pinned natural 20.
+    seed = _seed_after(3, [20])
+    game, engine, combat, collector = _scene(
+        seed, fighter, charmer, other, first=fighter
+    )
+    _apply(
+        engine,
+        game,
+        combat,
+        collector,
+        fighter,
+        ActiveCondition(type=ConditionType.CHARMED, source_id=charmer.id),
+    )
+    result = engine.resolve(
+        game,
+        combat,
+        AttackProposal(actor_id=fighter.id, target_id=charmer.id),
+        collector,
+    )
+    assert not result.valid
+    assert result.reason == "you are charmed by the target"
+    assert result.error_code == "invalid_target"
+    assert _types(collector)[-1] == "action_rejected"  # no roll, no attack event
+    assert "attack_resolved" not in _types(collector)
+
+    assert engine.resolve(
+        game,
+        combat,
+        AttackProposal(actor_id=fighter.id, target_id=other.id),
+        collector,
+    ).valid
+    assert _last(collector, "attack_resolved").payload["roll"] == 20
+
+
+def test_charmed_cannot_spell_attack_the_charmer() -> None:
+    """SRD 5.2, ch. 9 Charmed: the charmer cannot be targeted by harmful
+    abilities either — the charmed wizard's fire bolt at the charmer is
+    rejected by the spell-attack target validation before any roll."""
+    wizard = _wizard()
+    wizard.prepare_spells(["fire_bolt"], [])
+    charmer = _goblin()
+    seed = 0  # no rolls pinned: the cast is rejected before any roll
+    game, engine, combat, collector = _scene(
+        seed, wizard, charmer, first=wizard, ruleset=load_srd_ruleset()
+    )
+    _apply(
+        engine,
+        game,
+        combat,
+        collector,
+        wizard,
+        ActiveCondition(type=ConditionType.CHARMED, source_id=charmer.id),
+    )
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(actor_id=wizard.id, spell_id="fire_bolt", target_id=charmer.id),
+        collector,
+    )
+    assert not result.valid
+    assert result.reason == "you are charmed by the target"
+    assert result.error_code == "invalid_target"
+    assert _types(collector)[-1] == "action_rejected"
+    assert "spell_attack" not in " ".join(_types(collector))
+
+
+def test_charmed_still_attacks_others() -> None:
+    """SRD 5.2, ch. 9 Charmed: only the charmer is warded — the charmed
+    fighter attacks the other goblin normally (a plain natural 15)."""
+    fighter = _fighter()
+    charmer = _goblin()
+    other = _goblin()
+    other.name = "Goblin B"
+    seed = _seed_after(3, [15])
+    game, engine, combat, collector = _scene(
+        seed, fighter, charmer, other, first=fighter
+    )
+    _apply(
+        engine,
+        game,
+        combat,
+        collector,
+        fighter,
+        ActiveCondition(type=ConditionType.CHARMED, source_id=charmer.id),
+    )
+    assert engine.resolve(
+        game,
+        combat,
+        AttackProposal(actor_id=fighter.id, target_id=other.id),
+        collector,
+    ).valid
+    assert _last(collector, "attack_resolved").payload["roll"] == 15
+
+
+def test_charmed_without_a_source_gates_nothing() -> None:
+    """A charmed condition with no source (the frightened ruling's
+    source-less case) has no charmer to ward: the attack lands."""
+    fighter = _fighter()
+    goblin = _goblin()
+    seed = _seed_after(2, [15])
+    game, engine, combat, collector = _scene(seed, fighter, goblin, first=fighter)
+    _apply(
+        engine,
+        game,
+        combat,
+        collector,
+        fighter,
+        ActiveCondition(type=ConditionType.CHARMED, source_id=None),
+    )
+    assert engine.resolve(
+        game, combat, AttackProposal(actor_id=fighter.id, target_id=goblin.id), collector
+    ).valid
+    assert _last(collector, "attack_resolved").payload["roll"] == 15
 
 
 # --- R4 recovery machinery: repeat saves and duration expiry --------------------

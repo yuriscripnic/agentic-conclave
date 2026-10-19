@@ -24,6 +24,7 @@ from domain.rules.conditions import (
     ConditionType,
     combine_modes,
     effects_for,
+    find,
 )
 from domain.rules.conditions_sight import fear_source_in_sight
 from domain.rules.defense import effective_ac
@@ -78,6 +79,13 @@ class AttackResolver:
         if game.side_of(target.id) == game.side_of(actor.id):
             return ValidationResult.reject(
                 "cannot attack a member of your own side", "invalid_target"
+            )
+        # Charmed (R4): the charmed creature cannot attack its charmer
+        # (SRD 5.2). A charmed condition without a source gates nothing.
+        charmed = find(actor, ConditionType.CHARMED)
+        if charmed is not None and charmed.source_id == proposal.target_id:
+            return ValidationResult.reject(
+                "you are charmed by the target", "invalid_target"
             )
         if proposal.target_id in combat.hidden:
             return ValidationResult.reject("target is hidden", "invalid_target")
