@@ -580,12 +580,52 @@ def test_cantrips_scale_with_character_level() -> None:
         assert damage[0].payload["amount"] == mirror.roll(expected_dice, 10).total
 
 
-def test_cover_is_not_applied_to_spell_saves() -> None:
-    """Deviation (R9): SRD 5.2 cover grants +2/+5 to Dexterity saving
-    throws; the shipped engine applies cover only to AC against attack
-    rolls (spell_attack_damage) — a save-backed spell's DC is unaffected by
-    the target's cover, and sacred flame's SRD cover-bypass rider is
-    therefore unimplemented (there is no cover interaction to bypass)."""
+def test_cover_bumps_dex_spell_saves() -> None:
+    """SRD 5.2 cover: a target with cover adds +2 (half) or +5 (three-
+    quarters) to Dexterity saving throws — a save-backed spell's effective
+    difficulty rises with the target's cover (deviation R9 closed)."""
+    wizard = _wizard(level=1)  # INT 16 -> DC 13
+    wizard.prepare_spells(["fire_bolt"], ["burning_hands"])
+    goblin = _goblin(hp=60)
+    covered = Board(
+        10, 10, cover={Square(1, 0): CoverLevel.THREE_QUARTERS}
+    )
+    seed = _seed_with_rolls([15, 3, 10])  # wizard first; the save rolls a 10
+    # Built directly on the covered board (not via _scene, which always
+    # builds an open board).
+    game = _game(wizard, goblin)
+    engine = CombatEngine(DiceRoller(seed=seed), ruleset=load_srd_ruleset())
+    collector = EventCollector(game_id=game.game_id)
+    combat = engine.start(
+        game,
+        (*game.party_ids, *game.enemy_ids),
+        collector,
+        board=covered,
+        spawns=Spawns(party=(Square(0, 0),), enemies=(Square(1, 0),)),
+    )
+    from conformance._helpers import seat_first
+
+    seat_first(combat, game, wizard.id)
+    collector.drain()
+    proposal = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="burning_hands",
+        slot_level=1,
+        target_id=goblin.id,
+        direction="e",
+    )
+    assert engine.resolve(game, combat, proposal, collector).valid
+    save = _last(collector, "spell_save_resolved")
+    # Three-quarters cover adds +5 to the dex save: 10 + 2 (dex) + 5 = 17
+    # against DC 13 — the pinned save now succeeds.
+    assert save.payload["dc"] == 13
+    assert save.payload["total"] == 17
+    assert save.payload["success"] is True
+
+
+def test_sacred_flame_bypasses_cover() -> None:
+    """SRD 5.2, sacred flame: the target gains no benefit from cover for
+    this saving throw — the rider bypasses the cover bump entirely."""
     cleric = _cleric(level=1)  # WIS 16 -> DC 13
     cleric.prepare_spells(["sacred_flame"], [])
     goblin = _goblin(hp=60)
@@ -614,9 +654,10 @@ def test_cover_is_not_applied_to_spell_saves() -> None:
     )
     assert engine.resolve(game, combat, proposal, collector).valid
     save = _last(collector, "spell_save_resolved")
-    # Three-quarters cover would add +5 to the save under the SRD table;
-    # the shipped DC is the plain 13 (the deviation).
+    # No cover bump: the plain dex save 10 + 2 = 12 fails DC 13.
     assert save.payload["dc"] == 13
+    assert save.payload["total"] == 12
+    assert save.payload["success"] is False
 
 
 def test_thunderwave_push_is_unimplemented() -> None:

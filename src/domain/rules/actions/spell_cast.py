@@ -674,9 +674,28 @@ class SpellCastResolver:
     ) -> None:
         """One creature's save against the spell and its damage branch."""
         ability = _SAVE_ABILITY[spell.save_ability]
+        modifier = target.ability_scores.modifier(ability)
+        # SRD 5.2 cover: a covered target adds +2 (half) or +5 (three-
+        # quarters) to its Dexterity saving throw, unless the spell's
+        # cover-bypass rider says otherwise (sacred flame).
+        board = combat.board
+        if (
+            spell.save_ability == "dex"
+            and not spell.cover_bypass
+            and board is not None
+            and actor.id in combat.positions
+            and target.id in combat.positions
+        ):
+            cover = cover_between(
+                board, combat.positions[actor.id], combat.positions[target.id]
+            )
+            if cover is CoverLevel.HALF:
+                modifier += 2
+            elif cover is CoverLevel.THREE_QUARTERS:
+                modifier += 5
         check = self._checks.saving_throw(
             modifier=(
-                target.ability_scores.modifier(ability)
+                modifier
                 # Bless (R9 9b): a blessed saver adds a seeded 1d4.
                 + bless_d4_bonus(game, target.id, self._dice)
             ),

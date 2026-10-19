@@ -42,6 +42,8 @@ damage_type = "radiant"
 scaling = "cantrip"
 save_ability = "dex"
 save_success = "none"
+# SRD 5.2: the target gains no benefit from cover for this saving throw.
+cover_bypass = true
 condition = ""
 duration_rounds = 0
 status = "active"

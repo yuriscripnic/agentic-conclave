@@ -514,6 +514,7 @@ def _spell(row: dict[str, Any], where: str, spell_id: str) -> SpellData:
         damage_die_count=die_count,
         damage_die_size=die_size,
         damage_bonus=_damage_bonus(row, where, spell_id),
+        cover_bypass=_cover_bypass(row, where),
         damage_type=_damage_type(row, where, spell_id),
         scaling=_scaling(row, where, level),
         save_ability=_save_ability(row, where, spell_id),
@@ -596,6 +597,16 @@ def _damage_dice(row: dict[str, Any], where: str, spell_id: str) -> tuple[int, i
             f"{where} damage dice must be 0 for a non-damage effect"
         )
     return count, size
+
+
+def _cover_bypass(row: dict[str, Any], where: str) -> bool:
+    """SRD 5.2 cover rider: valid only on the save-damage effects."""
+    value = _bool(row, "cover_bypass", where) if "cover_bypass" in row else False
+    if value and _row_effect(row) not in {"save_damage", "aoe_save_damage"}:
+        raise RulesetError(
+            f"{where} cover_bypass is only valid on save_damage/aoe_save_damage"
+        )
+    return value
 
 
 def _damage_bonus(row: dict[str, Any], where: str, spell_id: str) -> int:

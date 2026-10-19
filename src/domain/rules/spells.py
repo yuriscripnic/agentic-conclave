@@ -91,6 +91,9 @@ class SpellData:
     # Flat bonus added to the rolled damage dice (magic missile: 3 darts of
     # 1d4+1, shipped as 3d4 with damage_bonus 3).
     damage_bonus: int = 0
+    # SRD 5.2 cover rider (sacred flame): the target gains no benefit from
+    # cover for this spell's saving throw.
+    cover_bypass: bool = False
 
     @property
     def is_deferred(self) -> bool:

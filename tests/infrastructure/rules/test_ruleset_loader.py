@@ -217,3 +217,25 @@ def test_unknown_spell_condition_is_a_load_error(tmp_path: Path) -> None:
     )
     with pytest.raises(RulesetError, match="condition"):
         load_ruleset(directory)
+
+
+def test_cover_bypass_rejected_on_non_save_effects(tmp_path: Path) -> None:
+    """Spec: cover_bypass is a rider on save-backed spells only (sacred
+    flame); a row with another effect must not carry it."""
+    directory = _minimal_ruleset(
+        tmp_path,
+        {
+            "spells.toml": (
+                "slot_table = []\n"
+                '[[spell]]\nspell_id = "bolt"\nname = "Bolt"\nlevel = 0\n'
+                'classes = ["wizard"]\ncasting_time = "action"\nrange_ft = 120\n'
+                'effect = "spell_attack_damage"\ndamage_die_count = 1\n'
+                'damage_die_size = 10\ndamage_type = "fire"\nscaling = "cantrip"\n'
+                'save_ability = ""\nsave_success = ""\ncondition = ""\n'
+                "duration_rounds = 0\ncover_bypass = true\n"
+            ),
+            "starting_spells.toml": "starting_spells = []\n",
+        },
+    )
+    with pytest.raises(RulesetError, match="cover_bypass"):
+        load_ruleset(directory)
