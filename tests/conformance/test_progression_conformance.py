@@ -184,7 +184,7 @@ def test_fighter_progression_table() -> None:
 
     # Extra Attack (SRD 5.2 fighter table, 5th level): a level-5 fighter's
     # Attack action resolves TWO attack rolls; a level-4 fighter's one.
-    for level, expected_attacks in ((4, 1), (5, 2), (17, 2)):
+    for level, expected_attacks in ((4, 1), (5, 2), (17, 3)):
         fighter = Character(
             id=CharacterId.generate(),
             name="Arin",
@@ -213,10 +213,6 @@ def test_fighter_progression_table() -> None:
         ).valid
         attacks = [e for e in collector.events if e.event_type == "attack_resolved"]
         assert len(attacks) == expected_attacks, level
-
-    # Documented deviation: the SRD's second Extra Attack (three attacks)
-    # at 17th level is not implemented — the resolver never chains a third,
-    # pinned above by the level-17 play resolving exactly two.
 
 
 # --- rogue ------------------------------------------------------------------------

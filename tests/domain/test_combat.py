@@ -1843,6 +1843,29 @@ def test_level4_fighter_makes_one_attack() -> None:
     assert resolved[0]["hit"] is True
 
 
+def test_level17_fighter_makes_three_attacks_no_chaining() -> None:
+    # Second Extra Attack (SRD 5.2 fighter table, 17th level): a level-17
+    # fighter's Attack action resolves THREE attack rolls — and no more. The
+    # loop calls the single-attack resolver directly, so a third attack can
+    # never trigger a fourth. Seed: initiative 16/10, then attack rolls 15,
+    # 15, 15 — all hit AC 13 with +10 (str +3, prof +6). A fourth attack
+    # would also hit, so exactly three pins the no-chaining property.
+    seed = _seed_with_rolls([16, 10, 15, 15, 15])
+    hero = _hero(CharacterClass.FIGHTER, level=17)
+    game, engine, combat, collector, enemy_id = _attack_setup(hero, seed)
+
+    result = engine.resolve(
+        game, combat, AttackProposal(actor_id=hero.id, target_id=enemy_id), collector
+    )
+
+    assert result.valid is True
+    resolved = _payloads(collector, "attack_resolved")
+    assert len(resolved) == 3
+    assert all(p["hit"] for p in resolved)
+    assert len(_payloads(collector, "damage_applied")) == 3
+    assert combat.economy.action_taken is True  # one Attack, three attacks
+
+
 def test_rogue_advantage_hit_adds_sneak_attack_dice() -> None:
     # The same seed twice: a fighter's advantage hit and a rogue's advantage
     # hit consume identical d20s and weapon dice, so the rogue's extra damage

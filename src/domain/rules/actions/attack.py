@@ -228,24 +228,14 @@ class AttackResolver:
             elif cover is CoverLevel.THREE_QUARTERS:
                 target_ac += 5
         mode = self._attack_mode(game, combat, proposal)
-        # The mode is computed once and reused for the second (Extra Attack)
-        # roll: the attacker's and target's conditions persist across the two
-        # attacks within one action, and reusing it keeps the pair simple.
-        self._resolve_single_attack(
-            game,
-            combat,
-            collector,
-            actor,
-            target,
-            weapon,
-            attack_bonus=attack_bonus,
-            target_ac=target_ac,
-            mode=mode,
-            consume_action=True,
-        )
-        if self._extra_attack(actor, target):
-            # Fighter Extra Attack (R8): one repeat, never chained — the
-            # second resolution cannot trigger a third.
+        # The mode is computed once and reused for the Extra Attack repeats:
+        # the attacker's and target's conditions persist across the attacks
+        # within one action, and reusing it keeps the set simple.
+        for index in range(1 + self._extra_attack_count(actor)):
+            if index > 0 and target.is_dead():
+                # A dead target is out; a dying or stabilized one (0 hp,
+                # unconscious) can still be attacked (pre-ruled, R8 spec §3).
+                break
             self._resolve_single_attack(
                 game,
                 combat,
@@ -256,21 +246,24 @@ class AttackResolver:
                 attack_bonus=attack_bonus,
                 target_ac=target_ac,
                 mode=mode,
-                consume_action=False,
+                consume_action=index == 0,
             )
         return result
 
-    def _extra_attack(self, actor: Character, target: Character) -> bool:
-        """Fighter level 5+ attacks twice; the target must still be attackable.
+    def _extra_attack_count(self, actor: Character) -> int:
+        """Fighter Extra Attack (R8): 1 repeat at 5th, a second at 17th.
 
-        A dead target is out; a dying or stabilized one (0 hp, unconscious)
-        can still be attacked (pre-ruled, R8 spec §3).
+        The count is the number of repeats after the first attack: 0 below
+        5th, 1 at 5th-16th (attacks twice), 2 at 17th+ (attacks three times).
+        The caller loops `range(count)` calling the single-attack resolver
+        directly, so the repeats are never chained.
         """
-        return (
-            actor.character_class is CharacterClass.FIGHTER
-            and actor.level >= 5
-            and not target.is_dead()
-        )
+        if (
+            actor.character_class is not CharacterClass.FIGHTER
+            or actor.level < 5
+        ):
+            return 0
+        return 2 if actor.level >= 17 else 1
 
     def _sneak_attack(
         self, actor: Character, collector: EventCollector, mode: RollMode
