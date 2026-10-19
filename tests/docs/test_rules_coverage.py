@@ -30,20 +30,12 @@ SRD_CONDITIONS = (
 
 # Spec §3 documented-deviations register: each entry is named in the report.
 DEVIATIONS = (
-    "thunderwave push",
     "everyone-but-caster",
-    "death saving throws",
-    "guiding bolt",
-    "cantrips",
-    "sacred flame",
-    "sunburst",
-    "ray_of_sickness",
     "anchors east",
     "magic missile",
     "petrified",
     "paralyzed",
     "unarmored",
-    "Extra Attack",
     "Sneak Attack",
     "armor item data",
     "path-independent straight-line cost",

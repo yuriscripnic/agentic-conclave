@@ -198,9 +198,7 @@ def _skills_section() -> list[str]:
 
 # Shipped class features (R8): the conformance suite pins each of these.
 _CLASS_FEATURES: dict[CharacterClass, str] = {
-    CharacterClass.FIGHTER: (
-        "Extra Attack at level 5 (two attacks; the level-17 third attack is a documented deviation)"
-    ),
+    CharacterClass.FIGHTER: ("Extra Attack at levels 5, 11, and 17 (two, three, then four attacks)"),
     CharacterClass.ROGUE: (
         "Sneak Attack dice (ceil(level/2)d6), advantage-only trigger (documented deviation)"
     ),
@@ -298,17 +296,9 @@ def _spells_section(ruleset: TomlRuleset) -> list[str]:
 # --- documented deviations (spec §3 register, extended by R9 tasks) -------------
 
 _DEVIATIONS: tuple[str, ...] = (
-    "- thunderwave push is unimplemented (R9 Task 6): the spell damages but nobody moves;",
     '- "creatures of your choice" AoE targeting resolves to'
     " everyone-but-caster, with per-creature independent damage rolls"
     " (R9 Task 6);",
-    "- bless's d4 does not apply to death saving throws (R9 Task 10);",
-    "- guiding bolt's advantage-on-next-attack rider is deferred; it resolves"
-    " as plain spell_attack_damage (R9 Task 1);",
-    "- cantrips never scale with character level — cantrip damage is pinned at base dice (R9);",
-    "- cover +2/+5 is not applied to spell saving throws; sacred flame's"
-    " cover-bypass is therefore unimplemented (R9);",
-    "- dropped riders: sunburst's blindness and ray_of_sickness's poison are not applied (R9);",
     "- thunderwave's cube anchors east by default (R9 Task 4);",
     "- magic missile rolls one damage roll for all darts, not one per dart (R9);",
     '- corner-touch exemption in `_cell_blocks` vs the "no corner-peeking"'
@@ -318,7 +308,6 @@ _DEVIATIONS: tuple[str, ...] = (
     "- petrified is not shipped in the condition registry (R4);",
     "- paralyzed/stunned STR/DEX save auto-fail is unreachable through public entry points (R4);",
     "- unarmored AC is the authored statblock state, not a computed 10 + Dex (R7);",
-    "- Extra Attack's third attack at fighter level 17 is not shipped (R8);",
     "- Sneak Attack triggers only on advantage-mode hits, not on the"
     " other-adjacent-enemy rule (R8);",
     "- the armor item data file is missing: AC comes from authored statblocks"
