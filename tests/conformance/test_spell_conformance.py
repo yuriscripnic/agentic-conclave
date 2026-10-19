@@ -41,6 +41,7 @@ from domain.character.abilities import AbilityScores
 from domain.character.character import Character, CharacterClass, CharacterType
 from domain.character.vitals import HitPoints
 from domain.combat.engine import CombatEngine
+from domain.combat.state import Combat
 from domain.common.ids import CharacterId
 from domain.events.collector import EventCollector
 from domain.rules.actions import AttackProposal, SpellCastProposal
@@ -460,8 +461,13 @@ def test_spells_accessor_is_read_only() -> None:
     assert ruleset.spell("wish") is wish
 
 
-def _blessed_death_save_roll(blessed: bool) -> int:
-    """The death save of an ally dropped to 0 hp, blessed or not."""
+def _blessed_death_save(
+    blessed: bool, rolls: list[int]
+) -> tuple[dict[str, object], Combat, Character]:
+    """The death save of an ally dropped to 0 hp, blessed or not.
+
+    Returns the ``death_save_resolved`` payload plus the combat and the ally
+    so callers can pin the specials (stand-up, double failure) too."""
     from domain.combat.damage import apply_damage_and_drop
 
     cleric = _cleric(level=1)
@@ -470,7 +476,7 @@ def _blessed_death_save_roll(blessed: bool) -> int:
     ally.name = "Ally"
     goblin = _goblin(hp=60)
     game, engine, combat, collector = _scene(
-        _seed_with_rolls([15, 3, 3, 3]), cleric, ally, goblin, first=cleric,
+        _seed_with_rolls(rolls), cleric, ally, goblin, first=cleric,
         ruleset=load_srd_ruleset(),
     )
     if blessed:
@@ -482,34 +488,60 @@ def _blessed_death_save_roll(blessed: bool) -> int:
         assert ally.id in cleric.concentration_targets  # the ally is blessed
         collector.drain()
 
-    # Drop the blessed ally to 0 hp; their end-of-turn death save is bare.
+    # Drop the ally to 0 hp; their end-of-turn death save then resolves.
     apply_damage_and_drop(game, combat, collector, ally, 6, dice=DiceRoller(seed=0))
     collector.drain()
     assert ally.id in combat.dying
-    # Advance past the cleric's turn to seat the dying ally, then end their
-    # turn: a dying actor's turn is their death save.
-    for _ in range(3):
-        engine.advance_turn(game, combat, collector)
-        if combat.active_actor() == ally.id:
-            break
-    assert combat.active_actor() == ally.id
+    # Seat the dying ally directly (no initiative-order dependence): ending
+    # their turn is their death save.
+    combat.turn_index = [
+        i for i, e in enumerate(combat.entries) if e.character_id == ally.id
+    ][0]
     engine.advance_turn(game, combat, collector)
     death_saves = [
         e for e in collector.events if e.event_type == "death_save_resolved"
     ]
     assert len(death_saves) == 1
-    return death_saves[0].payload["roll"]
+    return death_saves[0].payload, combat, ally
 
 
-def test_bless_d4_never_rides_death_saves() -> None:
-    """Deviation (R9 Task 10): bless's 1d4 rides attack rolls and saving
-    throws, but NOT death saving throws — a dying blessed character's death
-    save is a bare d20. The same seeded play run twice (ally blessed, ally
-    not blessed) must roll the SAME death save: a d4 rider would consume a
-    die from the seeded stream first and shift the roll."""
-    blessed_roll = _blessed_death_save_roll(blessed=True)
-    plain_roll = _blessed_death_save_roll(blessed=False)
-    assert blessed_roll == plain_roll
+def test_bless_d4_rides_death_saves() -> None:
+    """Deviation C5 (closed): bless's 1d4 rides death saving throws like any
+    other saving throw (SRD 5.2 bless: "whenever they make an attack roll or
+    a saving throw"). A natural 9 fails bare but succeeds with any d4, so the
+    blessed run's total differs AND the outcome flips; the same-seed stream
+    shift is the proof the rider applies."""
+    blessed_payload, _, _ = _blessed_death_save(True, [15, 14, 13, 9])
+    plain_payload, _, _ = _blessed_death_save(False, [15, 14, 13, 9])
+    assert plain_payload["roll"] == 9  # the bare d20 (three initiative d20s precede)
+    assert plain_payload["success"] is False
+    # The blessed run's total is 9 + d4 (10..13) and the outcome flips: the
+    # stream shift is the proof the rider applies.
+    assert blessed_payload["roll"] != 9
+    assert 10 <= blessed_payload["roll"] <= 13
+    assert blessed_payload["success"] is True
+
+
+def test_bless_death_save_nat_20_still_stands_up() -> None:
+    """The nat-20 special stays keyed on the NATURAL d20: a blessed dying
+    ally rolling a natural 20 stands up regardless of the d4 rider."""
+    payload, combat, ally = _blessed_death_save(True, [15, 14, 13, 20])
+    assert payload["success"] is None
+    assert 21 <= payload["roll"] <= 24  # natural 20 + the d4, recorded as the total
+    assert ally.id not in combat.dying
+    assert ally.hit_points.current == 1
+    assert not ally.has_condition(ConditionType.UNCONSCIOUS)
+
+
+def test_bless_death_save_nat_1_still_double_fails() -> None:
+    """The nat-1 special stays keyed on the NATURAL d20: a blessed dying
+    ally rolling a natural 1 counts two failures even though the d4 lifts
+    the total above 1."""
+    payload, combat, ally = _blessed_death_save(True, [15, 14, 13, 1])
+    assert payload["success"] is False
+    assert 2 <= payload["roll"] <= 5  # natural 1 + the d4, recorded as the total
+    assert combat.dying[ally.id].failures == 2
+    assert not ally.is_dead()
 
 
 def _guiding_bolt_scene(seed: int):

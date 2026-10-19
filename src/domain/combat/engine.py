@@ -64,6 +64,7 @@ from domain.rules.conditions import (
 )
 from domain.rules.dice import DiceRoller
 from domain.rules.ruleset import Ruleset
+from domain.rules.spells import bless_d4_bonus
 from domain.space.board import Board, Spawns
 from domain.space.square import Square
 from domain.world.game import Game
@@ -360,10 +361,13 @@ class CombatEngine:
     ) -> None:
         """The dying actor's end-of-turn death saving throw (R5).
 
-        A bare d20, no modifier: nat 20 stands the character up (1 hp, out of
-        dying, unconscious removed), nat 1 counts as two failures, 10+ is a
-        success (three stabilize), 9- is a failure (three kill). ``DeathSaveFailed``
-        is not used here — that event records damage-at-0 automatic failures.
+        A bare d20 unless bless grants a d4: nat 20 stands the character up
+        (1 hp, out of dying, unconscious removed), nat 1 counts as two
+        failures, 10+ (the total) is a success (three stabilize), 9- is a
+        failure (three kill). The nat-20/nat-1 specials stay keyed on the
+        NATURAL d20; the 10+ threshold applies to natural + d4. The resolved
+        event's ``roll`` carries the total. ``DeathSaveFailed`` is not used
+        here — that event records damage-at-0 automatic failures.
         """
         tracker = combat.dying[actor_id]
         if tracker.failures >= 3:
@@ -373,10 +377,13 @@ class CombatEngine:
             return
         natural = self._dice.roll_d20().natural
         assert natural is not None  # a single-die d20 always yields a natural
+        # Bless (R9 9b, deviation C5): a blessed dying character adds a
+        # seeded 1d4 to the save like any other saving throw.
+        total = natural + bless_d4_bonus(game, actor_id, self._dice)
         if natural == 20:
             collector.record(
                 DeathSaveResolved(
-                    character_id=actor_id, roll=natural, success=None
+                    character_id=actor_id, roll=total, success=None
                 )
             )
             actor = game.characters[actor_id]
@@ -385,11 +392,11 @@ class CombatEngine:
             # (dying pop + unconscious removal), so the semantics cannot drift.
             heal_and_wake(actor, combat, collector, 1)
             return
-        if natural >= 10:
+        if total >= 10:
             tracker.successes += 1
             collector.record(
                 DeathSaveResolved(
-                    character_id=actor_id, roll=natural, success=True
+                    character_id=actor_id, roll=total, success=True
                 )
             )
             if tracker.successes >= 3:
@@ -398,7 +405,7 @@ class CombatEngine:
             return
         tracker.failures += 2 if natural == 1 else 1
         collector.record(
-            DeathSaveResolved(character_id=actor_id, roll=natural, success=False)
+            DeathSaveResolved(character_id=actor_id, roll=total, success=False)
         )
         if tracker.failures >= 3:
             confirm_death(game, combat, collector, actor_id)

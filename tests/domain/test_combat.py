@@ -1226,6 +1226,34 @@ def test_death_saves_are_unmodified_d20s() -> None:
     ]
 
 
+def test_bless_d4_rides_a_blessed_dying_character_death_save() -> None:
+    # Deviation C5 (closed): bless's d4 rides death saving throws. A natural
+    # 9 fails bare but 9 + any d4 (10..13) succeeds, so the outcome flips.
+    engine, game, combat, collector, party_id, enemy_id = _dying_setup([16, 10, 9])
+    game.characters[party_id].start_concentration("bless", targets=(enemy_id,))
+
+    engine.advance_turn(game, combat, collector)
+
+    resolved = [e for e in collector.events if e.event_type == "death_save_resolved"]
+    assert 10 <= resolved[0].payload["roll"] <= 13
+    assert resolved[0].payload["success"] is True
+
+
+def test_bless_death_save_specials_stay_keyed_on_the_natural() -> None:
+    # A natural 1 still counts as two failures even though the d4 lifts the
+    # recorded total above 1; the total (not the natural) is what's recorded.
+    engine, game, combat, collector, party_id, enemy_id = _dying_setup([16, 10, 1])
+    game.characters[party_id].start_concentration("bless", targets=(enemy_id,))
+
+    engine.advance_turn(game, combat, collector)
+
+    resolved = [e for e in collector.events if e.event_type == "death_save_resolved"]
+    assert 2 <= resolved[0].payload["roll"] <= 5
+    assert resolved[0].payload["success"] is False
+    assert combat.dying[enemy_id].failures == 2
+    assert not game.characters[enemy_id].is_dead()
+
+
 def test_third_death_save_failure_kills_the_character() -> None:
     engine, game, combat, collector, _party, enemy_id = _dying_setup([16, 10, 3])
     combat.dying[enemy_id].failures = 2  # two failures already banked
