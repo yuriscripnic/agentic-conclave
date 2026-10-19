@@ -1,6 +1,6 @@
 # Armor Equipment Data Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Close the R7 deviation "the armor item data file is missing": ship `armor.toml` (SRD 5.2 light/medium/heavy + shield), expose armor through the Ruleset port, give shields a slot, and route don/doff through data-driven items.
 
