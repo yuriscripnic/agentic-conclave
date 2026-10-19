@@ -27,6 +27,9 @@ from conformance._helpers import (
 from conformance._helpers import (
     seed_with_rolls as _seed_with_rolls,
 )
+from conformance._helpers import (
+    load_srd_ruleset as _load_srd_ruleset,
+)
 from domain.character.abilities import AbilityScores, AbilityType
 from domain.character.character import Character, CharacterClass, CharacterType
 from domain.character.inventory import Item, ItemCategory
@@ -39,11 +42,12 @@ from domain.rules.defense import effective_ac
 from infrastructure.events.in_memory import InMemoryEventRepository
 from infrastructure.persistence.in_memory import InMemoryGameRepository
 
-# SRD 5.2, ch. 5 "Armor": base AC and the Dexterity-modifier cap for every
-# armor in the table (cap None = unlimited, cap 0 = no Dexterity bonus).
-# Documented deviation: data/rules/dnd5e-srd-5.2 carries no armor item data
-# (weapons.toml holds weapons only), so the golden table is pinned here from
-# the SRD; armor item data is future R7+ work.
+# SRD 5.2, ch. 5 "Armor": golden base AC and Dexterity-modifier cap for every
+# body armor in the table (cap None = unlimited, cap 0 = no Dexterity bonus).
+# The golden numbers are transcribed from the SRD; the Item under test is
+# built from the shipped ruleset data (data/rules/dnd5e-srd-5.2/armor.toml),
+# so a wiring regression between the data file, the loader, and the ruleset
+# port fails here even though the golden table is unchanged.
 SRD_ARMOR: dict[str, tuple[int, int | None]] = {
     "padded": (11, None),
     "leather": (11, None),
@@ -59,18 +63,21 @@ SRD_ARMOR: dict[str, tuple[int, int | None]] = {
     "plate": (18, 0),
 }
 
+_RULESET = _load_srd_ruleset()
+
 
 def _armor(item_id: str) -> Item:
-    """An armor item from the pinned SRD table above."""
-    armor_class, dex_cap = SRD_ARMOR[item_id]
+    """An armor item built from the shipped ruleset data."""
+    row = _RULESET.armor(item_id)
     return Item(
-        item_id=item_id,
-        name=item_id.replace("_", " ").title(),
+        item_id=row.armor_id,
+        name=row.name,
         quantity=1,
         category=ItemCategory.ARMOR,
-        armor_class=armor_class,
-        dex_cap=dex_cap,
-        weight_lbs=10.0,
+        armor_class=row.base_ac,
+        dex_cap=row.dex_cap,
+        armor_category=row.category,
+        weight_lbs=row.weight_lbs,
     )
 
 
@@ -142,7 +149,10 @@ def test_unarmored_ac_is_ten_plus_dex() -> None:
 def test_armor_ac_caps_match_item_data() -> None:
     """SRD 5.2, ch. 5 "Armor": armored AC = the armor's base AC plus the
     Dexterity modifier, clamped by the armor's cap. A DEX 14 (+2) wearer
-    plays the whole pinned table (see SRD_ARMOR above for the golden rows)."""
+    plays the whole shipped armor table (golden rows above; items from the
+    loaded ruleset)."""
+    shipped_ids = set(_RULESET.armors())
+    assert shipped_ids == set(SRD_ARMOR) | {"shield"}  # the shipped table
     for item_id, (base, cap) in SRD_ARMOR.items():
         wearer = _scout()
         wearer.ability_scores = wearer.ability_scores.bumped(
@@ -176,6 +186,54 @@ def test_armor_ac_caps_match_item_data() -> None:
     attack = _last(collector, "attack_resolved")
     assert attack.payload["target_ac"] == 15  # 13 base + 2 (DEX clamped)
     assert attack.payload["hit"] is False  # 14 < 15
+
+
+# --- shield AC from item data -------------------------------------------------------
+
+
+def test_shield_ac_matches_item_data() -> None:
+    """SRD 5.2, ch. 5 "Armor": a shield adds +2 (the shipped shield row's
+    base_ac) on top of authored unarmored AC and of armored AC, observed
+    through seeded attacks; the shield item is built from the ruleset."""
+    shield = _armor("shield")
+    assert shield.armor_class == 2  # SRD: "Shield: +2"
+
+    # Authored AC 13 + shield 2 = 15: the goblin's natural 12 (+2 = 14)
+    # misses 15 where it would hit the bare 13.
+    scout = _scout()
+    scout.equipped_shield = shield
+    assert effective_ac(scout) == 15
+    goblin = _goblin()
+    seed = _seed_with_rolls([3, 15, 12])
+    game, engine, combat, collector = _scene(seed, scout, goblin, first=goblin)
+    assert engine.resolve(
+        game, combat, AttackProposal(actor_id=goblin.id, target_id=scout.id),
+        collector,
+    ).valid
+    attack = _last(collector, "attack_resolved")
+    assert attack.payload["target_ac"] == 15
+    assert attack.payload["hit"] is False  # 14 < 15
+
+    # Armored: chain shirt 13 + DEX clamped at +2 + shield 2 = 17; the
+    # fighter's natural 9 (+5 = 14) misses it.
+    wearer = _scout()
+    wearer.ability_scores = wearer.ability_scores.bumped(AbilityType.DEXTERITY, -2)
+    wearer.equipped_armor = _armor("chain_shirt")
+    wearer.equipped_shield = _armor("shield")
+    assert effective_ac(wearer) == 17
+    fighter = _fighter()
+    goblin = _goblin()
+    goblin.equipped_armor = _armor("chain_shirt")
+    goblin.equipped_shield = _armor("shield")
+    seed = _seed_with_rolls([15, 3, 9])
+    game, engine, combat, collector = _scene(seed, fighter, goblin, first=fighter)
+    assert engine.resolve(
+        game, combat, AttackProposal(actor_id=fighter.id, target_id=goblin.id),
+        collector,
+    ).valid
+    attack = _last(collector, "attack_resolved")
+    assert attack.payload["target_ac"] == 17
+    assert attack.payload["hit"] is False  # 14 < 17
 
 
 # --- consumables are consumed ------------------------------------------------------
