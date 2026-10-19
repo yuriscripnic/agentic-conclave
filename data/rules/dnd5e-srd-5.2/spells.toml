@@ -820,6 +820,10 @@ damage_die_count = 2
 damage_die_size = 8
 damage_type = "poison"
 scaling = "slot_level"
+save_ability = "con"
+save_success = ""
+condition = "poisoned"
+duration_rounds = 1
 status = "active"
 
 [[spell]]
@@ -2685,6 +2689,8 @@ damage_type = "radiant"
 scaling = "slot_level"
 save_ability = "con"
 save_success = "half"
+condition = "blinded"
+duration_rounds = 10
 status = "active"
 
 [[spell]]

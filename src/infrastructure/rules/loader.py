@@ -47,7 +47,9 @@ _DAMAGE_EFFECTS = frozenset(
 # the damage effects (no damage_bonus).
 _DICE_EFFECTS = _DAMAGE_EFFECTS | {"heal"}
 _SAVE_EFFECTS = frozenset({"save_damage", "aoe_save_damage", "save_condition"})
-_CONDITION_EFFECTS = frozenset({"save_condition", "auto_condition"})
+_CONDITION_EFFECTS = frozenset(
+    {"save_condition", "auto_condition", "aoe_save_damage", "spell_attack_damage"}
+)
 
 
 @dataclass(frozen=True)
@@ -634,6 +636,14 @@ def _save_ability(row: dict[str, Any], where: str, spell_id: str) -> str:
                 f"{where} save_ability must be one of "
                 f"{sorted(SPELL_SAVE_ABILITIES)}, got {value!r}"
             )
+    elif effect == "spell_attack_damage":
+        # Deviation-closures C3b: the post-hit condition rider may name its
+        # save ability; pairing with `condition` is checked in `_condition`.
+        if value and value not in SPELL_SAVE_ABILITIES:
+            raise RulesetError(
+                f"{where} save_ability must be one of "
+                f"{sorted(SPELL_SAVE_ABILITIES)}, got {value!r}"
+            )
     elif value:
         raise RulesetError(f"{where} save_ability must be empty for effect {effect!r}")
     return value
@@ -665,6 +675,16 @@ def _condition(row: dict[str, Any], where: str, spell_id: str) -> str:
             raise RulesetError(
                 f"{where} condition must be a known condition type, got {value!r}"
             ) from error
+    if effect == "spell_attack_damage":
+        # Deviation-closures C3b: the post-hit rider carries its save
+        # ability and condition together, and never a save_success (the
+        # rider is condition-or-nothing, never half damage).
+        save = _optional_string(row, "save_ability", where)
+        if bool(value) != bool(save):
+            raise RulesetError(
+                f"{where} condition and save_ability must be set together "
+                f"on a spell_attack_damage row"
+            )
     return value
 
 

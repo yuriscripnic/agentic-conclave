@@ -239,3 +239,97 @@ def test_cover_bypass_rejected_on_non_save_effects(tmp_path: Path) -> None:
     )
     with pytest.raises(RulesetError, match="cover_bypass"):
         load_ruleset(directory)
+
+
+def test_aoe_save_damage_rows_may_carry_a_condition(tmp_path: Path) -> None:
+    """Deviation-closures C3a: an aoe_save_damage row may carry a condition
+    (sunburst's blindness) with its duration; the loader accepts it and the
+    spell data round-trips. A spell_attack_damage row may carry the post-hit
+    save rider (ray of sickness) — condition and save_ability together,
+    save_success still empty."""
+    directory = _minimal_ruleset(
+        tmp_path,
+        {
+            "spells.toml": (
+                "slot_table = []\n"
+                '[[spell]]\nspell_id = "flash"\nname = "Flash"\nlevel = 8\n'
+                'classes = ["wizard"]\ncasting_time = "action"\nrange_ft = 150\n'
+                'aoe = "sphere(60)"\nconcentration = false\nritual = false\n'
+                'effect = "aoe_save_damage"\ndamage_die_count = 12\n'
+                'damage_die_size = 6\ndamage_type = "radiant"\nscaling = "slot_level"\n'
+                'save_ability = "con"\nsave_success = "half"\n'
+                'condition = "blinded"\nduration_rounds = 10\nstatus = "active"\n'
+                '[[spell]]\nspell_id = "sickray"\nname = "Sick Ray"\nlevel = 1\n'
+                'classes = ["wizard"]\ncasting_time = "action"\nrange_ft = 60\n'
+                'aoe = ""\nconcentration = false\nritual = false\n'
+                'effect = "spell_attack_damage"\ndamage_die_count = 2\n'
+                'damage_die_size = 8\ndamage_type = "poison"\nscaling = "slot_level"\n'
+                'save_ability = "con"\nsave_success = ""\n'
+                'condition = "poisoned"\nduration_rounds = 1\nstatus = "active"\n'
+            ),
+            "classes.toml": (
+                '[[class]]\nclass_id = "fighter"\nname = "Fighter"\nhit_die_size = 10\n'
+                '[[class]]\nclass_id = "wizard"\nname = "Wizard"\nhit_die_size = 6\n'
+                'caster_type = "full"\nspellcasting_ability = "intelligence"\npreparation = "whole_list"\ncantrips_known = [3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5]\nprepared_count = [0, 2, 3, 4, 4, 4, 4, 5, 5, 5, 6, 6, 6, 6, 7, 7, 7, 8, 8, 8]\n'
+            ),
+            "starting_spells.toml": "starting_spells = []\n",
+        },
+    )
+    ruleset = load_ruleset(directory)
+    flash = ruleset.spell("flash")
+    assert flash.condition == "blinded"
+    assert flash.duration_rounds == 10
+    sickray = ruleset.spell("sickray")
+    assert sickray.condition == "poisoned"
+    assert sickray.save_ability == "con"
+    assert sickray.duration_rounds == 1
+
+
+def test_spell_attack_damage_rider_needs_save_and_condition_together(
+    tmp_path: Path,
+) -> None:
+    """Deviation-closures C3b: on a spell_attack_damage row the rider's
+    condition and save_ability are set together — one without the other is
+    a load error; save_success stays empty (the rider is condition-or-
+    nothing, never half damage)."""
+    base = (
+        '[[spell]]\nspell_id = "sickray"\nname = "Sick Ray"\nlevel = 1\n'
+        'classes = ["wizard"]\ncasting_time = "action"\nrange_ft = 60\n'
+        'aoe = ""\nconcentration = false\nritual = false\n'
+        'effect = "spell_attack_damage"\ndamage_die_count = 2\n'
+        'damage_die_size = 8\ndamage_type = "poison"\nscaling = "slot_level"\n'
+        'duration_rounds = 1\nstatus = "active"\n'
+    )
+    directory = _minimal_ruleset(
+        tmp_path,
+        {
+            "spells.toml": "slot_table = []\n"
+            + base
+            + 'save_ability = "con"\ncondition = ""\nsave_success = ""\n',
+            "starting_spells.toml": "starting_spells = []\n",
+        },
+    )
+    with pytest.raises(RulesetError, match="together"):
+        load_ruleset(directory)
+    directory = _minimal_ruleset(
+        tmp_path,
+        {
+            "spells.toml": "slot_table = []\n"
+            + base
+            + 'save_ability = ""\ncondition = "poisoned"\nsave_success = ""\n',
+            "starting_spells.toml": "starting_spells = []\n",
+        },
+    )
+    with pytest.raises(RulesetError, match="together"):
+        load_ruleset(directory)
+    directory = _minimal_ruleset(
+        tmp_path,
+        {
+            "spells.toml": "slot_table = []\n"
+            + base
+            + 'save_ability = "con"\ncondition = "poisoned"\nsave_success = "half"\n',
+            "starting_spells.toml": "starting_spells = []\n",
+        },
+    )
+    with pytest.raises(RulesetError, match="save_success"):
+        load_ruleset(directory)

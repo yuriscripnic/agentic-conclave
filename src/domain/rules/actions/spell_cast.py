@@ -658,6 +658,36 @@ class SpellCastResolver:
             is_critical=roll.is_critical,
             dice=self._dice,
         )
+        # Deviation-closures C3b: a spell_attack_damage row may carry a
+        # post-hit condition rider (ray of sickness's poison) — on a hit
+        # the target saves vs the spell DC; a failed save lands the
+        # condition through the shared path. The save d20 comes after the
+        # damage dice in the seeded stream.
+        if spell.condition:
+            ability = _SAVE_ABILITY[spell.save_ability]
+            dc = self._dc(actor)
+            check = self._checks.saving_throw(
+                modifier=(
+                    target.ability_scores.modifier(ability)
+                    # Bless (R9 9b): a blessed saver adds a seeded 1d4.
+                    + bless_d4_bonus(game, target.id, self._dice)
+                ),
+                dc=dc,
+            )
+            collector.record(
+                SpellSaveResolved(
+                    character_id=target.id,
+                    spell_id=spell.spell_id,
+                    ability=spell.save_ability,
+                    total=check.total,
+                    dc=check.dc,
+                    success=check.success,
+                )
+            )
+            if not check.success:
+                self._apply_condition_rider(
+                    game, combat, collector, actor, target, spell
+                )
 
     def _damage_dice(self, spell: SpellData, slot_level: int, actor) -> tuple[int, int]:
         """Dice for this cast; cantrips scale with the actor's level."""
@@ -719,6 +749,55 @@ class SpellCastResolver:
             damage = damage // 2
         apply_damage_and_drop(
             game, combat, collector, target, max(0, damage), dice=self._dice
+        )
+        # Deviation-closures C3a: an aoe_save_damage row may carry a
+        # condition rider (sunburst's blindness) — a failed save lands it
+        # after the damage; a made save lands nothing.
+        if not check.success and spell.condition:
+            self._apply_condition_rider(game, combat, collector, actor, target, spell)
+
+    def _apply_condition_rider(
+        self, game, combat, collector, actor, target, spell: SpellData
+    ) -> None:
+        """Land the spell's condition through the shared R4 rule.
+
+        A target defeated by the damage is skipped (apply_condition refuses
+        defeated targets, R4): the cast still resolves, the rider is silent.
+        """
+        if target.is_defeated():
+            return
+        try:
+            condition_type = ConditionType(spell.condition)
+        except ValueError as error:
+            raise ValidationError(
+                f"spell {spell.spell_id!r} names unknown condition "
+                f"{spell.condition!r}"
+            ) from error
+        ability = _SAVE_ABILITY[spell.save_ability]
+        applied = apply_condition(
+            game,
+            combat,
+            collector,
+            target.id,
+            ActiveCondition(
+                type=condition_type,
+                source_id=actor.id,
+                save_ability=ability,
+                save_dc=self._dc(actor),
+                rounds_remaining=spell.duration_rounds or None,
+            ),
+        )
+        if not applied.valid:
+            raise ValidationError(
+                f"condition for {spell.spell_id!r} could not be applied: "
+                f"{applied.reason}"
+            )
+        collector.record(
+            SpellEffectApplied(
+                character_id=target.id,
+                spell_id=spell.spell_id,
+                kind="condition",
+            )
         )
 
     def _save_condition(

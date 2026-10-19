@@ -36,6 +36,7 @@ from conformance._helpers import (
 from conformance._helpers import (
     types as _types,
 )
+from domain.rules.conditions import ConditionType
 from domain.character.abilities import AbilityScores
 from domain.character.character import Character, CharacterClass, CharacterType
 from domain.character.vitals import HitPoints
@@ -719,3 +720,138 @@ def test_magic_missile_is_one_roll_not_per_dart() -> None:
     mirror.roll_d20()
     mirror.roll_d20()  # initiative
     assert damage[0].payload["amount"] == mirror.roll(3, 4).total + 3
+
+
+# --- dropped riders closed (deviation-closures C3a/C3b) ---------------------------
+
+
+def test_sunburst_blinds_on_a_failed_save() -> None:
+    """SRD 5.2 sunburst: a failed Constitution save takes 12d6 radiant AND
+    is blinded (until the end of the caster's next... 1 minute); a made
+    save takes half with no blinding. Two goblins in the sphere: the one
+    that fails the save ends blinded for 10 rounds, the one that makes it
+    is damaged only."""
+    ruleset = load_srd_ruleset()
+    sunburst = ruleset.spell("sunburst")
+    assert sunburst.condition == "blinded"
+    assert sunburst.duration_rounds == 10
+    wizard = _wizard(level=17)  # one 8th-level slot; INT 16 -> DC 14
+    wizard.prepare_spells(["fire_bolt"], ["sunburst"])
+    goblin_a = _goblin(hp=100)
+    goblin_a.name = "Goblin A"
+    goblin_b = _goblin(hp=100)
+    goblin_b.name = "Goblin B"
+    # Both goblins (Con +0) inside the sphere(60) centered on goblin_a's
+    # square: the save d20s are 3 (a fails DC 14) and 15 (b makes it).
+    seed = _seed_with_rolls([15, 3, 9, 3, 15])
+    game, engine, combat, collector = _scene(
+        seed, wizard, goblin_a, goblin_b, first=wizard, ruleset=ruleset
+    )
+    proposal = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="sunburst",
+        slot_level=8,
+        target_id=goblin_a.id,
+    )
+    assert engine.resolve(game, combat, proposal, collector).valid
+    saves = [e for e in collector.events if e.event_type == "spell_save_resolved"]
+    assert len(saves) == 2
+    failed = next(e for e in saves if not e.payload["success"])
+    made = next(e for e in saves if e.payload["success"])
+    a = game.characters[goblin_a.id]
+    b = game.characters[goblin_b.id]
+    assert a.has_condition(ConditionType.BLINDED)
+    assert not b.has_condition(ConditionType.BLINDED)
+    assert str(failed.payload["character_id"]) == str(goblin_a.id)
+    assert str(made.payload["character_id"]) == str(goblin_b.id)
+    condition = a.conditions[0]
+    assert condition.rounds_remaining == 10
+    applied = _last(collector, "spell_effect_applied")
+    assert applied.payload["kind"] == "condition"
+    # Both goblins took the damage (12d6, half for the made save).
+    damage = [e for e in collector.events if e.event_type == "damage_applied"]
+    assert {str(e.payload["character_id"]) for e in damage} == {
+        str(goblin_a.id),
+        str(goblin_b.id),
+    }
+
+
+def test_ray_of_sickness_poisons_on_a_hit_failed_save() -> None:
+    """SRD 5.2 ray of sickness: on a hit, 2d8 poison AND a Constitution
+    save or the target is poisoned (until the end of the caster's next
+    turn — one round). A made save takes the damage only; a miss rolls no
+    save at all (the mirror stream consumes no third d20 after the attack)."""
+    ruleset = load_srd_ruleset()
+    ray = ruleset.spell("ray_of_sickness")
+    assert ray.condition == "poisoned"
+    assert ray.save_ability == "con"
+    assert ray.duration_rounds == 1
+    assert ray.save_success == ""
+
+    def _ray_seed(save_succeeds: bool) -> int:
+        """A seed whose stream is: 2 initiative d20s, an attack d20 that
+        hits AC 13, the 2d8 damage dice, then a save d20 with the wanted
+        outcome (the damage dice share the stream, so the save's d20 is
+        hunted after them, not indexed)."""
+        for candidate in range(200_000):
+            roller = DiceRoller(seed=candidate)
+            roller.roll_d20()
+            roller.roll_d20()  # the two initiative rolls
+            attack = roller.roll_d20().natural
+            if attack + 5 < 13:  # wizard attack +5 vs AC 13: a hit
+                continue
+            roller.roll(2, 8)  # the damage dice
+            if (roller.roll_d20().natural >= 13) is save_succeeds:
+                return candidate
+        pytest.fail("no ray_of_sickness seed with the wanted save outcome")
+
+    def _play(seed: int):
+        wizard = _wizard(level=1)  # INT 16 -> DC 13, attack +5
+        wizard.prepare_spells(["fire_bolt"], ["ray_of_sickness"])
+        goblin = _goblin(hp=60)  # Con +0, AC 13
+        game, engine, combat, collector = _scene(
+            seed, wizard, goblin, first=wizard, ruleset=ruleset
+        )
+        proposal = SpellCastProposal(
+            actor_id=wizard.id,
+            spell_id="ray_of_sickness",
+            slot_level=1,
+            target_id=goblin.id,
+        )
+        assert engine.resolve(game, combat, proposal, collector).valid
+        return game, collector, goblin
+
+    # Hit + failed save: attack natural 8 (+5 = 13, hits AC 13), save 3
+    # (+0 vs DC 13) fails -> poisoned for 1 round.
+    game, collector, goblin = _play(_ray_seed(save_succeeds=False))
+    assert goblin.has_condition(ConditionType.POISONED)
+    assert game.characters[goblin.id].conditions[0].rounds_remaining == 1
+    save = _last(collector, "spell_save_resolved")
+    assert save.payload["ability"] == "con"
+    assert save.payload["dc"] == 13
+    assert save.payload["success"] is False
+    assert any(e.event_type == "damage_applied" for e in collector.events)
+    applied = _last(collector, "spell_effect_applied")
+    assert applied.payload["kind"] == "condition"
+
+    # Hit + made save: damage only, no condition.
+    game, collector, goblin = _play(_ray_seed(save_succeeds=True))
+    assert not game.characters[goblin.id].has_condition(ConditionType.POISONED)
+    assert any(e.event_type == "damage_applied" for e in collector.events)
+    assert not any(
+        e.event_type == "spell_effect_applied" for e in collector.events
+    )
+
+    # Miss: no damage, no save roll — the seed's fourth d20 is untouched.
+    seed = _seed_with_rolls([15, 3, 2, 11])  # attack 2 + 5 = 7 < AC 13
+    game, collector, goblin = _play(seed)
+    assert not any(
+        e.event_type == "damage_applied" for e in collector.events
+    )
+    assert not any(
+        e.event_type == "spell_save_resolved" for e in collector.events
+    )
+    mirror = DiceRoller(seed=seed)
+    for _ in range(3):
+        mirror.roll_d20()
+    assert mirror.roll_d20().natural == 11
