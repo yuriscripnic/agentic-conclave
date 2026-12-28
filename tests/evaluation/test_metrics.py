@@ -91,6 +91,36 @@ def test_rejection_count_and_reason_breakdown() -> None:
     assert metrics["rejection_count"] == 3
 
 
+def test_action_type_breakdown_leaves_existing_metrics_unchanged() -> None:
+    runs = (
+        _run(
+            0,
+            event_summaries=(
+                _event("attack_requested", 1),
+                _event("action_rejected", 2),
+            ),
+        ),
+    )
+    scenario = Scenario(
+        name="synthetic", description="d", seed=42, steps=("attack goblin scout",)
+    )
+    result = ScenarioResult(
+        scenario=scenario,
+        provider="fake",
+        model="test-model",
+        runs=runs,
+        checks=(),
+        metrics={},
+        rejection_reasons={"invalid target": 1},
+        rejection_action_types={"attack": 1},
+    )
+
+    metrics = compute_metrics(result)
+
+    assert metrics["rejection_count"] == 1
+    assert metrics["legal_action_rate"] == 0.5
+
+
 def test_retry_count_counts_attempts_above_one() -> None:
     run = _run(0, invocations=(_invocation(attempt=1), _invocation(attempt=3)))
 

@@ -36,6 +36,7 @@ class EventSummary:
     actor: str | None = None
     target: str | None = None
     detail: str | None = None
+    action_type: str | None = None
 
 
 @dataclass(frozen=True)
@@ -85,5 +86,6 @@ class ScenarioResult:
     checks: tuple[CheckResult, ...]
     metrics: Mapping[str, float | int | None] = field(default_factory=dict)
     rejection_reasons: Mapping[str, int] = field(default_factory=dict)
+    rejection_action_types: Mapping[str, int] = field(default_factory=dict)
     status: str = "ok"  # "ok" | "error"
     error: str | None = None

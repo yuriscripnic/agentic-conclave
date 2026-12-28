@@ -31,9 +31,10 @@ def compute_metrics(result: ScenarioResult) -> Metrics:
 def _legal_action_rate(runs: tuple[RunRecord, ...]) -> float | None:
     """AttackRequested / (AttackRequested + ActionRejected), averaged over runs.
 
-    The current ruleset rejects only attack proposals, so every ActionRejected
-    counts toward the denominator; when more action types exist, extend
-    EventSummary with action_type and filter here.
+    Keeps its original definition over all action types. Rejections are broken
+    down per action type on ``ScenarioResult.rejection_action_types``; per-type
+    rates are read from that breakdown against the matching ``*_requested``
+    events.
     """
     rates: list[float] = []
     for run in runs:

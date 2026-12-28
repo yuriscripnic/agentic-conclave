@@ -5,8 +5,18 @@ import pytest
 
 from evaluation import runner as runner_module
 from evaluation.errors import EvaluationError
+from evaluation.model import Scenario
 from evaluation.runner import run_scenario
 from evaluation.scenarios import get_scenario
+
+
+def _rejection_scenario(*steps: str) -> Scenario:
+    return Scenario(
+        name="rejections",
+        description="human actions the rules engine rejects deterministically",
+        seed=42,
+        steps=steps,
+    )
 
 
 def test_run_scenario_goblin_skirmish_offline() -> None:
@@ -25,6 +35,36 @@ def test_run_scenario_goblin_skirmish_offline() -> None:
     assert all(check.passed for check in result.checks)
     assert result.metrics["consistency_agreement"] == 1.0
     assert result.rejection_reasons == {}
+
+
+def test_rejected_events_carry_action_type() -> None:
+    scenario = _rejection_scenario("attack arin", "escape")
+
+    result = run_scenario(scenario, seed=42, repeat=1, provider="fake")
+
+    rejected = [
+        event
+        for event in result.runs[0].event_summaries
+        if event.event_type == "action_rejected"
+    ]
+    assert [event.action_type for event in rejected] == ["attack", "escape"]
+    assert all(
+        event.action_type is None
+        for event in result.runs[0].event_summaries
+        if event.event_type != "action_rejected"
+    )
+
+
+def test_rejections_are_broken_down_by_action_type() -> None:
+    scenario = _rejection_scenario("attack arin", "attack arin", "escape")
+
+    result = run_scenario(scenario, seed=42, repeat=1, provider="fake")
+
+    assert result.rejection_action_types == {"attack": 2, "escape": 1}
+    assert result.rejection_reasons == {
+        "invalid target": 2,
+        "you are not grappled": 1,
+    }
 
 
 def test_run_scenario_is_reproducible_across_calls() -> None:

@@ -78,6 +78,7 @@ def run_scenario(
                 checks=(),
                 metrics={},
                 rejection_reasons=_rejection_reasons(tuple(runs)),
+                rejection_action_types=_rejection_action_types(tuple(runs)),
                 status="error",
                 error=str(error),
             )
@@ -91,6 +92,7 @@ def run_scenario(
         checks=(),
         metrics={},
         rejection_reasons=_rejection_reasons(tuple(runs)),
+        rejection_action_types=_rejection_action_types(tuple(runs)),
     )
     result = replace(base, metrics=compute_metrics(base))
     checks = tuple(
@@ -181,6 +183,15 @@ def _rejection_reasons(runs: tuple[RunRecord, ...]) -> dict[str, int]:
     return reasons
 
 
+def _rejection_action_types(runs: tuple[RunRecord, ...]) -> dict[str, int]:
+    types: dict[str, int] = {}
+    for run in runs:
+        for event in run.event_summaries:
+            if event.event_type == "action_rejected" and event.action_type:
+                types[event.action_type] = types.get(event.action_type, 0) + 1
+    return types
+
+
 def _summarize_invocation(invocation: LLMInvocation) -> InvocationSummary:
     """Metrics only — never prompts, payloads, or reasoning (§34/§50)."""
     return InvocationSummary(
@@ -206,7 +217,7 @@ def _summarize_event(
         value = str(payload[field])
         return name_by_id.get(value, value)
 
-    actor = target = detail = None
+    actor = target = detail = action_type = None
     if event_type == "attack_requested":
         actor, target = _name("attacker_id"), _name("target_id")
     elif event_type == "attack_resolved":
@@ -218,6 +229,7 @@ def _summarize_event(
     elif event_type == "action_rejected":
         actor = _name("actor_id")
         detail = str(payload["reason"])
+        action_type = str(payload["action_type"])
     elif event_type == "damage_applied":
         actor = _name("character_id")
         detail = f"-{payload['amount']} ({payload['hp_after']} hp)"
@@ -240,4 +252,5 @@ def _summarize_event(
         actor=actor,
         target=target,
         detail=detail,
+        action_type=action_type,
     )
