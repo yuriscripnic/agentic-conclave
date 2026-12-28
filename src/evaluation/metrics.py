@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import math
 
-from evaluation.model import RunRecord, ScenarioResult
+from evaluation.model import RunRecord, ScenarioResult, TurnSummary
 
 Metrics = dict[str, float | int | None]
 
@@ -25,6 +25,9 @@ def compute_metrics(result: ScenarioResult) -> Metrics:
         "turn_count": sum(len(run.turn_reports) for run in runs),
         "party_message_count": sum(len(run.party_messages) for run in runs),
         "consistency_agreement": _consistency(runs),
+        "rule_adherence": _rule_adherence(runs),
+        "fallback_rate": _fallback_rate(runs),
+        "invalid_decision_count": _invalid_decision_count(runs),
     }
 
 
@@ -112,3 +115,46 @@ def _consistency(runs: tuple[RunRecord, ...]) -> float | None:
         if tuple(event.event_type for event in run.event_summaries) == first
     )
     return matches / len(runs)
+
+
+def _is_accepted_decision(turn: TurnSummary) -> bool:
+    """An accepted model decision; fallback turns never count as model-accepted."""
+    return turn.accepted and turn.proposal_source == "model"
+
+
+def _rule_adherence(runs: tuple[RunRecord, ...]) -> float | None:
+    """Accepted model decisions / agent turns, averaged over runs with turns."""
+    rates: list[float] = []
+    for run in runs:
+        if not run.turns:
+            continue
+        accepted = sum(1 for turn in run.turns if _is_accepted_decision(turn))
+        rates.append(accepted / len(run.turns))
+    if not rates:
+        return None
+    return sum(rates) / len(rates)
+
+
+def _fallback_rate(runs: tuple[RunRecord, ...]) -> float | None:
+    """Fallback turns / agent turns, averaged over runs with turns."""
+    rates: list[float] = []
+    for run in runs:
+        if not run.turns:
+            continue
+        fallbacks = sum(1 for turn in run.turns if turn.proposal_source == "fallback")
+        rates.append(fallbacks / len(run.turns))
+    if not rates:
+        return None
+    return sum(rates) / len(rates)
+
+
+def _invalid_decision_count(runs: tuple[RunRecord, ...]) -> int:
+    """Failed decision attempts: retries of an accepted turn plus every fallback attempt."""
+    total = 0
+    for run in runs:
+        for turn in run.turns:
+            if _is_accepted_decision(turn):
+                total += turn.action_attempts - 1
+            else:
+                total += turn.action_attempts
+    return total

@@ -8,6 +8,7 @@ from evaluation.model import (
     RunRecord,
     Scenario,
     ScenarioResult,
+    TurnSummary,
 )
 
 
@@ -37,6 +38,7 @@ def _run(
     *,
     turn_reports: tuple[str, ...] = (),
     party_messages: tuple[str, ...] = (),
+    turns: tuple[TurnSummary, ...] = (),
 ) -> RunRecord:
     return RunRecord(
         run_index=index,
@@ -46,6 +48,26 @@ def _run(
         turn_reports=turn_reports,
         party_messages=party_messages,
         duration_ms=100,
+        turns=turns,
+    )
+
+
+def _turn(
+    *,
+    actor_name: str = "Brix",
+    accepted: bool = True,
+    proposal_source: str = "model",
+    action_attempts: int = 1,
+    rejection_count: int = 0,
+    memory_retrieved: int = 0,
+) -> TurnSummary:
+    return TurnSummary(
+        actor_name=actor_name,
+        accepted=accepted,
+        proposal_source=proposal_source,
+        action_attempts=action_attempts,
+        rejection_count=rejection_count,
+        memory_retrieved=memory_retrieved,
     )
 
 
@@ -202,6 +224,73 @@ def test_consistency_is_none_for_a_single_run() -> None:
     result = _result((_run(0),))
 
     assert compute_metrics(result)["consistency_agreement"] is None
+
+
+def test_rule_adherence_is_accepted_over_attempted_agent_turns() -> None:
+    run = _run(
+        0,
+        turns=(
+            _turn(accepted=True, proposal_source="model"),
+            _turn(
+                accepted=False,
+                proposal_source="fallback",
+                action_attempts=3,
+                rejection_count=3,
+            ),
+        ),
+    )
+
+    metrics = compute_metrics(_result((run,)))
+
+    assert metrics["rule_adherence"] == 0.5
+
+
+def test_rule_adherence_is_none_without_agent_turns() -> None:
+    metrics = compute_metrics(_result((_run(0),)))
+
+    assert metrics["rule_adherence"] is None
+    assert metrics["fallback_rate"] is None
+    assert metrics["invalid_decision_count"] == 0
+
+
+def test_invalid_decision_count_counts_every_failed_attempt() -> None:
+    run = _run(
+        0,
+        turns=(
+            _turn(
+                accepted=True,
+                proposal_source="model",
+                action_attempts=2,
+                rejection_count=1,
+            ),
+            _turn(
+                accepted=False,
+                proposal_source="fallback",
+                action_attempts=3,
+                rejection_count=3,
+            ),
+        ),
+    )
+
+    metrics = compute_metrics(_result((run,)))
+
+    assert metrics["invalid_decision_count"] == 4  # 1 failed retry + 3 fallback misses
+
+
+def test_fallback_rate_measures_fallback_turns() -> None:
+    run = _run(
+        0,
+        turns=(
+            _turn(accepted=True, proposal_source="model"),
+            _turn(accepted=False, proposal_source="fallback", action_attempts=3),
+            _turn(accepted=True, proposal_source="model"),
+            _turn(accepted=False, proposal_source="fallback", action_attempts=3),
+        ),
+    )
+
+    metrics = compute_metrics(_result((run,)))
+
+    assert metrics["fallback_rate"] == 0.5
 
 
 def test_empty_result_yields_none_not_crashes() -> None:

@@ -54,6 +54,22 @@ class InvocationSummary:
 
 
 @dataclass(frozen=True)
+class TurnSummary:
+    """One agent turn reduced to decision-level facts (spec §3.2).
+
+    ``accepted`` records an accepted *model* decision: a fallback turn's model
+    attempts were all invalid, even if the deterministic fallback succeeded.
+    """
+
+    actor_name: str
+    accepted: bool
+    proposal_source: str
+    action_attempts: int
+    rejection_count: int
+    memory_retrieved: int
+
+
+@dataclass(frozen=True)
 class RunRecord:
     """What one seeded session actually did (spec §4.3)."""
 
@@ -64,6 +80,7 @@ class RunRecord:
     turn_reports: tuple[str, ...]
     party_messages: tuple[str, ...]
     duration_ms: int
+    turns: tuple[TurnSummary, ...] = ()
 
 
 @dataclass(frozen=True)

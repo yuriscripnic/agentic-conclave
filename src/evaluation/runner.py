@@ -13,6 +13,7 @@ from typing import cast
 
 from ai.models.profiles import load_model_profiles
 from ai.models.types import LLMInvocation
+from application.agents.agent_turn_service import AgentTurnReport
 from application.views import TurnReport
 from domain.events.collector import EventEnvelope
 from evaluation.errors import EvaluationError
@@ -24,6 +25,7 @@ from evaluation.model import (
     RunRecord,
     Scenario,
     ScenarioResult,
+    TurnSummary,
 )
 from session import (
     CONFIG_DIR,
@@ -113,16 +115,17 @@ def _run_once(
     started = time.perf_counter()
     session = open_session(replace(config, seed=seed))
     turn_reports: list[TurnReport] = []
+    agent_reports: list[AgentTurnReport] = []
 
     for step in scenario.steps:
-        _drain(session, turn_reports)
+        _drain(session, turn_reports, agent_reports)
         view = session.game_service.get_view(session.game_id)
         if view.status == "ended":
             continue  # later steps are skipped once the fight is decided
         outcome = apply_input(session, _resolve_step(session, step))
         if outcome.turn_report is not None:
             turn_reports.append(outcome.turn_report)
-    _drain(session, turn_reports)
+    _drain(session, turn_reports, agent_reports)
     duration_ms = int((time.perf_counter() - started) * 1000)
 
     events = session.game_service.get_events(session.game_id)
@@ -148,6 +151,7 @@ def _run_once(
             for message in session.party_board.recent(limit=_PARTY_SNAPSHOT_LIMIT)
         ),
         duration_ms=duration_ms,
+        turns=tuple(_summarize_turn(report) for report in agent_reports),
     )
 
 
@@ -168,10 +172,28 @@ def _resolve_step(session: GameSession, step: str) -> str:
     return step  # nothing attackable: apply_input reports honestly
 
 
-def _drain(session: GameSession, turn_reports: list[TurnReport]) -> None:
+def _drain(
+    session: GameSession,
+    turn_reports: list[TurnReport],
+    agent_reports: list[AgentTurnReport],
+) -> None:
     """Drive non-player turns until it is the human's turn or the fight is over."""
     while (pending := advance(session)) is not None:
         turn_reports.append(pending.turn_report)
+        if pending.agent_report is not None:
+            agent_reports.append(pending.agent_report)
+
+
+def _summarize_turn(report: AgentTurnReport) -> TurnSummary:
+    """Reduce one agent turn report to decision-level metrics facts."""
+    return TurnSummary(
+        actor_name=report.actor_name,
+        accepted=report.accepted and report.proposal_source == "model",
+        proposal_source=report.proposal_source,
+        action_attempts=report.action_attempts,
+        rejection_count=len(report.rejection_reasons),
+        memory_retrieved=report.memory_retrieved,
+    )
 
 
 def _rejection_reasons(runs: tuple[RunRecord, ...]) -> dict[str, int]:
