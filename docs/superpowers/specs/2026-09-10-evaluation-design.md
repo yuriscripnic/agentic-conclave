@@ -27,6 +27,7 @@ Two truths from §65/§66 shape everything:
    cost/game from existing telemetry + events, PLUS scenario checks for instruction
    adherence, consistency, and cooperation. Information-leakage probes, memory relevance,
    and LLM-judged decision quality are deferred to a later plan.
+   Amendment: `docs/superpowers/plans/2026-10-19-evaluation-metrics.md` adds rule adherence, invalid-decision count, rejection action-type breakdown, and memory-retrieval volume (remaining deferrals in its §4).
 2. **Offline + live.** The runner drives scripted gateways by default (fully deterministic,
    CI-safe). `--provider openrouter` builds real gateways from model profiles and
    `OPENROUTER_API_KEY` (environment only, never committed) so live model comparison works
