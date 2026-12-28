@@ -8,7 +8,7 @@ from enum import StrEnum
 
 from domain.character.abilities import AbilityType
 from domain.character.character import Character
-from domain.common.errors import ValidationError
+from domain.common.errors import ActionNotAvailableError, ValidationError
 from domain.common.ids import CharacterId
 from domain.rules.actions.base import ActionEconomy
 from domain.rules.dice import DiceRoller
@@ -67,6 +67,16 @@ class DeathSaveTracker:
     failures: int = 0
 
 
+@dataclass(frozen=True)
+class OpportunityAttackTrigger:
+    """A combatant leaving an enemy's reach (reaction-economy design §2.1)."""
+
+    mover_id: CharacterId
+    enemy_id: CharacterId
+    from_square: Square
+    to_square: Square
+
+
 @dataclass
 class Combat:
     entries: list[InitiativeEntry]
@@ -91,9 +101,23 @@ class Combat:
     # Dying 0-hp combatants (R5): one tracker per character making death saves.
     # Dead characters leave this map (Task 5); until then, dead ids are derived.
     dying: dict[CharacterId, DeathSaveTracker] = field(default_factory=dict)
+    # Per-combatant reaction pool (reaction-economy design §2.1): one reaction
+    # per combatant, restored at the start of that combatant's own turn.
+    reaction_used: set[CharacterId] = field(default_factory=set)
+    pending_reactions: list[OpportunityAttackTrigger] = field(default_factory=list)
 
     def active_actor(self) -> CharacterId:
         return self.entries[self.turn_index].character_id
+
+    def can_take_reaction(self, character_id: CharacterId) -> bool:
+        """True while this combatant's reaction is unspent."""
+        return character_id not in self.reaction_used
+
+    def spend_reaction(self, character_id: CharacterId) -> None:
+        """Spend one combatant's reaction; a second spend raises."""
+        if not self.can_take_reaction(character_id):
+            raise ActionNotAvailableError("reaction already spent")
+        self.reaction_used.add(character_id)
 
     def clear_turn_effects(self, actor_id: CharacterId) -> None:
         """Drop every turn-scoped effect created by or for ``actor_id``.

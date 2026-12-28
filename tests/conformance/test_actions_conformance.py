@@ -309,9 +309,11 @@ def test_action_economy_across_a_round() -> None:
     )
     assert engine.resolve(game, combat, again, collector).error_code == ("action_unavailable")
     assert engine.resolve(game, combat, attack, collector).error_code == ("action_unavailable")
-    # The reaction pool is never spent: no reaction trigger fired this round
-    # (the reaction-economy wiring lands in Tasks 2-6).
-    assert combat.economy.reaction_taken is False
+    # No reaction trigger fired this round: the per-combatant reaction pool
+    # lives on the Combat state and both combatants still have their reaction.
+    assert combat.reaction_used == set()
+    assert combat.can_take_reaction(cleric.id) is True
+    assert combat.can_take_reaction(goblin.id) is True
 
     # A full cycle refreshes the pools and increments the round.
     engine.advance_turn(game, combat, collector)  # goblin's turn

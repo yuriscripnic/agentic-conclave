@@ -186,7 +186,13 @@ class CombatEngine:
         combat: Combat,
         proposal: AttackProposal | MoveProposal | SpellCastProposal | GenericActionProposal,
     ) -> ValidationResult:
-        return self._resolver_for(proposal).validate(game, combat, proposal)
+        resolver = self._resolver_for(proposal)
+        if (
+            proposal.action_type is ActionType.OPPORTUNITY_ATTACK
+            and isinstance(resolver, AttackResolver)
+        ):
+            return resolver.validate(game, combat, proposal, reaction=True)
+        return resolver.validate(game, combat, proposal)
 
     def resolve(
         self,
@@ -195,7 +201,13 @@ class CombatEngine:
         proposal: AttackProposal | MoveProposal | SpellCastProposal | GenericActionProposal,
         collector: EventCollector,
     ) -> ValidationResult:
-        return self._resolver_for(proposal).resolve(game, combat, proposal, collector)
+        resolver = self._resolver_for(proposal)
+        if (
+            proposal.action_type is ActionType.OPPORTUNITY_ATTACK
+            and isinstance(resolver, AttackResolver)
+        ):
+            return resolver.resolve(game, combat, proposal, collector, reaction=True)
+        return resolver.resolve(game, combat, proposal, collector)
 
     def start(
         self,
@@ -315,6 +327,8 @@ class CombatEngine:
             speed = 0 if effects_for(economy).speed_zero else economy.speed_ft
             combat.economy = ActionEconomy(movement_budget_ft=speed)
             combat.clear_turn_effects(candidate)
+            # A combatant's reaction returns at the start of their own turn.
+            combat.reaction_used.discard(candidate)
             collector.record(
                 TurnStarted(round_number=combat.round_number, actor_id=candidate)
             )

@@ -44,8 +44,10 @@ class AttackResolver:
         self._diagonal_rule = diagonal_rule
         self._checks = CheckResolver(dice)
 
-    def validate(self, game, combat, proposal) -> ValidationResult:
-        early = validate_turn(game, combat, proposal)
+    def validate(
+        self, game, combat, proposal, reaction: bool = False
+    ) -> ValidationResult:
+        early = validate_turn(game, combat, proposal, reaction=reaction)
         if not early.valid:
             return early
         actor = game.characters.get(proposal.actor_id)
@@ -197,8 +199,10 @@ class AttackResolver:
             and weapon.range_ft <= 5
         )
 
-    def resolve(self, game, combat, proposal, collector) -> ValidationResult:
-        result = self.validate(game, combat, proposal)
+    def resolve(
+        self, game, combat, proposal, collector, reaction: bool = False
+    ) -> ValidationResult:
+        result = self.validate(game, combat, proposal, reaction=reaction)
         if not result.valid:
             collector.record(
                 ActionRejected(
@@ -255,6 +259,7 @@ class AttackResolver:
                 target_ac=target_ac,
                 mode=mode,
                 consume_action=index == 0,
+                reaction=reaction,
             )
         return result
 
@@ -307,6 +312,7 @@ class AttackResolver:
         target_ac: int,
         mode: RollMode,
         consume_action: bool,
+        reaction: bool = False,
     ) -> None:
         """One attack roll plus its damage and drop/death paths."""
         recorded_bonus = attack_bonus
@@ -336,7 +342,10 @@ class AttackResolver:
             )
         )
         if consume_action:
-            combat.economy.use(ActionType.ATTACK)
+            if reaction:
+                combat.spend_reaction(actor.id)
+            else:
+                combat.economy.use(ActionType.ATTACK)
         if not hit:
             return
 

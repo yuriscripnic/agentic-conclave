@@ -39,23 +39,54 @@ def validate_turn(
     combat: Combat,
     proposal: GenericActionProposal,
     category: ActionCategory | None = None,
+    *,
+    reaction: bool = False,
 ) -> ValidationResult:
     """Shared pre-check every resolver runs first (R3 spec §2).
 
     ``category`` overrides the proposal's own category (R9 9c): a
     bonus-action spell cast is checked against the bonus-action pool, not
     the main action, so it stays legal after the action is spent.
+
+    ``reaction=True`` swaps the active-actor check for the per-combatant
+    reaction path (reaction-economy design §2.3): the actor need not be the
+    active actor, but must be alive, able to act, have an unspent reaction,
+    and target someone on the opposing side (the mover).
     """
     resolved = category if category is not None else ACTION_CATEGORY[proposal.action_type]
     if combat.status is not CombatStatus.ACTIVE:
         return ValidationResult.reject("combat is not active", "combat_not_active")
-    if proposal.actor_id != combat.active_actor():
+    if not reaction and proposal.actor_id != combat.active_actor():
         return ValidationResult.reject(
             f"it is not {proposal.actor_id}'s turn", "not_your_turn"
         )
     actor = game.characters.get(proposal.actor_id)
     if actor is None or actor.is_defeated():
         return ValidationResult.reject("actor cannot act", "not_your_turn")
+    if reaction:
+        mover_id = getattr(proposal, "target_id", None)
+        if mover_id is not None and mover_id == actor.id:
+            return ValidationResult.reject(
+                "a combatant cannot react against itself", "invalid_target"
+            )
+        if effects_for(actor).blocks_actions:
+            return ValidationResult.reject(
+                "you are incapacitated and cannot take reactions",
+                "action_unavailable",
+            )
+        if not combat.can_take_reaction(proposal.actor_id):
+            return ValidationResult.reject(
+                "the reaction is no longer available", "action_unavailable"
+            )
+        if (
+            mover_id is not None
+            and mover_id in game.characters
+            and game.side_of(mover_id) == game.side_of(proposal.actor_id)
+        ):
+            return ValidationResult.reject(
+                "cannot react against a member of your own side", "invalid_target"
+            )
+        return ValidationResult.ok()
     if effects_for(actor).blocks_actions and resolved is not ActionCategory.FREE:
         return ValidationResult.reject(
             "you are incapacitated and cannot take actions",

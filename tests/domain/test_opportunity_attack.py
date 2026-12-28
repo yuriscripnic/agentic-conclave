@@ -1,13 +1,34 @@
-"""Task 1: the opportunity attack action type and proposal."""
+"""Opportunity attacks: action type, reaction pool, validation path (Tasks 1-2)."""
 
-from domain.common.ids import CharacterId
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+import pytest
+
+from domain.character.abilities import AbilityScores
+from domain.character.character import Character, CharacterClass, CharacterType
+from domain.character.vitals import HitPoints
+from domain.character.weapon import Weapon
+from domain.combat.engine import CombatEngine
+from domain.common.errors import ActionNotAvailableError
+from domain.common.ids import CampaignId, CharacterId, GameId
+from domain.events.collector import EventCollector
 from domain.rules.actions.base import (
     ACTION_CATEGORY,
     ActionCategory,
+    ActionEconomy,
     ActionType,
     AttackProposal,
     OpportunityAttackProposal,
 )
+from domain.rules.conditions import ActiveCondition, ConditionType
+from domain.rules.dice import DiceRoller
+from domain.space.board import Board, Spawns
+from domain.space.square import Square
+from domain.world.game import Game
+
+# --- Task 1: the opportunity attack action type and proposal -------------------
 
 
 def test_opportunity_attack_is_a_reaction_category_action() -> None:
@@ -24,3 +45,275 @@ def test_opportunity_attack_proposal_carries_attack_fields() -> None:
     assert isinstance(proposal, AttackProposal)
     assert proposal.action_type is ActionType.OPPORTUNITY_ATTACK
     assert proposal.weapon_id == "longsword"
+
+
+# --- Task 2: reaction pool and reaction validation path ------------------------
+
+
+def _weapon(weapon_id: str, name: str, die_size: int, range_ft: int = 5) -> Weapon:
+    return Weapon(
+        weapon_id=weapon_id,
+        name=name,
+        damage_die_count=1,
+        damage_die_size=die_size,
+        range_ft=range_ft,
+    )
+
+
+def _fighter(name: str = "Arin") -> Character:
+    return Character(
+        id=CharacterId.generate(),
+        name=name,
+        character_type=CharacterType.PLAYER_CHARACTER,
+        character_class=CharacterClass.FIGHTER,
+        level=1,
+        ability_scores=AbilityScores(
+            strength=16,
+            dexterity=13,
+            constitution=15,
+            intelligence=10,
+            wisdom=12,
+            charisma=9,
+        ),
+        armor_class=16,
+        speed_ft=30,
+        hit_points=HitPoints(current=12, maximum=12),
+        equipped_weapon=_weapon("longsword", "Longsword", 8),
+    )
+
+
+def _goblin(name: str = "Goblin", hp: int = 7) -> Character:
+    return Character(
+        id=CharacterId.generate(),
+        name=name,
+        character_type=CharacterType.MONSTER,
+        character_class=None,
+        level=1,
+        ability_scores=AbilityScores(
+            strength=8,
+            dexterity=14,
+            constitution=10,
+            intelligence=10,
+            wisdom=8,
+            charisma=8,
+        ),
+        armor_class=13,
+        speed_ft=30,
+        hit_points=HitPoints(current=hp, maximum=hp),
+        equipped_weapon=_weapon("scimitar", "Scimitar", 6),
+    )
+
+
+def _game(*members: Character) -> Game:
+    game = Game(
+        game_id=GameId.generate(),
+        campaign_id=CampaignId.generate(),
+        campaign_name="Opportunity Attack",
+        seed=1,
+    )
+    for member in members:
+        if member.character_type is CharacterType.MONSTER:
+            game.add_enemy(member)
+        else:
+            game.add_party_member(member)
+    return game
+
+
+def _seed_with_rolls(rolls: list[int]) -> int:
+    for seed in range(100_000):
+        roller = DiceRoller(seed=seed)
+        if [roller.roll_d20().natural for _ in rolls] == rolls:
+            return seed
+    raise AssertionError("no seed produced the requested rolls")
+
+
+def _scene(
+    seed: int,
+    *members: Character,
+    order: Sequence[CharacterId] | None = None,
+    party_spawns: tuple[Square, ...] | None = None,
+    enemy_spawns: tuple[Square, ...] | None = None,
+):
+    game = _game(*members)
+    if party_spawns is None:
+        party_spawns = tuple(Square(0, i) for i in range(len(game.party_ids)))
+    if enemy_spawns is None:
+        enemy_spawns = tuple(Square(1, i) for i in range(len(game.enemy_ids)))
+    engine = CombatEngine(DiceRoller(seed=seed))
+    collector = EventCollector(game_id=game.game_id)
+    combat = engine.start(
+        game,
+        (*game.party_ids, *game.enemy_ids),
+        collector,
+        board=Board(10, 10),
+        spawns=Spawns(party=party_spawns, enemies=enemy_spawns),
+    )
+    if order is not None:
+        entries = {entry.character_id: entry for entry in combat.entries}
+        combat.entries = [entries[character_id] for character_id in order]
+        combat.turn_index = 0
+        combat.economy = ActionEconomy(
+            movement_budget_ft=game.characters[order[0]].speed_ft
+        )
+    collector.drain()
+    return game, engine, combat, collector
+
+
+def test_reaction_pool_spends_once_per_round() -> None:
+    fighter = _fighter()
+    ally = _fighter("Brix")
+    goblin = _goblin()
+    game, engine, combat, collector = _scene(
+        3, fighter, ally, goblin, order=[fighter.id, ally.id, goblin.id]
+    )
+    assert combat.active_actor() == fighter.id
+
+    # The goblin reacts on the fighter's turn; the pool records one spend.
+    assert combat.can_take_reaction(goblin.id) is True
+    assert combat.can_take_reaction(fighter.id) is True  # pools are per combatant
+    combat.spend_reaction(goblin.id)
+    assert combat.can_take_reaction(goblin.id) is False
+    assert goblin.id in combat.reaction_used
+    assert combat.can_take_reaction(fighter.id) is True
+    with pytest.raises(ActionNotAvailableError):
+        combat.spend_reaction(goblin.id)
+
+    # Another combatant's turn start does not restore it ...
+    engine.advance_turn(game, combat, collector)  # the ally's turn
+    assert combat.active_actor() == ally.id
+    assert combat.can_take_reaction(goblin.id) is False
+
+    # ... the spender's own next turn start does.
+    engine.advance_turn(game, combat, collector)  # the goblin's turn
+    assert combat.active_actor() == goblin.id
+    assert combat.can_take_reaction(goblin.id) is True
+    assert goblin.id not in combat.reaction_used
+
+
+def test_reaction_available_again_after_own_turn_starts() -> None:
+    hero = _fighter()
+    goblin = _goblin(hp=30)
+    seed = _seed_with_rolls([15, 3, 15])  # init, then a hitting attack roll
+    game, engine, combat, collector = _scene(
+        seed, hero, goblin, order=[goblin.id, hero.id]
+    )
+    assert combat.active_actor() == goblin.id
+    proposal = OpportunityAttackProposal(actor_id=hero.id, target_id=goblin.id)
+
+    first = engine.resolve(game, combat, proposal, collector)
+    assert first.valid, first.reason
+    assert combat.can_take_reaction(hero.id) is False
+    second = engine.validate(game, combat, proposal)
+    assert (second.valid, second.error_code) == (False, "action_unavailable")
+
+    engine.advance_turn(game, combat, collector)  # the hero's own turn starts
+    assert combat.active_actor() == hero.id
+    assert combat.can_take_reaction(hero.id) is True
+    assert engine.validate(game, combat, proposal).valid
+
+
+def test_rejection_path_does_not_spend_reaction() -> None:
+    hero = _fighter()
+    goblin = _goblin()
+    seed = _seed_with_rolls([3, 15])  # init rolls only; no attack roll needed
+    game, engine, combat, collector = _scene(
+        seed,
+        hero,
+        goblin,
+        order=[goblin.id, hero.id],
+        enemy_spawns=(Square(5, 0),),  # 25 ft away: out of reach
+    )
+    assert combat.active_actor() == goblin.id
+    proposal = OpportunityAttackProposal(actor_id=hero.id, target_id=goblin.id)
+
+    result = engine.validate(game, combat, proposal)
+    assert (result.valid, result.error_code) == (False, "out_of_range")
+    assert combat.reaction_used == set()
+    assert combat.can_take_reaction(hero.id) is True
+    assert combat.economy.action_taken is False
+    assert not [
+        event for event in collector.events if event.event_type == "action_rejected"
+    ]
+
+
+def test_rejected_opportunity_attack_does_not_spend_reaction() -> None:
+    hero = _fighter()
+    ally = _fighter("Brix")
+    goblin = _goblin()
+    game, engine, combat, collector = _scene(
+        0, hero, ally, goblin, order=[goblin.id, hero.id, ally.id]
+    )
+    proposal = OpportunityAttackProposal(actor_id=hero.id, target_id=ally.id)
+
+    result = engine.resolve(game, combat, proposal, collector)
+    assert (result.valid, result.error_code) == (False, "invalid_target")
+    assert combat.reaction_used == set()
+    assert combat.can_take_reaction(hero.id) is True
+    rejected = [
+        event for event in collector.events if event.event_type == "action_rejected"
+    ]
+    assert rejected[-1].payload["action_type"] == "opportunity_attack"
+
+
+def test_second_reaction_same_round_is_rejected() -> None:
+    hero = _fighter()
+    goblin = _goblin(hp=30)
+    seed = _seed_with_rolls([15, 3, 15])
+    game, engine, combat, collector = _scene(
+        seed, hero, goblin, order=[goblin.id, hero.id]
+    )
+    proposal = OpportunityAttackProposal(actor_id=hero.id, target_id=goblin.id)
+    assert engine.resolve(game, combat, proposal, collector).valid
+
+    result = engine.resolve(game, combat, proposal, collector)
+    assert (result.valid, result.error_code) == (False, "action_unavailable")
+    assert combat.reaction_used == {hero.id}
+    rejected = [
+        event for event in collector.events if event.event_type == "action_rejected"
+    ]
+    assert rejected[-1].payload["action_type"] == "opportunity_attack"
+
+
+def test_incapacitated_combatant_cannot_take_a_reaction() -> None:
+    hero = _fighter()
+    goblin = _goblin()
+    game, engine, combat, collector = _scene(
+        0, hero, goblin, order=[goblin.id, hero.id]
+    )
+    hero.add_condition(ActiveCondition(type=ConditionType.INCAPACITATED))
+    proposal = OpportunityAttackProposal(actor_id=hero.id, target_id=goblin.id)
+
+    result = engine.validate(game, combat, proposal)
+    assert (result.valid, result.error_code) == (False, "action_unavailable")
+    assert combat.reaction_used == set()
+    assert combat.can_take_reaction(hero.id) is True
+
+
+def test_opportunity_attack_resolves_through_attack_chain() -> None:
+    hero = _fighter()
+    goblin = _goblin(hp=20)
+    seed = _seed_with_rolls([15, 3, 15])  # init, then a hitting attack roll
+    game, engine, combat, collector = _scene(
+        seed, hero, goblin, order=[goblin.id, hero.id]
+    )
+    # The goblin leaves the hero's 5 ft reach; the reaction resolves while it
+    # is still within reach (the attack interrupts the move).
+    assert combat.positions[hero.id] == Square(0, 0)
+    assert combat.positions[goblin.id] == Square(1, 0)
+    proposal = OpportunityAttackProposal(actor_id=hero.id, target_id=goblin.id)
+
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid, result.reason
+    types = [event.event_type for event in collector.events]
+    assert "attack_resolved" in types
+    assert "damage_applied" in types
+    resolved = [
+        event for event in collector.events if event.event_type == "attack_resolved"
+    ][-1]
+    assert resolved.payload["attacker_id"] == str(hero.id)
+    assert resolved.payload["target_id"] == str(goblin.id)
+    assert resolved.payload["hit"] is True
+    assert goblin.hit_points.current < 20
+    assert combat.reaction_used == {hero.id}
+    assert combat.can_take_reaction(hero.id) is False
+    assert combat.economy.action_taken is False

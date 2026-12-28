@@ -163,7 +163,6 @@ class ActionEconomy:
     movement_used_ft: int = 0
     action_taken: bool = False
     bonus_action_taken: bool = False
-    reaction_taken: bool = False
 
     def __post_init__(self) -> None:
         if self.movement_budget_ft < 0:
@@ -179,10 +178,6 @@ class ActionEconomy:
             if self.bonus_action_taken:
                 raise ActionNotAvailableError("bonus action already used this turn")
             self.bonus_action_taken = True
-        elif category is ActionCategory.REACTION:
-            if self.reaction_taken:
-                raise ActionNotAvailableError("reaction already used this turn")
-            self.reaction_taken = True
 
     def use_movement(self, feet: int) -> None:
         if feet < 0:
@@ -200,8 +195,6 @@ class ActionEconomy:
             return not self.action_taken
         if category is ActionCategory.BONUS_ACTION:
             return not self.bonus_action_taken
-        if category is ActionCategory.REACTION:
-            return not self.reaction_taken
         return True
 
     def use_bonus_action(self) -> None:
@@ -218,4 +211,3 @@ class ActionEconomy:
         self.movement_used_ft = 0
         self.action_taken = False
         self.bonus_action_taken = False
-        self.reaction_taken = False
