@@ -12,6 +12,9 @@ grazes a wall corner.
 Shapes:
 - ``sphere(radius_ft)``: every square whose center distance from the origin
   is <= radius, in line of effect.
+- ``cylinder(radius_ft)``: every square within radius of the origin's column,
+  in line of effect.  The grid is 2D, so this is sphere's disc with no
+  vertical extension (SRD cylinder height is a documented deviation).
 - ``cube(side_ft)``: the side/5 x side/5 block anchored at the origin corner
   chosen toward the target (each axis independently).  The anchor is the
   origin corner, not a path from the origin, so the origin square belongs to
@@ -38,9 +41,9 @@ from domain.space.square import Square
 
 DEFAULT_DIAGONAL_RULE = "5_10_5"
 
-_SPEC_PATTERN = re.compile(r"^(sphere|cube|line|cone)\((\d+)(?:,\s*(\d+))?\)$")
+_SPEC_PATTERN = re.compile(r"^(sphere|cube|cylinder|line|cone)\((\d+)(?:,\s*(\d+))?\)$")
 
-_ARGUMENT_COUNTS = {"sphere": 1, "cube": 1, "cone": 1, "line": 2}
+_ARGUMENT_COUNTS = {"sphere": 1, "cylinder": 1, "cube": 1, "cone": 1, "line": 2}
 
 _DIRECTIONS: dict[str, tuple[int, int]] = {
     "n": (0, -1),
@@ -182,11 +185,11 @@ def template_squares(
 ) -> tuple[Square, ...]:
     """The deterministic square set of an ``aoe`` template (R9 spec section 5).
 
-    Parses ``""`` (empty), ``sphere(radius_ft)``, ``cube(side_ft)``,
-    ``line(len_ft, width_ft)`` and ``cone(range_ft)``.  Returns every
-    in-bounds square satisfying the shape rule that has line of effect from
-    ``origin``, sorted and de-duplicated.  Unknown or malformed specs and a
-    missing/unknown cone direction raise ``ValidationError``.
+    Parses ``""`` (empty), ``sphere(radius_ft)``, ``cylinder(radius_ft)``,
+    ``cube(side_ft)``, ``line(len_ft, width_ft)`` and ``cone(range_ft)``.
+    Returns every in-bounds square satisfying the shape rule that has line
+    of effect from ``origin``, sorted and de-duplicated.  Unknown or malformed
+    specs and a missing/unknown cone direction raise ``ValidationError``.
     """
     if not board.in_bounds(origin):
         raise ValidationError(f"origin square {origin} is outside the board")
@@ -197,6 +200,10 @@ def template_squares(
         return ()
     diagonal_rule = DEFAULT_DIAGONAL_RULE
     if shape == "sphere":
+        squares = _sphere(board, origin, numbers[0], diagonal_rule)
+    elif shape == "cylinder":
+        # A 2D grid represents a cylinder as its horizontal disc: the same
+        # squares as a sphere of the same radius (no vertical extension).
         squares = _sphere(board, origin, numbers[0], diagonal_rule)
     elif shape == "cube":
         squares = _cube(board, origin, numbers[0], target)

@@ -1621,13 +1621,29 @@ classes = ["cleric"]
 status = "deferred"
 deferred_reason = "cylinder template is not in implemented vocabulary"
 
+# Spell-vocabulary-growth Task 3: a cylinder AoE condition rider.  The
+# SRD cloud deals no damage; the aoe_save_damage path skips the damage roll
+# for a condition-only row and poisoned lands on a failed Con save.
 [[spell]]
 spell_id = "stinking_cloud"
 name = "Stinking Cloud"
 level = 3
 classes = ["wizard"]
-status = "deferred"
-deferred_reason = "cylinder template is not in implemented vocabulary"
+casting_time = "action"
+range_ft = 90
+aoe = "cylinder(20)"
+concentration = true
+ritual = false
+effect = "aoe_save_damage"
+damage_die_count = 0
+damage_die_size = 0
+damage_type = ""
+scaling = "none"
+save_ability = "con"
+save_success = "none"
+condition = "poisoned"
+duration_rounds = 10
+status = "active"
 
 [[spell]]
 spell_id = "tiny_hut"
@@ -1840,13 +1856,29 @@ classes = ["wizard"]
 status = "deferred"
 deferred_reason = "transformation or terrain change is not in implemented vocabulary"
 
+# Spell-vocabulary-growth Task 3: cylinder(20) Dex-save half damage.  SRD
+# damage is 2d8 bludgeoning + 2d6 cold; modeled as a single row carrying
+# the primary bludgeoning dice (documented split-damage simplification).
 [[spell]]
 spell_id = "ice_storm"
 name = "Ice Storm"
 level = 4
 classes = ["wizard"]
-status = "deferred"
-deferred_reason = "cylinder template is not in implemented vocabulary"
+casting_time = "action"
+range_ft = 300
+aoe = "cylinder(20)"
+concentration = false
+ritual = false
+effect = "aoe_save_damage"
+damage_die_count = 2
+damage_die_size = 8
+damage_type = "bludgeoning"
+scaling = "slot_level"
+save_ability = "dex"
+save_success = "half"
+condition = ""
+duration_rounds = 0
+status = "active"
 
 [[spell]]
 spell_id = "locate_creature"
@@ -2046,13 +2078,27 @@ classes = ["wizard"]
 status = "deferred"
 deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
 
+# Spell-vocabulary-growth Task 3: cylinder(10) Dex-save half fire damage.
 [[spell]]
 spell_id = "flame_strike"
 name = "Flame Strike"
 level = 5
 classes = ["cleric"]
-status = "deferred"
-deferred_reason = "cylinder template is not in implemented vocabulary"
+casting_time = "action"
+range_ft = 60
+aoe = "cylinder(10)"
+concentration = false
+ritual = false
+effect = "aoe_save_damage"
+damage_die_count = 4
+damage_die_size = 6
+damage_type = "fire"
+scaling = "slot_level"
+save_ability = "dex"
+save_success = "half"
+condition = ""
+duration_rounds = 0
+status = "active"
 
 [[spell]]
 spell_id = "geas"

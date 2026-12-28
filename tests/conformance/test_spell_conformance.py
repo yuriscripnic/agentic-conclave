@@ -423,12 +423,12 @@ def test_one_template_case_per_spell_type() -> None:
 
 def test_active_deferred_split_matches_curation() -> None:
     """The R9 SRD curation plus the spell-vocabulary-growth activations:
-    53 spells active (mechanically shippable under the closed effect
-    vocabulary), 232 deferred with a reason — 285 rows, the SRD 5.2
+    56 spells active (mechanically shippable under the closed effect
+    vocabulary), 229 deferred with a reason — 285 rows, the SRD 5.2
     wizard/cleric list. wish is the canonical deferred 9th-level row: its
     open-ended effect has no engine vocabulary, so it is uncastable."""
     ruleset = load_srd_ruleset()
-    assert spell_coverage(ruleset) == (53, 232)
+    assert spell_coverage(ruleset) == (56, 229)
     wish = ruleset.spell("wish")
     assert wish.is_deferred
     assert wish.deferred_reason.strip()
@@ -1164,3 +1164,167 @@ def test_expeditious_retreat_adds_thirty_feet_speed() -> None:
     engine.advance_turn(game, combat, collector)  # goblin's turn ends
     assert combat.active_actor() == wizard.id
     assert combat.economy.movement_budget_ft == wizard.speed_ft + 30
+
+
+# --- cylinder AoE template (spell-vocabulary-growth Task 3) -----------------------
+
+
+def test_cylinder_spell_rows_match_srd() -> None:
+    """SRD 5.2 cylinder spells: flame strike, ice storm, and stinking
+    cloud are active rows on the cylinder template with their save and
+    damage shapes (stinking cloud carries the poisoned condition rider)."""
+    ruleset = load_srd_ruleset()
+    expected = {
+        # spell_id: (level, aoe, save, success, dice, type, scaling,
+        #             condition, rounds, concentration, classes)
+        "flame_strike": (
+            5, "cylinder(10)", "dex", "half", (4, 6), "fire",
+            "slot_level", "", 0, False, {"cleric"},
+        ),
+        "ice_storm": (
+            4, "cylinder(20)", "dex", "half", (2, 8), "bludgeoning",
+            "slot_level", "", 0, False, {"wizard"},
+        ),
+        "stinking_cloud": (
+            3, "cylinder(20)", "con", "none", (0, 0), "",
+            "none", "poisoned", 10, True, {"wizard"},
+        ),
+    }
+    for spell_id, values in expected.items():
+        spell = ruleset.spell(spell_id)
+        assert not spell.is_deferred, spell_id
+        assert spell.effect == "aoe_save_damage", spell_id
+        assert (
+            spell.level,
+            spell.aoe,
+            spell.save_ability,
+            spell.save_success,
+            (spell.damage_die_count, spell.damage_die_size),
+            spell.damage_type,
+            spell.scaling,
+            spell.condition,
+            spell.duration_rounds,
+            spell.concentration,
+            set(spell.classes),
+        ) == values, spell_id
+
+
+def test_flame_strike_saves_and_damages_the_cylinder() -> None:
+    """SRD 5.2 flame strike (cylinder 10 ft): each creature in the
+    cylinder makes a Dex save, taking 4d6 fire (half on a success); a
+    creature 15 ft from the origin is outside the cylinder."""
+    ruleset = load_srd_ruleset()
+    spell = ruleset.spell("flame_strike")
+    assert spell.aoe == "cylinder(10)"
+    cleric = _cleric(level=9)  # WIS 16, prof +4 -> DC 15; one 5th slot
+    cleric.prepare_spells(["sacred_flame"], ["flame_strike"])
+    goblins = [_goblin(hp=100) for _ in range(4)]
+    for index, goblin in enumerate(goblins):
+        goblin.name = f"Goblin {index + 1}"
+    # Default spawns put enemies at (1,0)..(1,3); the cylinder centered on
+    # goblin 1's square (1,0) reaches y=0..2 (0/5/10 ft), not y=3 (15 ft).
+    seed = 0
+    for candidate in range(200_000):
+        roller = DiceRoller(seed=candidate)
+        for _ in range(5):  # five initiative d20s
+            roller.roll_d20()
+        if roller.roll_d20().natural + 2 >= 15:  # goblin 1 (Dex +2) must fail
+            continue
+        roller.roll(4, 6)  # goblin 1's 4d6 damage
+        if roller.roll_d20().natural + 2 < 15:  # goblin 2 must succeed
+            continue
+        seed = candidate
+        break
+    else:
+        pytest.fail("no seed with flame_strike fail then success")
+    game, engine, combat, collector = _scene(
+        seed, cleric, *goblins, first=cleric, ruleset=ruleset
+    )
+    proposal = SpellCastProposal(
+        actor_id=cleric.id,
+        spell_id="flame_strike",
+        slot_level=5,
+        target_id=goblins[0].id,
+    )
+    assert engine.resolve(game, combat, proposal, collector).valid
+    saves = [e for e in collector.events if e.event_type == "spell_save_resolved"]
+    assert [str(e.payload["character_id"]) for e in saves] == [
+        str(goblin.id) for goblin in goblins[:3]
+    ]
+    assert all(e.payload["ability"] == "dex" and e.payload["dc"] == 15 for e in saves)
+    assert [e.payload["success"] for e in saves][:2] == [False, True]
+    mirror = DiceRoller(seed=seed)
+    for _ in range(5):
+        mirror.roll_d20()
+    expected_hp = {}
+    for goblin in goblins[:3]:
+        natural = mirror.roll_d20().natural
+        damage = mirror.roll(4, 6).total
+        expected_hp[goblin.id] = 100 - (
+            damage // 2 if natural + 2 >= 15 else damage
+        )
+    assert expected_hp[goblins[0].id] < 100
+    assert {
+        goblin.id: game.characters[goblin.id].hit_points.current
+        for goblin in goblins[:3]
+    } == expected_hp
+    assert game.characters[goblins[3].id].hit_points.current == 100
+    damaged = {
+        str(e.payload["character_id"])
+        for e in collector.events
+        if e.event_type == "damage_applied"
+    }
+    assert damaged == {str(goblin.id) for goblin in goblins[:3]}
+
+
+def test_stinking_cloud_poisons_failed_saves_in_the_cylinder() -> None:
+    """SRD 5.2 stinking cloud (cylinder 20 ft, Con save): a failed save is
+    poisoned for 10 rounds, a made save is unaffected, and the row deals
+    no damage; a creature 25 ft from the origin is outside the cylinder."""
+    ruleset = load_srd_ruleset()
+    spell = ruleset.spell("stinking_cloud")
+    assert spell.aoe == "cylinder(20)"
+    assert spell.condition == "poisoned"
+    wizard = _wizard(level=5)  # INT 16, prof +3 -> DC 14; one 3rd slot
+    wizard.prepare_spells(["fire_bolt"], ["stinking_cloud"])
+    goblins = [_goblin(hp=60) for _ in range(6)]
+    for index, goblin in enumerate(goblins):
+        goblin.name = f"Goblin {index + 1}"
+    # Enemies at (1,0)..(1,5); cylinder centered on goblin 1 reaches y=4
+    # (20 ft) and excludes y=5 (25 ft).
+    seed = 0
+    for candidate in range(200_000):
+        roller = DiceRoller(seed=candidate)
+        for _ in range(7):  # seven initiative d20s
+            roller.roll_d20()
+        if roller.roll_d20().natural >= 14:  # goblin 1 (Con +0) must fail
+            continue
+        if roller.roll_d20().natural < 14:  # goblin 2 must succeed
+            continue
+        seed = candidate
+        break
+    else:
+        pytest.fail("no seed with stinking_cloud fail then success")
+    game, engine, combat, collector = _scene(
+        seed, wizard, *goblins, first=wizard, ruleset=ruleset
+    )
+    proposal = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="stinking_cloud",
+        slot_level=3,
+        target_id=goblins[0].id,
+    )
+    assert engine.resolve(game, combat, proposal, collector).valid
+    saves = [e for e in collector.events if e.event_type == "spell_save_resolved"]
+    assert len(saves) == 5
+    assert all(e.payload["ability"] == "con" and e.payload["dc"] == 14 for e in saves)
+    assert [e.payload["success"] for e in saves][:2] == [False, True]
+    failed = game.characters[goblins[0].id]
+    made = game.characters[goblins[1].id]
+    outside = game.characters[goblins[5].id]
+    assert failed.has_condition(ConditionType.POISONED)
+    assert failed.conditions[0].rounds_remaining == 10
+    assert not made.has_condition(ConditionType.POISONED)
+    assert not outside.has_condition(ConditionType.POISONED)
+    assert not any(e.event_type == "damage_applied" for e in collector.events)
+    assert wizard.concentrating_on == "stinking_cloud"

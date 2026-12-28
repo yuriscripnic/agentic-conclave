@@ -539,3 +539,48 @@ def test_buff_rows_carry_a_closed_buff_kind(tmp_path: Path) -> None:
                 },
             )
         )
+
+
+# --- spell-vocabulary-growth Task 3: cylinder template --------------------------
+
+
+def test_cylinder_template_parses_one_argument(tmp_path: Path) -> None:
+    """cylinder(n) joins the aoe template specs with its single radius
+    argument; the two-argument line shape is rejected on it."""
+    row = (
+        "slot_table = []\n"
+        '[[spell]]\nspell_id = "gas"\nname = "Gas"\nlevel = 3\n'
+        'classes = ["fighter"]\ncasting_time = "action"\nrange_ft = 90\n'
+        'aoe = "cylinder(20)"\nconcentration = true\nritual = false\n'
+        'effect = "aoe_save_damage"\ndamage_die_count = 1\n'
+        'damage_die_size = 6\ndamage_type = "poison"\nscaling = "none"\n'
+        'save_ability = "con"\nsave_success = "none"\n'
+        'condition = "poisoned"\nduration_rounds = 10\nstatus = "active"\n'
+    )
+    ruleset = load_ruleset(_minimal_ruleset(tmp_path, {"spells.toml": row}))
+    assert ruleset.spell("gas").aoe == "cylinder(20)"
+
+    bad_dir = tmp_path / "bad-cylinder"
+    bad_dir.mkdir()
+    bad = row.replace('aoe = "cylinder(20)"', 'aoe = "cylinder(20, 10)"')
+    with pytest.raises(RulesetError, match="aoe"):
+        load_ruleset(_minimal_ruleset(bad_dir, {"spells.toml": bad}))
+
+
+def test_condition_only_cylinder_aoe_allows_zero_damage_dice(tmp_path: Path) -> None:
+    """A condition-carrying aoe_save_damage row (stinking cloud) deals no
+    damage: zero dice and an empty damage_type are legal."""
+    row = (
+        "slot_table = []\n"
+        '[[spell]]\nspell_id = "gas"\nname = "Gas"\nlevel = 3\n'
+        'classes = ["fighter"]\ncasting_time = "action"\nrange_ft = 90\n'
+        'aoe = "cylinder(20)"\nconcentration = true\nritual = false\n'
+        'effect = "aoe_save_damage"\ndamage_die_count = 0\n'
+        'damage_die_size = 0\ndamage_type = ""\nscaling = "none"\n'
+        'save_ability = "con"\nsave_success = "none"\n'
+        'condition = "poisoned"\nduration_rounds = 10\nstatus = "active"\n'
+    )
+    ruleset = load_ruleset(_minimal_ruleset(tmp_path, {"spells.toml": row}))
+    gas = ruleset.spell("gas")
+    assert gas.damage_die_count == 0 and gas.damage_die_size == 0
+    assert gas.damage_type == "" and gas.condition == "poisoned"

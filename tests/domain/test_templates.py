@@ -148,3 +148,23 @@ def test_line_overhanging_the_low_edge_is_clipped() -> None:
     # Width 5 around a ray along the top row would extend to y=-1: clip.
     squares = set(template_squares(board(), Square(0, 0), "line(10,5)", Square(2, 0), None))
     assert squares == {Square(x, 0) for x in range(0, 2)}
+
+
+def test_cylinder_template_matches_sphere_disc_squares() -> None:
+    origin = Square(5, 5)
+    for radius in (10, 20):
+        cylinder = template_squares(
+            board(), origin, f"cylinder({radius})", origin, None
+        )
+        sphere = template_squares(board(), origin, f"sphere({radius})", origin, None)
+        assert cylinder == sphere
+
+
+def test_cylinder_excludes_squares_without_line_of_effect() -> None:
+    squares = set(
+        template_squares(
+            board_with_wall(), Square(2, 2), "cylinder(15)", Square(2, 2), None
+        )
+    )
+    assert Square(5, 2) not in squares  # the wall square itself: no line of effect
+    assert Square(4, 2) in squares  # the square before the wall is affected

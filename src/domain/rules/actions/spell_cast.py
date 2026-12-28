@@ -901,12 +901,16 @@ class SpellCastResolver:
         if check.success and spell.save_success == "none":
             return
         count, size = self._damage_dice(spell, proposal.slot_level, actor)
-        damage = self._dice.roll(count, size).total + spell.damage_bonus
-        if check.success:
-            damage = damage // 2
-        apply_damage_and_drop(
-            game, combat, collector, target, max(0, damage), dice=self._dice
-        )
+        # Spell-vocabulary-growth Task 3: a condition-only aoe_save_damage
+        # row (stinking cloud) carries no damage dice; the save still rolls
+        # and a failed save lands the condition rider below.
+        if count > 0:
+            damage = self._dice.roll(count, size).total + spell.damage_bonus
+            if check.success:
+                damage = damage // 2
+            apply_damage_and_drop(
+                game, combat, collector, target, max(0, damage), dice=self._dice
+            )
         # Deviation-closures C3a: an aoe_save_damage row may carry a
         # condition rider (sunburst's blindness) — a failed save lands it
         # after the damage; a made save lands nothing.

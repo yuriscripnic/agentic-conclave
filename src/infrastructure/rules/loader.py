@@ -38,7 +38,7 @@ from domain.rules.statblock import Statblock
 _DIAGONAL_RULES = frozenset({"5_10_5", "5_5_5"})
 
 _AOE_PATTERN = re.compile(
-    r"^(?:sphere|cube|cone)\((\d+)\)$|^line\((\d+),(\d+)\)$"
+    r"^(?:sphere|cube|cone|cylinder)\((\d+)\)$|^line\((\d+),(\d+)\)$"
 )
 
 _DAMAGE_EFFECTS = frozenset(
@@ -55,6 +55,21 @@ _CONDITION_EFFECTS = frozenset(
 # Spell-vocabulary-growth Task 1: multi-target rows are limited to the
 # three per-target resolvers.
 _MULTI_TARGET_EFFECTS = frozenset({"heal", "spell_attack_damage", "save_damage"})
+
+
+def _condition_only_aoe(row: dict[str, Any]) -> bool:
+    """A condition-carrying aoe_save_damage row with no damage dice
+    (spell-vocabulary-growth Task 3: stinking cloud's no-damage rider)."""
+    condition = row.get("condition", "")
+    return (
+        _row_effect(row) == "aoe_save_damage"
+        and isinstance(condition, str)
+        and bool(condition.strip())
+        and row.get("damage_die_count", 0) == 0
+        and row.get("damage_die_size", 0) == 0
+        and not isinstance(row.get("damage_die_count", 0), bool)
+        and not isinstance(row.get("damage_die_size", 0), bool)
+    )
 
 
 @dataclass(frozen=True)
@@ -395,7 +410,8 @@ def _validate_aoe(value: str, where: str) -> str:
     if match is None or not sizes or min(sizes) < 1:
         raise RulesetError(
             f"{where} aoe must be empty or one of sphere(n), cube(n), "
-            f"line(n,n), cone(n) with n a positive int, got {value!r}"
+            f"cylinder(n), line(n,n), cone(n) with n a positive int, "
+            f"got {value!r}"
         )
     return value
 
@@ -742,7 +758,7 @@ def _scaling(row: dict[str, Any], where: str, level: int) -> str:
 def _damage_dice(row: dict[str, Any], where: str, spell_id: str) -> tuple[int, int]:
     count = _non_negative(row, "damage_die_count", where, default=0)
     size = _non_negative(row, "damage_die_size", where, default=0)
-    if _row_effect(row) in _DICE_EFFECTS:
+    if _row_effect(row) in _DICE_EFFECTS and not _condition_only_aoe(row):
         if count < 1:
             raise RulesetError(f"{where} damage_die_count must be >= 1, got {count}")
         if size not in DIE_SIZES:
@@ -770,12 +786,17 @@ def _damage_bonus(row: dict[str, Any], where: str, spell_id: str) -> int:
     bonus = _non_negative(row, "damage_bonus", where, default=0)
     if _row_effect(row) not in _DAMAGE_EFFECTS and bonus != 0:
         raise RulesetError(f"{where} damage_bonus must be 0 for a non-damage effect")
+    if _condition_only_aoe(row) and bonus != 0:
+        raise RulesetError(f"{where} damage_bonus must be 0 without damage dice")
     return bonus
 
 
 def _damage_type(row: dict[str, Any], where: str, spell_id: str) -> str:
     value = _optional_string(row, "damage_type", where)
-    if _row_effect(row) in _DICE_EFFECTS and not value:
+    if _condition_only_aoe(row):
+        if value:
+            raise RulesetError(f"{where} damage_type must be empty without damage dice")
+    elif _row_effect(row) in _DICE_EFFECTS and not value:
         raise RulesetError(f"{where} damage_type must be a non-empty string")
     if _row_effect(row) not in _DICE_EFFECTS and value:
         raise RulesetError(f"{where} damage_type must be empty for a non-damage effect")
