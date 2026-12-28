@@ -119,17 +119,25 @@ def _brief(
 
 
 def build_perception(
-    view: GameView, actor_id: str, *, diagonal_rule: str = "5_10_5"
+    view: GameView,
+    actor_id: str,
+    *,
+    diagonal_rule: str = "5_10_5",
+    require_active: bool = True,
 ) -> AgentPerception:
     """Project the actor's slice of the GameView: identity, position, own spell
     readiness, and observable opponent state — nothing hidden (§20).
 
     ``diagonal_rule`` is the active ruleset's grid cost model (R2): opponent
     distances must match the engine's movement/reach arithmetic, so the caller
-    threads the rule it configured the engine with (spec §2.1)."""
+    threads the rule it configured the engine with (spec §2.1).
+
+    ``require_active=False`` builds the slice for a reacting combatant who is
+    not the active actor (an opportunity attack happens on someone else's
+    turn; reaction-economy §2.6)."""
     if view.combat is None or view.combat.active_actor_id is None:
         raise AgentNotInCombatError(f"character {actor_id} has no active combat turn")
-    if view.combat.active_actor_id != actor_id:
+    if require_active and view.combat.active_actor_id != actor_id:
         raise AgentNotInCombatError(
             f"character {actor_id} is not the active combatant "
             f"(active: {view.combat.active_actor_id})"

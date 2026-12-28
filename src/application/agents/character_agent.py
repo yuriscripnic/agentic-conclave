@@ -8,7 +8,7 @@ from typing import Any
 
 from ai.memory.types import MemoryRecord
 from application.agents.party_board import PartyMessage
-from application.agents.perception import AgentPerception
+from application.agents.perception import AgentPerception, OpponentBrief
 from application.agents.profiles import AgentProfile
 from domain.common.ids import CharacterId
 from domain.rules.actions import (
@@ -16,6 +16,7 @@ from domain.rules.actions import (
     AttackProposal,
     GenericActionProposal,
     MoveProposal,
+    OpportunityAttackProposal,
     SpellCastProposal,
 )
 from domain.space.square import Square
@@ -25,7 +26,16 @@ DECISION_SCHEMA: Mapping[str, Any] = {
     "properties": {
         "action_type": {
             "type": "string",
-            "enum": ["attack", "move", "cast_spell", "dash", "dodge", "disengage"],
+            "enum": [
+                "attack",
+                "move",
+                "cast_spell",
+                "dash",
+                "dodge",
+                "disengage",
+                "opportunity_attack",
+                "decline",
+            ],
         },
         "target_id": {"type": "string"},
         "square": {
@@ -69,6 +79,19 @@ class AgentDecision:
     public_message: str
     party_message: str | None = None
     memory_note: str | None = None
+
+
+@dataclass(frozen=True)
+class ReactionContext:
+    """The enemy's view of an opportunity attack trigger (spec §2.6).
+
+    The mover is the one legal target; the mapper fixes the proposal's target
+    from this context, never from the model's output."""
+
+    actor_id: CharacterId
+    perception: AgentPerception
+    mover: OpponentBrief
+    provoking_square: Square
 
 
 class CharacterAgent:
@@ -159,6 +182,61 @@ class CharacterAgent:
             lines.append(f"Your previous action was rejected: {rejection}. Choose again.")
         return "\n".join(lines)
 
+    def build_reaction_system_prompt(self) -> str:
+        return (
+            f"You are {self._profile.character_name}, a {self._profile.character_class} "
+            "in a tabletop role-playing combat.\n"
+            f"Personality: {self._profile.persona}\n"
+            f"Objective: {self._profile.objective}\n"
+            "\n"
+            "An enemy just moved out of your reach, triggering an opportunity attack.\n"
+            "Rules:\n"
+            "- Choose exactly one action_type: opportunity_attack to strike the "
+            "mover, or decline to let them go.\n"
+            "- opportunity_attack: no target_id is needed; the mover is the only "
+            "legal target.\n"
+            "- decline: no parameters.\n"
+            "- Taking the attack spends your reaction for this round.\n"
+            "- The rules engine validates the attack: an illegal one is rejected "
+            "and you must choose again.\n"
+            '- Reply ONLY with a JSON object: action_type ("opportunity_attack" or '
+            '"decline"), public_message (a short first-person battle cry or '
+            "rationale; never hidden reasoning), and optionally party_message and "
+            "memory_note (each one short sentence).\n"
+            "- No other keys, no prose outside the JSON."
+        )
+
+    def build_reaction_user_prompt(
+        self, context: ReactionContext, *, rejection: str | None = None
+    ) -> str:
+        perception = context.perception
+        me = perception.self_view
+        conditions = ", ".join(me.conditions) if me.conditions else "none"
+        mover = context.mover
+        destination = (
+            f" to {_coords(mover.square)}" if mover.square is not None else ""
+        )
+        lines = [
+            f"Round {perception.round_number}. Reaction trigger: {mover.name} "
+            f"({mover.id}) left your reach, moving from "
+            f"{_coords(context.provoking_square)}{destination}.",
+            f"You: {me.name} (level {me.level}, {me.character_class}), "
+            f"HP {me.hp_current}/{me.hp_max}, AC {me.armor_class}, "
+            f"conditions: {conditions}.",
+        ]
+        if perception.self_square is not None:
+            lines.append(f"Position: {_coords(perception.self_square)}.")
+        lines.append("Opponents:")
+        lines.append(
+            f"- {mover.id}: {mover.name} "
+            f"({'defeated' if mover.is_defeated else 'standing'})"
+            + (f" at {_coords(mover.square)}" if mover.square is not None else "")
+        )
+        lines.append(f"Turn order: {', '.join(perception.initiative_order)}")
+        if rejection is not None:
+            lines.append(f"Your previous decision was rejected: {rejection}. Choose again.")
+        return "\n".join(lines)
+
     def map_decision(
         self, data: Mapping[str, Any], perception: AgentPerception
     ) -> AgentDecision:
@@ -187,6 +265,35 @@ class CharacterAgent:
                 f"unsupported action_type: {action_type!r}"
             )
         proposal = dispatch[action_type](data, perception)
+        return AgentDecision(
+            proposal=proposal,
+            public_message=public_message.strip(),
+            party_message=self._map_note(data.get("party_message")),
+            memory_note=self._map_note(data.get("memory_note")),
+        )
+
+    def map_reaction_decision(
+        self, data: Mapping[str, Any], context: ReactionContext
+    ) -> AgentDecision | None:
+        """Map a reaction decision from the enemy's ReactionContext.
+
+        ``decline`` is legal and yields ``None`` (no proposal). The mover is
+        fixed by the context; the model never chooses the target."""
+        action_type = data.get("action_type")
+        public_message = data.get("public_message")
+        if not isinstance(public_message, str) or not public_message.strip():
+            raise InvalidAgentDecisionError("public_message must be a non-empty string")
+        if action_type == "decline":
+            return None
+        if action_type != "opportunity_attack":
+            raise InvalidAgentDecisionError(
+                f"unsupported reaction action_type: {action_type!r}"
+            )
+        proposal = OpportunityAttackProposal(
+            actor_id=context.actor_id,
+            target_id=CharacterId(context.mover.id),
+            provoking_square=context.provoking_square,
+        )
         return AgentDecision(
             proposal=proposal,
             public_message=public_message.strip(),

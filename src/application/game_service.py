@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import secrets
 from collections.abc import Iterable, Mapping
+from typing import Protocol
 
 from application.commands import (
     AddCharacterCommand,
@@ -106,6 +107,14 @@ def _weapon_from_spec(spec: WeaponSpec) -> Weapon:
     )
 
 
+class ReactionDecider(Protocol):
+    """Application port: decide an enemy's reaction through the agent pipeline."""
+
+    def decide(
+        self, game: Game, combat: Combat, trigger: OpportunityAttackTrigger
+    ) -> OpportunityAttackProposal | None: ...
+
+
 class GameService:
     def __init__(
         self,
@@ -115,6 +124,7 @@ class GameService:
         world: WorldMap | None = None,
         battle_map: BattleMap | None = None,
         ruleset: Ruleset | None = None,
+        reaction_decider: ReactionDecider | None = None,
     ) -> None:
         self._games = game_repository
         self._events = event_repository
@@ -127,6 +137,9 @@ class GameService:
         # Bridge design §5: actors whose combat turns are driven outside the
         # enemy chain (an agent-controlled enemy through AgentTurnService).
         self._deferred_actors: dict[GameId, set[str]] = {}
+        # Reaction-economy §2.6: enemy-held triggers are answered by the
+        # agent pipeline; without a decider the deterministic fallback is decline.
+        self._reaction_decider = reaction_decider
 
     # -- helpers ---------------------------------------------------------
 
@@ -158,6 +171,10 @@ class GameService:
         """The active ruleset for application-layer consumers (the agent
         fallback's caster and cantrip lookups, Bridge design §4)."""
         return self._ruleset
+
+    def set_reaction_decider(self, decider: ReactionDecider | None) -> None:
+        """Wire the agent pipeline that answers enemy-held reaction triggers."""
+        self._reaction_decider = decider
 
     def _persist(self, game: Game) -> list[EventEnvelope]:
         drained = self._collector(game).drain()
@@ -378,30 +395,49 @@ class GameService:
     ) -> None:
         """Answer pending triggers in the order they were raised (design §2.6).
 
-        Enemy-side (AI) triggers are answered here: until the agent decision
-        pipeline is wired (reaction-economy Task 5), the deterministic
-        fallback is decline — no attack, no reaction spent. Party-held
+        Enemy-side (AI) triggers go through the wired agent decision pipeline
+        (``ReactionTurnService``); its proposal is resolved here through the
+        normal engine reaction path, and a decline, model failure, invalid
+        decision, or retry exhaustion records ``OpportunityAttackDeclined``
+        (the deterministic fallback is always decline). Each enemy trigger is
+        popped before its decision so a crash cannot replay it. Party-held
         triggers stay queued for ``submit_reaction`` and surface in the view.
         If combat ends, every leftover trigger is discarded.
         """
         if combat.status is not CombatStatus.ACTIVE:
             combat.pending_reactions.clear()
             return
-        remaining: list[OpportunityAttackTrigger] = []
-        for trigger in combat.pending_reactions:
-            if game.side_of(trigger.enemy_id) == "enemies":
+        engine = self._engine(game)
+        index = 0
+        while index < len(combat.pending_reactions):
+            trigger = combat.pending_reactions[index]
+            if game.side_of(trigger.enemy_id) != "enemies":
+                # A party combatant answers through submit_reaction, which
+                # validates ownership of the OLDEST pending trigger.
+                index += 1
+                continue
+            # Pop before deciding/resolving: a crash mid-chain can never
+            # replay a trigger whose reaction may already be spent.
+            trigger = combat.pending_reactions.pop(index)
+            proposal: OpportunityAttackProposal | None = None
+            if self._reaction_decider is not None:
+                proposal = self._reaction_decider.decide(game, combat, trigger)
+                if proposal is not None and (
+                    proposal.actor_id != trigger.enemy_id
+                    or proposal.target_id != trigger.mover_id
+                ):
+                    proposal = None  # only the trigger's actor/mover are legal
+            if proposal is not None:
+                engine.resolve(game, combat, proposal, collector)
+            else:
                 collector.record(
                     OpportunityAttackDeclined(
                         enemy_id=trigger.enemy_id, mover_id=trigger.mover_id
                     )
                 )
-            else:
-                # A party combatant answers through submit_reaction, which
-                # validates ownership of the OLDEST pending trigger.
-                remaining.append(trigger)
-        combat.pending_reactions[:] = remaining
-        if combat.status is CombatStatus.ENDED:
-            combat.pending_reactions.clear()
+            if combat.status is CombatStatus.ENDED:
+                combat.pending_reactions.clear()
+                return
 
     def submit_reaction(self, command: SubmitReactionCommand) -> TurnReport:
         """Answer the oldest pending reaction trigger (reaction-economy §2.7).
