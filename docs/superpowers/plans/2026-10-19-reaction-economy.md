@@ -77,9 +77,9 @@ docs/superpowers/plans/README.md            # row 29 → Done (T6)
 
 **Interfaces:** `OpportunityAttackTriggered(mover_id, enemy_id, from_square, to_square)` and `OpportunityAttackDeclined(enemy_id, mover_id)` events; `MoveResolver.resolve` appends `OpportunityAttackTrigger(mover_id, enemy_id, from_square, to_square)` to `combat.pending_reactions` and records `OpportunityAttackTriggered` for each hostile, non-defeated, non-incapacitated positioned enemy with `distance_ft(old, enemy) <= 5` and `distance_ft(new, enemy) > 5` and mover not in `combat.disengaging`. Add the conformance block pinning the SRD OA sentence in the seeded scene.
 
-- [ ] **Step 1: failing tests** — `test_leaving_reach_appends_one_trigger_per_hostile_enemy`; `test_disengaging_move_raises_no_trigger`; `test_move_within_reach_raises_no_trigger`; `test_trigger_records_from_and_to_squares`; `test_incapacitated_enemy_raises_no_trigger`; conformance `test_opportunity_attack_trigger_conformance` (move out of reach → exactly one trigger; disengage first → none).
-- [ ] **Step 2: FAIL** → **Step 3: implement** the events and the post-move scan (pure position/disengage arithmetic; no dice) → **Step 4: PASS** →
-- [ ] **Step 5: full suite + commit** — `feat(rules): opportunity attack triggers on leaving melee reach`.
+- [x] **Step 1: failing tests** — `test_leaving_reach_appends_one_trigger_per_hostile_enemy`; `test_disengaging_move_raises_no_trigger`; `test_move_within_reach_raises_no_trigger`; `test_trigger_records_from_and_to_squares`; `test_incapacitated_enemy_raises_no_trigger`; conformance `test_opportunity_attack_trigger_conformance` (move out of reach → exactly one trigger; disengage first → none).
+- [x] **Step 2: FAIL** → **Step 3: implement** the events and the post-move scan (pure position/disengage arithmetic; no dice) → **Step 4: PASS** →
+- [x] **Step 5: full suite + commit** — `feat(rules): opportunity attack triggers on leaving melee reach`.
 
 ### Task 4: Application wiring — drain, submit_reaction, view
 
