@@ -76,7 +76,7 @@ suite makes each closure safe), then new rules content, then measurement.
 | 27 | `2026-10-19-conditions-completion.md` | Charmed and exhaustion conditions with mechanical effects; petrified stays deferred unless vocabulary grows | Complete |
 | 28 | `2026-10-19-armor-equipment-data.md` | Armor item data file, AC from armor data, don/doff off real data | Complete |
 | 29 | `2026-10-19-reaction-economy.md` | Reaction pool, opportunity attacks, reaction trigger wiring | Complete |
-| 30 | `<date>-spell-vocabulary-growth.md` | Activate deferred spells by bucket (largest vocabulary gaps first) | Planned |
+| 30 | `2026-10-19-spell-vocabulary-growth.md` | Activate deferred spells by bucket (largest vocabulary gaps first) | Complete |
 | 31 | `<date>-evaluation-metrics.md` | CLAUDE.md §65 metric set: legal action rate, invalid tool calls, rule adherence, memory relevance, information leakage, cost/latency per game | Planned |
 
 Row 25 completion note: Tasks 1-5 and 7 shipped as planned. Task 6 (suite
@@ -128,6 +128,23 @@ attacks). Readied actions, reaction spells, reach > 5 ft weapons, other
 triggers, and a human reaction UI remain deferred as the spec records;
 parked review minors (stale-trigger lifetime, no production composition root
 for `ReactionTurnService`) are recorded in the plan ledger.
+
+Row 30 completion note: all five tasks shipped and reviewed clean (commits
+c3ab283..0694754; tick commits through c0b80c7). Twelve deferred SRD spells are
+active across three machinery buckets: multi-target casts (mass_healing_word,
+prayer_of_healing, mass_cure_wounds, scorching_ray, chain_lightning, with
+`SpellCastProposal.target_ids`/`SpellData.targets_count` and all-or-nothing
+validation), duration-tracked numeric buffs (longstrider, expeditious_retreat,
+shield_of_faith, haste, with `Combat.buffs`, `ActiveBuff`, AC/movement consult
+lookups, duration ticks and concentration-break clearing), and the cylinder AoE
+template (flame_strike, ice_storm, stinking_cloud, sharing the sphere disc with
+line-of-effect semantics). A controller ruling corrected the plan's buff
+durations to SRD-accurate rounds (600/100/100/10). The coverage report now
+shows 56 active / 229 deferred (285 total) with all 24 reason buckets mapped and
+the new deviations registered (haste extra-Attack rider and detrimental end,
+chain_lightning jump geometry, cylinder height, ice_storm split damage,
+prayer_of_healing casting time, upcast scaling). Deferred minors are recorded
+in the plan ledger; none block the roadmap.
 
 ## Known documentation gaps (resolve before the corresponding plan)
 
