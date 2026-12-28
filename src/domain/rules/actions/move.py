@@ -130,10 +130,13 @@ class MoveResolver:
         """Append one trigger per hostile enemy whose reach the mover left.
 
         Pure position/side/condition arithmetic (reaction-economy design
-        §2.4): no dice. Disengaging suppresses every trigger. Triggers are
+        §2.4): no dice. Disengaging suppresses every trigger (and so does an
+        unseen mover: SRD 5.2 "a creature that you can see"). Triggers are
         appended in ``combat.positions`` order and are never auto-resolved.
         """
         if mover_id in combat.disengaging:
+            return
+        if mover_id in combat.hidden:
             return
         mover_side = game.side_of(mover_id)
         for enemy_id, enemy_square in combat.positions.items():

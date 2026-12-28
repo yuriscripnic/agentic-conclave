@@ -99,4 +99,5 @@ SRD 5.2 deviations the R1-R9 programmes and the Part IV closure plans deliberate
 - charmed's "charmer has advantage on social interaction checks with the target" is deferred: no check-with-target vocabulary exists (row 27);
 - charmed's narrative text (the charmer can't hear the charmed creature's telepathy and the like) has no mechanical substrate and is not modeled (row 27);
 - exhaustion levels 1 and 3's saving-throw half and level 4's hit-point maximum halved are deferred: no partial-speed, save-mode, or hp-max vocabulary exists (row 27);
-- level-6 death at application is the only exhaustion transition shipped; no forced-march or food-and-water rule advances levels in play (row 27).
+- level-6 death at application is the only exhaustion transition shipped; no forced-march or food-and-water rule advances levels in play (row 27);
+- reaction economy (row 29) covers opportunity attacks at 5 ft reach only: one attack per reaction (Extra Attack does not apply) and no trigger for a hidden mover; readied-action triggers, reaction spells, reach > 5 ft weapons, other triggers, and a human reaction UI are deferred (row 29).

@@ -334,7 +334,11 @@ _DEVIATIONS: tuple[str, ...] = (
     " maximum halved are deferred: no partial-speed, save-mode, or hp-max"
     " vocabulary exists (row 27);",
     "- level-6 death at application is the only exhaustion transition shipped;"
-    " no forced-march or food-and-water rule advances levels in play (row 27).",
+    " no forced-march or food-and-water rule advances levels in play (row 27);",
+    "- reaction economy (row 29) covers opportunity attacks at 5 ft reach only:"
+    " one attack per reaction (Extra Attack does not apply) and no trigger for"
+    " a hidden mover; readied-action triggers, reaction spells, reach > 5 ft"
+    " weapons, other triggers, and a human reaction UI are deferred (row 29).",
 )
 
 

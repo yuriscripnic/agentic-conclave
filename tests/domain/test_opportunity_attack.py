@@ -64,13 +64,13 @@ def _weapon(weapon_id: str, name: str, die_size: int, range_ft: int = 5) -> Weap
     )
 
 
-def _fighter(name: str = "Arin") -> Character:
+def _fighter(name: str = "Arin", level: int = 1) -> Character:
     return Character(
         id=CharacterId.generate(),
         name=name,
         character_type=CharacterType.PLAYER_CHARACTER,
         character_class=CharacterClass.FIGHTER,
-        level=1,
+        level=level,
         ability_scores=AbilityScores(
             strength=16,
             dexterity=13,
@@ -323,6 +323,37 @@ def test_opportunity_attack_resolves_through_attack_chain() -> None:
     assert combat.economy.action_taken is False
 
 
+def test_opportunity_attack_with_extra_attack_makes_one_attack() -> None:
+    # SRD: an opportunity attack is one attack; Extra Attack applies to the
+    # Attack action, not the reaction.
+    hero = _fighter(level=5)
+    goblin = _goblin(hp=30)
+    seed = _seed_after_init_rolls([15])
+    game, engine, combat, collector = _scene(
+        seed, hero, goblin, order=[goblin.id, hero.id]
+    )
+    assert combat.active_actor() == goblin.id
+    proposal = OpportunityAttackProposal(actor_id=hero.id, target_id=goblin.id)
+
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid, result.reason
+    resolved = [
+        event for event in collector.events if event.event_type == "attack_resolved"
+    ]
+    assert len(resolved) == 1
+    assert resolved[0].payload["hit"] is True
+    assert (
+        len(
+            [
+                event
+                for event in collector.events
+                if event.event_type == "damage_applied"
+            ]
+        )
+        == 1
+    )
+
+
 # --- Task 3: MoveResolver trigger scan + events --------------------------------
 
 
@@ -442,6 +473,26 @@ def test_trigger_records_from_and_to_squares() -> None:
         "from_square": {"x": 0, "y": 0},
         "to_square": {"x": 1, "y": 3},
     }
+
+
+def test_hidden_mover_raises_no_trigger() -> None:
+    fighter = _fighter()
+    goblin = _goblin()
+    game, engine, combat, collector = _scene(
+        0, fighter, goblin, order=[fighter.id, goblin.id]
+    )
+    combat.hidden.add(fighter.id)
+    result = engine.resolve(
+        game,
+        combat,
+        MoveProposal(actor_id=fighter.id, square=Square(0, 2)),
+        collector,
+    )
+    assert result.valid, result.reason
+    assert combat.pending_reactions == []
+    assert "opportunity_attack_triggered" not in [
+        event.event_type for event in collector.events
+    ]
 
 
 def test_incapacitated_enemy_raises_no_trigger() -> None:

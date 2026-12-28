@@ -116,13 +116,18 @@ the `reaction=True` validation path with the trigger's provoking square
 threaded through for pre-move range geometry; `MoveResolver` records
 `OpportunityAttackTriggered` and `OpportunityAttackDeclined`; and
 `SubmitReactionCommand`/`submit_reaction` (with `GameView.pending_reactions`)
-drains triggers after a move, answered for AI-controlled enemies by
-`ReactionTurnService` through the agent decision pipeline with a
-deterministic decline fallback. Readied actions, reaction spells, reach > 5 ft
-weapons, other triggers, and a human reaction UI remain deferred as the spec
-records; parked review minors (Extra Attack on an opportunity attack,
-stale-trigger lifetime, no production composition root for
-`ReactionTurnService`) are recorded in the plan ledger.
+drains triggers after a move. `GameService` accepts a `ReactionDecider` and
+`ReactionTurnService` wires itself into it when constructed through the agent
+decision pipeline with a deterministic decline fallback; however,
+`src/session/factory.py` has no enemy-agent profiles and does not construct
+`ReactionTurnService`, so factory-built games use the deterministic decline
+fallback for AI-side triggers. The final review fix wave added the SRD
+visibility check (a hidden mover provokes no trigger) and capped reaction
+resolves to one attack (Extra Attack no longer applies to opportunity
+attacks). Readied actions, reaction spells, reach > 5 ft weapons, other
+triggers, and a human reaction UI remain deferred as the spec records;
+parked review minors (stale-trigger lifetime, no production composition root
+for `ReactionTurnService`) are recorded in the plan ledger.
 
 ## Known documentation gaps (resolve before the corresponding plan)
 

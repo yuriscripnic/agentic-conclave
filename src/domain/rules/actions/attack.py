@@ -279,8 +279,11 @@ class AttackResolver:
         )
         # The mode is computed once and reused for the Extra Attack repeats:
         # the attacker's and target's conditions persist across the attacks
-        # within one action, and reusing it keeps the set simple.
-        for index in range(1 + self._extra_attack_count(actor)):
+        # within one action, and reusing it keeps the set simple. An
+        # opportunity attack is one attack (SRD 5.2): Extra Attack applies to
+        # the Attack action only, never to the reaction.
+        attacks = 1 if reaction else 1 + self._extra_attack_count(actor)
+        for index in range(attacks):
             if index > 0 and target.is_dead():
                 # A dead target is out; a dying or stabilized one (0 hp,
                 # unconscious) can still be attacked (pre-ruled, R8 spec §3).
