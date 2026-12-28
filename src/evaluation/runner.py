@@ -225,6 +225,7 @@ def _summarize_invocation(invocation: LLMInvocation) -> InvocationSummary:
         input_tokens=invocation.input_tokens,
         output_tokens=invocation.output_tokens,
         estimated_cost_usd=invocation.estimated_cost_usd,
+        retrieval_count=invocation.retrieval_count,
     )
 
 

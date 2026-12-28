@@ -22,6 +22,7 @@ def _invocation(**overrides: object) -> InvocationSummary:
         "input_tokens": 10,
         "output_tokens": 5,
         "estimated_cost_usd": None,
+        "retrieval_count": 0,
     }
     values.update(overrides)
     return InvocationSummary(**values)  # type: ignore[arg-type]
@@ -291,6 +292,40 @@ def test_fallback_rate_measures_fallback_turns() -> None:
     metrics = compute_metrics(_result((run,)))
 
     assert metrics["fallback_rate"] == 0.5
+
+
+def test_memory_retrievals_per_game_sums_retrieval_counts() -> None:
+    runs = (
+        _run(
+            0,
+            invocations=(
+                _invocation(retrieval_count=2),
+                _invocation(retrieval_count=1),
+            ),
+        ),
+        _run(1, invocations=(_invocation(retrieval_count=3),)),
+    )
+
+    metrics = compute_metrics(_result(runs))
+
+    assert metrics["memory_retrievals_per_game"] == 3  # (3 + 3) / 2
+    assert compute_metrics(_result(()))["memory_retrievals_per_game"] is None
+
+
+def test_memory_retrievals_per_turn_averages_turn_retrievals() -> None:
+    run = _run(
+        0,
+        turns=(
+            _turn(memory_retrieved=1),
+            _turn(memory_retrieved=2),
+        ),
+    )
+
+    metrics = compute_metrics(_result((run,)))
+
+    assert metrics["memory_retrievals_per_turn"] == 1.5
+    no_turns = compute_metrics(_result((_run(1),)))
+    assert no_turns["memory_retrievals_per_turn"] is None
 
 
 def test_empty_result_yields_none_not_crashes() -> None:

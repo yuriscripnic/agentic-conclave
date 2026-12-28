@@ -51,6 +51,7 @@ class InvocationSummary:
     input_tokens: int | None
     output_tokens: int | None
     estimated_cost_usd: float | None
+    retrieval_count: int
 
 
 @dataclass(frozen=True)

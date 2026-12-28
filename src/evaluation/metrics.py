@@ -28,6 +28,8 @@ def compute_metrics(result: ScenarioResult) -> Metrics:
         "rule_adherence": _rule_adherence(runs),
         "fallback_rate": _fallback_rate(runs),
         "invalid_decision_count": _invalid_decision_count(runs),
+        "memory_retrievals_per_game": _memory_retrievals_per_game(runs),
+        "memory_retrievals_per_turn": _memory_retrievals_per_turn(runs),
     }
 
 
@@ -158,3 +160,23 @@ def _invalid_decision_count(runs: tuple[RunRecord, ...]) -> int:
             else:
                 total += turn.action_attempts
     return total
+
+
+def _memory_retrievals_per_game(runs: tuple[RunRecord, ...]) -> int | None:
+    """Total memory retrievals summed over runs, divided by the run count."""
+    if not runs:
+        return None
+    total = sum(
+        invocation.retrieval_count
+        for run in runs
+        for invocation in run.invocation_summaries
+    )
+    return total // len(runs)
+
+
+def _memory_retrievals_per_turn(runs: tuple[RunRecord, ...]) -> float | None:
+    """Mean memory retrievals over agent turns; None when no agent turns."""
+    turns = [turn for run in runs for turn in run.turns]
+    if not turns:
+        return None
+    return sum(turn.memory_retrieved for turn in turns) / len(turns)
