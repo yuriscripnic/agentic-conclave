@@ -72,15 +72,29 @@ Deferred spells by first deferred reason:
 
 | Reason | Count | Vocabulary gap |
 |---|---|---|
+| AC formula override is not in implemented vocabulary | 1 | unmapped vocabulary gap |
+| bespoke buff effect is not in implemented vocabulary | 2 | unmapped vocabulary gap |
+| bespoke spell semantics are not in implemented vocabulary | 4 | unmapped vocabulary gap |
 | condition or forced behavior is not in implemented vocabulary | 26 | the condition or forced behavior it applies is outside the condition registry |
-| cylinder template is not in implemented vocabulary | 12 | no cylinder AoE template on the grid |
 | effect is not in implemented vocabulary | 83 | the spell's mechanical effect has no implemented effect verb |
 | effect not in implemented vocabulary | 1 | the spell's mechanical effect has no implemented effect verb |
-| multi-target or sustained effect is not in implemented vocabulary | 51 | no multi-target selection or round-over-round sustained effect support |
+| enemy roll-penalty debuff is not in implemented vocabulary | 1 | unmapped vocabulary gap |
+| flat no-dice healing is not in implemented vocabulary | 1 | unmapped vocabulary gap |
+| max-HP or temporary-HP change is not in implemented vocabulary | 2 | unmapped vocabulary gap |
+| movement modifier buff is not in implemented vocabulary | 1 | unmapped vocabulary gap |
+| multi-area template placement is not in implemented vocabulary | 2 | unmapped vocabulary gap |
+| out-of-combat or ritual utility is not in implemented vocabulary | 10 | unmapped vocabulary gap |
+| protective ward or forced-target effect is not in implemented vocabulary | 1 | unmapped vocabulary gap |
 | raising or creating undead is not in implemented vocabulary | 2 | no undead creation (a summoning gap plus an NPC-spawning gap) |
+| reaction cast is not in implemented vocabulary | 1 | unmapped vocabulary gap |
+| resistance or immunity buff is not in implemented vocabulary | 6 | unmapped vocabulary gap |
 | summoning a creature or object is not in implemented vocabulary | 14 | no runtime creature/object summoning |
+| sustained effect is not in implemented vocabulary | 10 | unmapped vocabulary gap |
+| sustained illusion is not in implemented vocabulary | 4 | unmapped vocabulary gap |
 | transformation or terrain change is not in implemented vocabulary | 14 | no polymorph-style transformation or terrain mutation |
 | travel or planar effect is not in implemented vocabulary | 13 | no travel/planar movement mechanics |
+| vision or sense effect is not in implemented vocabulary | 13 | unmapped vocabulary gap |
+| vision-blocking or light-level effect is not in implemented vocabulary | 4 | unmapped vocabulary gap |
 | wall or barrier template is not in implemented vocabulary | 13 | no wall/barrier template that creates blocking terrain |
 
 ## Documented deviations

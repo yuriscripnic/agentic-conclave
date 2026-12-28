@@ -568,7 +568,7 @@ name = "Bane"
 level = 1
 classes = ["cleric"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "enemy roll-penalty debuff is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "charm_person"
@@ -624,7 +624,7 @@ name = "Create or Destroy Water"
 level = 1
 classes = ["cleric"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "out-of-combat or ritual utility is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "detect_evil_and_good"
@@ -632,7 +632,7 @@ name = "Detect Evil and Good"
 level = 1
 classes = ["cleric"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "vision or sense effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "detect_poison_and_disease"
@@ -640,7 +640,7 @@ name = "Detect Poison and Disease"
 level = 1
 classes = ["cleric"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "vision or sense effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "disguise_self"
@@ -679,7 +679,7 @@ name = "False Life"
 level = 1
 classes = ["wizard"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "max-HP or temporary-HP change is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "feather_fall"
@@ -687,7 +687,7 @@ name = "Feather Fall"
 level = 1
 classes = ["wizard"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "reaction cast is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "find_familiar"
@@ -711,7 +711,7 @@ name = "Fog Cloud"
 level = 1
 classes = ["wizard"]
 status = "deferred"
-deferred_reason = "cylinder template is not in implemented vocabulary"
+deferred_reason = "vision-blocking or light-level effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "grease"
@@ -759,7 +759,7 @@ name = "Illusory Script"
 level = 1
 classes = ["wizard"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "out-of-combat or ritual utility is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "inflict_wounds"
@@ -786,7 +786,7 @@ name = "Jump"
 level = 1
 classes = ["wizard"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "movement modifier buff is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "longstrider"
@@ -817,7 +817,7 @@ name = "Mage Armor"
 level = 1
 classes = ["wizard"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "AC formula override is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "protection_from_evil_and_good"
@@ -825,7 +825,7 @@ name = "Protection from Evil and Good"
 level = 1
 classes = ["cleric", "wizard"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "resistance or immunity buff is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "purify_food_and_drink"
@@ -833,7 +833,7 @@ name = "Purify Food and Drink"
 level = 1
 classes = ["cleric"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "out-of-combat or ritual utility is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "ray_of_sickness"
@@ -862,7 +862,7 @@ name = "Sanctuary"
 level = 1
 classes = ["cleric"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "protective ward or forced-target effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "shield"
@@ -901,7 +901,7 @@ name = "Silent Image"
 level = 1
 classes = ["wizard"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "sustained illusion is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "sleep"
@@ -933,7 +933,7 @@ name = "Aid"
 level = 2
 classes = ["cleric"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "max-HP or temporary-HP change is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "alter_self"
@@ -949,7 +949,7 @@ name = "Arcane Lock"
 level = 2
 classes = ["wizard"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "out-of-combat or ritual utility is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "arcanists_magic_aura"
@@ -1017,7 +1017,7 @@ name = "Darkness"
 level = 2
 classes = ["wizard"]
 status = "deferred"
-deferred_reason = "cylinder template is not in implemented vocabulary"
+deferred_reason = "vision-blocking or light-level effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "darkvision"
@@ -1025,7 +1025,7 @@ name = "Darkvision"
 level = 2
 classes = ["wizard"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "vision or sense effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "detect_thoughts"
@@ -1033,7 +1033,7 @@ name = "Detect Thoughts"
 level = 2
 classes = ["wizard"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "vision or sense effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "dragons_breath"
@@ -1073,7 +1073,7 @@ name = "Flaming Sphere"
 level = 2
 classes = ["wizard"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "sustained effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "gentle_repose"
@@ -1089,7 +1089,7 @@ name = "Gust of Wind"
 level = 2
 classes = ["wizard"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "sustained effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "invisibility"
@@ -1129,7 +1129,7 @@ name = "Locate Object"
 level = 2
 classes = ["cleric", "wizard"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "vision or sense effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "magic_mouth"
@@ -1137,7 +1137,7 @@ name = "Magic Mouth"
 level = 2
 classes = ["wizard"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "out-of-combat or ritual utility is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "magic_weapon"
@@ -1218,7 +1218,7 @@ name = "Protection from Poison"
 level = 2
 classes = ["cleric"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "resistance or immunity buff is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "ray_of_enfeeblement"
@@ -1264,7 +1264,7 @@ name = "See Invisibility"
 level = 2
 classes = ["wizard"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "vision or sense effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "shatter"
@@ -1323,7 +1323,7 @@ name = "Warding Bond"
 level = 2
 classes = ["cleric"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "bespoke buff effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "web"
@@ -1355,7 +1355,7 @@ name = "Beacon of Hope"
 level = 3
 classes = ["cleric"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "bespoke buff effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "bestow_curse"
@@ -1379,7 +1379,7 @@ name = "Clairvoyance"
 level = 3
 classes = ["cleric", "wizard"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "vision or sense effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "counterspell"
@@ -1395,7 +1395,7 @@ name = "Create Food and Water"
 level = 3
 classes = ["cleric"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "out-of-combat or ritual utility is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "daylight"
@@ -1403,7 +1403,7 @@ name = "Daylight"
 level = 3
 classes = ["cleric"]
 status = "deferred"
-deferred_reason = "cylinder template is not in implemented vocabulary"
+deferred_reason = "vision-blocking or light-level effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "dispel_magic"
@@ -1509,7 +1509,7 @@ name = "Major Image"
 level = 3
 classes = ["wizard"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "sustained illusion is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "mass_healing_word"
@@ -1547,7 +1547,7 @@ name = "Nondetection"
 level = 3
 classes = ["wizard"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "vision or sense effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "phantom_steed"
@@ -1563,7 +1563,7 @@ name = "Protection from Energy"
 level = 3
 classes = ["cleric", "wizard"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "resistance or immunity buff is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "remove_curse"
@@ -1595,7 +1595,7 @@ name = "Sleet Storm"
 level = 3
 classes = ["wizard"]
 status = "deferred"
-deferred_reason = "cylinder template is not in implemented vocabulary"
+deferred_reason = "vision-blocking or light-level effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "slow"
@@ -1619,7 +1619,7 @@ name = "Spirit Guardians"
 level = 3
 classes = ["cleric"]
 status = "deferred"
-deferred_reason = "cylinder template is not in implemented vocabulary"
+deferred_reason = "sustained effect is not in implemented vocabulary"
 
 # Spell-vocabulary-growth Task 3: a cylinder AoE condition rider.  The
 # SRD cloud deals no damage; the aoe_save_damage path skips the damage roll
@@ -1675,7 +1675,7 @@ name = "Vampiric Touch"
 level = 3
 classes = ["wizard"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "sustained effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "water_breathing"
@@ -1683,7 +1683,7 @@ name = "Water Breathing"
 level = 3
 classes = ["wizard"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "out-of-combat or ritual utility is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "water_walk"
@@ -1691,7 +1691,7 @@ name = "Water Walk"
 level = 3
 classes = ["cleric"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "out-of-combat or ritual utility is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "arcane_eye"
@@ -1699,7 +1699,7 @@ name = "Arcane Eye"
 level = 4
 classes = ["wizard"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "vision or sense effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "aura_of_life"
@@ -1707,7 +1707,7 @@ name = "Aura of Life"
 level = 4
 classes = ["cleric"]
 status = "deferred"
-deferred_reason = "cylinder template is not in implemented vocabulary"
+deferred_reason = "bespoke spell semantics are not in implemented vocabulary"
 
 [[spell]]
 spell_id = "banishment"
@@ -1782,7 +1782,7 @@ name = "Death Ward"
 level = 4
 classes = ["cleric"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "resistance or immunity buff is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "dimension_door"
@@ -1830,7 +1830,7 @@ name = "Freedom of Movement"
 level = 4
 classes = ["cleric"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "resistance or immunity buff is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "greater_invisibility"
@@ -1886,7 +1886,7 @@ name = "Locate Creature"
 level = 4
 classes = ["cleric", "wizard"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "vision or sense effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "phantasmal_killer"
@@ -1942,7 +1942,7 @@ name = "Stoneskin"
 level = 4
 classes = ["wizard"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "resistance or immunity buff is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "vitriolic_sphere"
@@ -1993,7 +1993,7 @@ name = "Cloudkill"
 level = 5
 classes = ["wizard"]
 status = "deferred"
-deferred_reason = "cylinder template is not in implemented vocabulary"
+deferred_reason = "sustained effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "commune"
@@ -2044,7 +2044,7 @@ name = "Contagion"
 level = 5
 classes = ["cleric"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "sustained effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "creation"
@@ -2076,7 +2076,7 @@ name = "Dream"
 level = 5
 classes = ["wizard"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "out-of-combat or ritual utility is not in implemented vocabulary"
 
 # Spell-vocabulary-growth Task 3: cylinder(10) Dex-save half fire damage.
 [[spell]]
@@ -2150,7 +2150,7 @@ name = "Insect Plague"
 level = 5
 classes = ["cleric"]
 status = "deferred"
-deferred_reason = "cylinder template is not in implemented vocabulary"
+deferred_reason = "sustained effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "legend_lore"
@@ -2158,7 +2158,7 @@ name = "Legend Lore"
 level = 5
 classes = ["cleric", "wizard"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "out-of-combat or ritual utility is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "mass_cure_wounds"
@@ -2188,7 +2188,7 @@ name = "Mislead"
 level = 5
 classes = ["wizard"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "vision or sense effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "modify_memory"
@@ -2228,7 +2228,7 @@ name = "Scrying"
 level = 5
 classes = ["cleric", "wizard"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "vision or sense effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "seeming"
@@ -2527,7 +2527,7 @@ name = "Programmed Illusion"
 level = 6
 classes = ["wizard"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "sustained illusion is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "sunbeam"
@@ -2535,7 +2535,7 @@ name = "Sunbeam"
 level = 6
 classes = ["cleric", "wizard"]
 status = "deferred"
-deferred_reason = "cylinder template is not in implemented vocabulary"
+deferred_reason = "sustained effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "true_seeing"
@@ -2543,7 +2543,7 @@ name = "True Seeing"
 level = 6
 classes = ["cleric", "wizard"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "vision or sense effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "wall_of_ice"
@@ -2583,7 +2583,7 @@ name = "Delayed Blast Fireball"
 level = 7
 classes = ["wizard"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "sustained effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "divine_word"
@@ -2627,7 +2627,7 @@ name = "Fire Storm"
 level = 7
 classes = ["cleric"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "multi-area template placement is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "forcecage"
@@ -2675,7 +2675,7 @@ name = "Project Image"
 level = 7
 classes = ["wizard"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "sustained illusion is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "regenerate"
@@ -2683,7 +2683,7 @@ name = "Regenerate"
 level = 7
 classes = ["cleric"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "flat no-dice healing is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "resurrection"
@@ -2747,7 +2747,7 @@ name = "Antipathy/Sympathy"
 level = 8
 classes = ["wizard"]
 status = "deferred"
-deferred_reason = "cylinder template is not in implemented vocabulary"
+deferred_reason = "bespoke spell semantics are not in implemented vocabulary"
 
 [[spell]]
 spell_id = "befuddlement"
@@ -2806,7 +2806,7 @@ name = "Earthquake"
 level = 8
 classes = ["cleric"]
 status = "deferred"
-deferred_reason = "cylinder template is not in implemented vocabulary"
+deferred_reason = "bespoke spell semantics are not in implemented vocabulary"
 
 [[spell]]
 spell_id = "holy_aura"
@@ -2814,7 +2814,7 @@ name = "Holy Aura"
 level = 8
 classes = ["cleric"]
 status = "deferred"
-deferred_reason = "cylinder template is not in implemented vocabulary"
+deferred_reason = "bespoke spell semantics are not in implemented vocabulary"
 
 [[spell]]
 spell_id = "incendiary_cloud"
@@ -2822,7 +2822,7 @@ name = "Incendiary Cloud"
 level = 8
 classes = ["wizard"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "sustained effect is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "maze"
@@ -2915,7 +2915,7 @@ name = "Meteor Swarm"
 level = 9
 classes = ["wizard"]
 status = "deferred"
-deferred_reason = "multi-target or sustained effect is not in implemented vocabulary"
+deferred_reason = "multi-area template placement is not in implemented vocabulary"
 
 [[spell]]
 spell_id = "power_word_heal"
