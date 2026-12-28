@@ -48,9 +48,9 @@ tests/evaluation/test_offline_scenarios.py  # (T5)
 
 **Interfaces:** `EventSummary` gains `action_type: str | None = None`; `ScenarioResult` gains `rejection_action_types: Mapping[str, int] = field(default_factory=dict)`; runner builds it beside `_rejection_reasons` from the `action_rejected` payload's `action_type`; `compute_metrics` unchanged for existing keys.
 
-- [ ] **Step 1: failing tests** — `test_rejected_events_carry_action_type` (a scripted run with a rejected non-attack or attack proposal yields `EventSummary.action_type` from the payload); `test_rejections_are_broken_down_by_action_type` (`result.rejection_action_types == {"attack": 2, ...}` exact dict).
-- [ ] **Step 2: FAIL** → **Step 3: implement** (field, `_summarize_event` branch, `_rejection_action_types` collector wired into both the ok and error paths of `run_scenario`) → **Step 4: PASS** →
-- [ ] **Step 5: full suite + commit** — `feat(evaluation): rejection breakdown by action type`.
+- [x] **Step 1: failing tests** — `test_rejected_events_carry_action_type` (a scripted run with a rejected non-attack or attack proposal yields `EventSummary.action_type` from the payload); `test_rejections_are_broken_down_by_action_type` (`result.rejection_action_types == {"attack": 2, ...}` exact dict).
+- [x] **Step 2: FAIL** → **Step 3: implement** (field, `_summarize_event` branch, `_rejection_action_types` collector wired into both the ok and error paths of `run_scenario`) → **Step 4: PASS** →
+- [x] **Step 5: full suite + commit** — `feat(evaluation): rejection breakdown by action type`.
 
 ### Task 2: TurnSummary + rule adherence, fallback rate, invalid decisions
 
