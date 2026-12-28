@@ -97,9 +97,9 @@ docs/superpowers/plans/README.md            # row 29 → Done (T6)
 
 **Interfaces:** `ReactionTurnService.decide(game, combat, trigger) -> OpportunityAttackProposal | None` — builds the enemy's `ReactionContext` (reuse `perception.build_perception` for the enemy's view; the mover as a single `OpponentBrief`), runs the `CharacterAgent` decision loop with `FakeModelGateway` in tests, retries within the configured retry count on invalid decisions, returns `None` on decline/model error/exhaustion. `DECISION_SCHEMA` gains `"opportunity_attack"` (target fixed to the mover by the mapper, never by the model); the mapper builds `OpportunityAttackProposal` from the context. `GameService` calls the service for AI-controlled enemies; the deterministic fallback is decline.
 
-- [ ] **Step 1: failing tests** (FakeModelGateway, no real LLM) — `test_agent_proposal_resolves_opportunity_attack` (agent answers opportunity_attack → proposal resolved through the engine, pool spent); `test_model_failure_falls_back_to_decline` (declined event, no attack, no pool spend); `test_invalid_decision_retries_then_declines`; `test_agent_cannot_attack_a_non_mover_target` (mapper only offers the mover).
-- [ ] **Step 2: FAIL** → **Step 3: implement** the schema case, the mapper, and `ReactionTurnService` (returns a proposal or None; `GameService` resolves — the service never mutates state) → **Step 4: PASS** →
-- [ ] **Step 5: full suite + commit** — `feat(agents): reaction decisions through the agent pipeline with decline fallback`.
+- [x] **Step 1: failing tests** (FakeModelGateway, no real LLM) — `test_agent_proposal_resolves_opportunity_attack` (agent answers opportunity_attack → proposal resolved through the engine, pool spent); `test_model_failure_falls_back_to_decline` (declined event, no attack, no pool spend); `test_invalid_decision_retries_then_declines`; `test_agent_cannot_attack_a_non_mover_target` (mapper only offers the mover).
+- [x] **Step 2: FAIL** → **Step 3: implement** the schema case, the mapper, and `ReactionTurnService` (returns a proposal or None; `GameService` resolves — the service never mutates state) → **Step 4: PASS** →
+- [x] **Step 5: full suite + commit** — `feat(agents): reaction decisions through the agent pipeline with decline fallback`.
 
 ### Task 6: Roadmap flip
 
