@@ -92,9 +92,9 @@ Keys: `rule_adherence`, `fallback_rate`, `invalid_decision_count`.
 
 **Files:** Modify `tests/evaluation/test_offline_scenarios.py` (extend); Modify `docs/superpowers/specs/2026-09-10-evaluation-design.md` (one-line amendment in §2 Decision 1 pointing at this plan for the deferred/added metric set).
 
-- [ ] **Step 1: failing test** — `test_offline_scenario_reports_new_metrics` (run `goblin-skirmish` offline at seed 42 through `run_scenario`; assert the new metric keys exist with the seeded ground-truth values — e.g. `rule_adherence == 1.0`, `invalid_decision_count == 0`, `fallback_rate == 0.0` — and that a run with a forced scripted rejection yields the exact non-trivial values).
-- [ ] **Step 2: FAIL** → **Step 3: implement** — no production change expected; if it fails, fix the aggregation that Tasks 1-4 got wrong (not the test) → **Step 4: PASS** →
-- [ ] **Step 5: full suite (incl. coverage freshness) + commit** — `test(evaluation): end-to-end metric proofs and spec cross-reference`.
+- [x] **Step 1: failing test** — `test_offline_scenario_reports_new_metrics` (run `goblin-skirmish` offline at seed 42 through `run_scenario`; assert the new metric keys exist with the seeded ground-truth values — e.g. `rule_adherence == 1.0`, `invalid_decision_count == 0`, `fallback_rate == 0.0` — and that a run with a forced scripted rejection yields the exact non-trivial values).
+- [x] **Step 2: FAIL** → **Step 3: implement** — no production change expected; if it fails, fix the aggregation that Tasks 1-4 got wrong (not the test) → **Step 4: PASS** →
+- [x] **Step 5: full suite (incl. coverage freshness) + commit** — `test(evaluation): end-to-end metric proofs and spec cross-reference`.
 
 ## Self-Review Checklist
 
