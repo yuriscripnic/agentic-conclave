@@ -47,6 +47,7 @@ from domain.rules.actions import (
     ActionType,
     AttackProposal,
     GenericActionProposal,
+    OpportunityAttackProposal,
     SpellCastProposal,
 )
 from domain.rules.conditions import ActiveCondition, ConditionType
@@ -109,6 +110,8 @@ def _proposal_for(action_type: ActionType, game: Game, actor: Character):
     ally = next((cid for cid in game.party_ids if cid != actor.id), None)
     if action_type is ActionType.ATTACK:
         return AttackProposal(actor_id=actor.id, target_id=goblin)
+    if action_type is ActionType.OPPORTUNITY_ATTACK:
+        return OpportunityAttackProposal(actor_id=actor.id, target_id=goblin)
     if action_type is ActionType.CAST_SPELL:
         return SpellCastProposal(actor_id=actor.id, spell_id="fire_bolt", target_id=goblin)
     kwargs: dict[str, object] = {"actor_id": actor.id, "action_type": action_type}
@@ -146,6 +149,7 @@ EXPECTED_EVENTS: dict[ActionType, tuple[str, ...]] = {
     ActionType.ESCAPE: ("escape_contested", "escape_resolved"),
     ActionType.UNEQUIP_ARMOR: ("armor_unequipped",),
     ActionType.CAST_SPELL: ("spell_cast",),
+    ActionType.OPPORTUNITY_ATTACK: ("attack_resolved",),
 }
 
 
@@ -305,9 +309,8 @@ def test_action_economy_across_a_round() -> None:
     )
     assert engine.resolve(game, combat, again, collector).error_code == ("action_unavailable")
     assert engine.resolve(game, combat, attack, collector).error_code == ("action_unavailable")
-    # The reaction pool is never spent: R3 shipped no reaction triggers
-    # (no opportunity attacks), so no action consumes it this round.
-    assert not any(category is ActionCategory.REACTION for category in ACTION_CATEGORY.values())
+    # The reaction pool is never spent: no reaction trigger fired this round
+    # (the reaction-economy wiring lands in Tasks 2-6).
     assert combat.economy.reaction_taken is False
 
     # A full cycle refreshes the pools and increments the round.

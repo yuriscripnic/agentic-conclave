@@ -132,10 +132,11 @@ def _actions_section() -> list[str]:
     lines = [
         "## Actions",
         "",
-        "Every `ActionType` member and the resolver that owns it. All 18 members",
+        "Every `ActionType` member and the resolver that owns it. All 19 members",
         "resolve; none is deferred. `move` spends the turn's movement budget, not",
         "the action pool (R3 spec §1), and resolves through `MoveResolver`",
-        "(Bridge design §3).",
+        "(Bridge design §3). `opportunity_attack` resolves through the same",
+        "`AttackResolver` instance as `attack` (reaction-economy design §2.2).",
         "",
         "| ActionType | Resolver |",
         "|---|---|",
@@ -145,6 +146,11 @@ def _actions_section() -> list[str]:
             lines.append(
                 "| move | MoveResolver (SRD deviation: path-independent "
                 "straight-line cost, no line-of-path check) |"
+            )
+        elif member is ActionType.OPPORTUNITY_ATTACK:
+            lines.append(
+                "| opportunity_attack | AttackResolver "
+                "(shared instance; reaction-economy design §2.2) |"
             )
         else:
             lines.append(f"| {member.value} | {resolvers[member]} |")

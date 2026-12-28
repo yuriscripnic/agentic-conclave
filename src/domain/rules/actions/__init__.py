@@ -15,6 +15,7 @@ from domain.rules.actions.base import (
     AttackProposal,
     GenericActionProposal,
     MoveProposal,
+    OpportunityAttackProposal,
     SpellCastProposal,
     ValidationResult,
 )
@@ -60,6 +61,7 @@ __all__ = [
     "HideResolver",
     "MoveProposal",
     "MoveResolver",
+    "OpportunityAttackProposal",
     "ReadyResolver",
     "SavingThrowResolver",
     "SearchResolver",

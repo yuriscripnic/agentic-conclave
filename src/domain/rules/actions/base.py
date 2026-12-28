@@ -30,6 +30,7 @@ class ActionType(StrEnum):
     ESCAPE = "escape"
     UNEQUIP_ARMOR = "unequip_armor"
     CAST_SPELL = "cast_spell"
+    OPPORTUNITY_ATTACK = "opportunity_attack"
 
 
 class ActionCategory(StrEnum):
@@ -59,6 +60,7 @@ ACTION_CATEGORY: dict[ActionType, ActionCategory] = {
     ActionType.ESCAPE: ActionCategory.ACTION,
     ActionType.UNEQUIP_ARMOR: ActionCategory.FREE,
     ActionType.CAST_SPELL: ActionCategory.ACTION,
+    ActionType.OPPORTUNITY_ATTACK: ActionCategory.REACTION,
 }
 
 
@@ -71,6 +73,20 @@ class AttackProposal:
     @property
     def action_type(self) -> ActionType:
         return ActionType.ATTACK
+
+
+@dataclass(frozen=True)
+class OpportunityAttackProposal(AttackProposal):
+    """A reaction attack against a provoking creature (reaction-economy Task 1).
+
+    Carries the same fields as :class:`AttackProposal`; the engine resolves
+    it identically, the only difference being the action type and the
+    reaction it spends.
+    """
+
+    @property
+    def action_type(self) -> ActionType:
+        return ActionType.OPPORTUNITY_ATTACK
 
 
 @dataclass(frozen=True)

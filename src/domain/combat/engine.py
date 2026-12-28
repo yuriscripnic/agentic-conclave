@@ -131,6 +131,11 @@ class CombatEngine:
         self._diagonal_rule = diagonal_rule
         self._resolvers: dict[ActionType, ActionResolver] = {}
         self._register(AttackResolver(dice, diagonal_rule=diagonal_rule))
+        # Opportunity attack (reaction-economy Task 1): no new resolver class;
+        # the same AttackResolver instance handles it (design spec §2.2).
+        self._resolvers[ActionType.OPPORTUNITY_ATTACK] = self._resolvers[
+            ActionType.ATTACK
+        ]
         # Spellcasting (R9) needs rules data (spells, classes, slot tables),
         # so the engine accepts the Ruleset port; None leaves cast_spell
         # rejected as invalid_action until a caller wires a ruleset in.
