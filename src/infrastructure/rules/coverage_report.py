@@ -257,13 +257,9 @@ _DEFERRED_GAPS: dict[str, str] = {
     "effect not in implemented vocabulary": (
         "the spell's mechanical effect has no implemented effect verb"
     ),
-    "multi-target or sustained effect is not in implemented vocabulary": (
-        "no multi-target selection or round-over-round sustained effect support"
-    ),
     "condition or forced behavior is not in implemented vocabulary": (
         "the condition or forced behavior it applies is outside the condition registry"
     ),
-    "cylinder template is not in implemented vocabulary": ("no cylinder AoE template on the grid"),
     "wall or barrier template is not in implemented vocabulary": (
         "no wall/barrier template that creates blocking terrain"
     ),
@@ -278,6 +274,54 @@ _DEFERRED_GAPS: dict[str, str] = {
     ),
     "travel or planar effect is not in implemented vocabulary": (
         "no travel/planar movement mechanics"
+    ),
+    "AC formula override is not in implemented vocabulary": (
+        "no AC-replacement or formula-override effect"
+    ),
+    "bespoke buff effect is not in implemented vocabulary": (
+        "the spell's bespoke buff semantics exceed the flat AC/speed buff layer"
+    ),
+    "bespoke spell semantics are not in implemented vocabulary": (
+        "the spell's bespoke semantics need a dedicated resolver"
+    ),
+    "enemy roll-penalty debuff is not in implemented vocabulary": (
+        "no debuff that penalizes a hostile creature's rolls"
+    ),
+    "flat no-dice healing is not in implemented vocabulary": (
+        "no flat, non-dice healing effect"
+    ),
+    "max-HP or temporary-HP change is not in implemented vocabulary": (
+        "no maximum-HP or temporary-HP modification"
+    ),
+    "movement modifier buff is not in implemented vocabulary": (
+        "no movement-distance modifier buff (for example, a jump-distance bonus)"
+    ),
+    "multi-area template placement is not in implemented vocabulary": (
+        "no single cast placing multiple AoE templates"
+    ),
+    "out-of-combat or ritual utility is not in implemented vocabulary": (
+        "no out-of-combat or ritual utility effect"
+    ),
+    "protective ward or forced-target effect is not in implemented vocabulary": (
+        "no protective ward that forces attackers to target another creature"
+    ),
+    "reaction cast is not in implemented vocabulary": (
+        "no reaction-triggered casting"
+    ),
+    "resistance or immunity buff is not in implemented vocabulary": (
+        "no damage-resistance or condition-immunity buff layer"
+    ),
+    "sustained effect is not in implemented vocabulary": (
+        "no round-over-round sustained effect (repositioning or re-resolution)"
+    ),
+    "sustained illusion is not in implemented vocabulary": (
+        "no sustained, controllable illusion"
+    ),
+    "vision or sense effect is not in implemented vocabulary": (
+        "no vision or sense enhancement or detection effects"
+    ),
+    "vision-blocking or light-level effect is not in implemented vocabulary": (
+        "no vision-blocking or light-level effect on the map"
     ),
 }
 
@@ -338,7 +382,24 @@ _DEVIATIONS: tuple[str, ...] = (
     "- reaction economy (row 29) covers opportunity attacks at 5 ft reach only:"
     " one attack per reaction (Extra Attack does not apply) and no trigger for"
     " a hidden mover; readied-action triggers, reaction spells, reach > 5 ft"
-    " weapons, other triggers, and a human reaction UI are deferred (row 29).",
+    " weapons, other triggers, and a human reaction UI are deferred (row 29);",
+    "- haste's extra-Attack rider is not modeled: the buff grants +2 AC and"
+    " doubled speed only (row 30);",
+    "- haste's detrimental end is deferred: the spell stays active until"
+    " concentration breaks or its duration expires, with no lethargy round"
+    " afterwards (row 30);",
+    "- chain_lightning's jump geometry is not modeled: four targets take"
+    " independent saves at the same DC chosen by the caster rather than the"
+    " bolt bouncing from the primary target (row 30);",
+    "- cylinder AoE templates have no height: on the 2D grid a cylinder is its"
+    " radius disc with no vertical extension (row 30);",
+    "- ice_storm's split damage is simplified to its primary type: 2d8"
+    " bludgeoning is rolled and the 2d6 cold is omitted (row 30);",
+    "- prayer_of_healing's 10-minute casting time is modeled as an action: the"
+    " casting-time vocabulary has no long-cast value (row 30);",
+    "- scorching_ray and chain_lightning scale damage dice by slot level on"
+    " upcast; SRD 5.2 upcasting adds rays (scorching_ray) or targets"
+    " (chain_lightning) instead (row 30).",
 )
 
 

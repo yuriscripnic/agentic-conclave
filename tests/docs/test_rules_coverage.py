@@ -38,7 +38,43 @@ DEVIATIONS = (
     "unarmored",
     "Sneak Attack",
     "path-independent straight-line cost",
+    "haste's extra-Attack rider",
+    "haste's detrimental end",
+    "jump geometry",
+    "cylinder AoE templates have no height",
+    "ice_storm's split damage",
+    "10-minute casting time",
+    "scale damage dice by slot level",
 )
+
+# Deferred-reason buckets after the spell-vocabulary-growth activations and
+# the Task 4 reason refresh (56 active / 229 deferred of 285).
+DEFERRED_BUCKETS = {
+    "AC formula override is not in implemented vocabulary": 1,
+    "bespoke buff effect is not in implemented vocabulary": 2,
+    "bespoke spell semantics are not in implemented vocabulary": 4,
+    "condition or forced behavior is not in implemented vocabulary": 26,
+    "effect is not in implemented vocabulary": 83,
+    "effect not in implemented vocabulary": 1,
+    "enemy roll-penalty debuff is not in implemented vocabulary": 1,
+    "flat no-dice healing is not in implemented vocabulary": 1,
+    "max-HP or temporary-HP change is not in implemented vocabulary": 2,
+    "movement modifier buff is not in implemented vocabulary": 1,
+    "multi-area template placement is not in implemented vocabulary": 2,
+    "out-of-combat or ritual utility is not in implemented vocabulary": 10,
+    "protective ward or forced-target effect is not in implemented vocabulary": 1,
+    "raising or creating undead is not in implemented vocabulary": 2,
+    "reaction cast is not in implemented vocabulary": 1,
+    "resistance or immunity buff is not in implemented vocabulary": 6,
+    "summoning a creature or object is not in implemented vocabulary": 14,
+    "sustained effect is not in implemented vocabulary": 10,
+    "sustained illusion is not in implemented vocabulary": 4,
+    "transformation or terrain change is not in implemented vocabulary": 14,
+    "travel or planar effect is not in implemented vocabulary": 13,
+    "vision or sense effect is not in implemented vocabulary": 13,
+    "vision-blocking or light-level effect is not in implemented vocabulary": 4,
+    "wall or barrier template is not in implemented vocabulary": 13,
+}
 
 
 def _ruleset():
@@ -112,6 +148,20 @@ def test_report_lists_documented_deviations() -> None:
     report = build_coverage_report(_ruleset())
     for deviation in DEVIATIONS:
         assert deviation in report, deviation
+
+
+def test_report_spells_section_pins_deferred_reason_buckets() -> None:
+    ruleset = _ruleset()
+    report = build_coverage_report(ruleset)
+    assert "unmapped vocabulary gap" not in report
+    assert sum(DEFERRED_BUCKETS.values()) == 229
+    buckets: dict[str, int] = {}
+    for line in report.splitlines():
+        if line.startswith("| ") and line.endswith(" |") and " | " in line:
+            cells = [cell.strip() for cell in line.strip("|").split("|")]
+            if len(cells) == 3 and cells[1].isdigit():
+                buckets[cells[0]] = int(cells[1])
+    assert buckets == DEFERRED_BUCKETS
 
 
 def test_rules_coverage_report_is_fresh() -> None:

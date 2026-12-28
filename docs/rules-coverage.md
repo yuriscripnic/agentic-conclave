@@ -72,29 +72,29 @@ Deferred spells by first deferred reason:
 
 | Reason | Count | Vocabulary gap |
 |---|---|---|
-| AC formula override is not in implemented vocabulary | 1 | unmapped vocabulary gap |
-| bespoke buff effect is not in implemented vocabulary | 2 | unmapped vocabulary gap |
-| bespoke spell semantics are not in implemented vocabulary | 4 | unmapped vocabulary gap |
+| AC formula override is not in implemented vocabulary | 1 | no AC-replacement or formula-override effect |
+| bespoke buff effect is not in implemented vocabulary | 2 | the spell's bespoke buff semantics exceed the flat AC/speed buff layer |
+| bespoke spell semantics are not in implemented vocabulary | 4 | the spell's bespoke semantics need a dedicated resolver |
 | condition or forced behavior is not in implemented vocabulary | 26 | the condition or forced behavior it applies is outside the condition registry |
 | effect is not in implemented vocabulary | 83 | the spell's mechanical effect has no implemented effect verb |
 | effect not in implemented vocabulary | 1 | the spell's mechanical effect has no implemented effect verb |
-| enemy roll-penalty debuff is not in implemented vocabulary | 1 | unmapped vocabulary gap |
-| flat no-dice healing is not in implemented vocabulary | 1 | unmapped vocabulary gap |
-| max-HP or temporary-HP change is not in implemented vocabulary | 2 | unmapped vocabulary gap |
-| movement modifier buff is not in implemented vocabulary | 1 | unmapped vocabulary gap |
-| multi-area template placement is not in implemented vocabulary | 2 | unmapped vocabulary gap |
-| out-of-combat or ritual utility is not in implemented vocabulary | 10 | unmapped vocabulary gap |
-| protective ward or forced-target effect is not in implemented vocabulary | 1 | unmapped vocabulary gap |
+| enemy roll-penalty debuff is not in implemented vocabulary | 1 | no debuff that penalizes a hostile creature's rolls |
+| flat no-dice healing is not in implemented vocabulary | 1 | no flat, non-dice healing effect |
+| max-HP or temporary-HP change is not in implemented vocabulary | 2 | no maximum-HP or temporary-HP modification |
+| movement modifier buff is not in implemented vocabulary | 1 | no movement-distance modifier buff (for example, a jump-distance bonus) |
+| multi-area template placement is not in implemented vocabulary | 2 | no single cast placing multiple AoE templates |
+| out-of-combat or ritual utility is not in implemented vocabulary | 10 | no out-of-combat or ritual utility effect |
+| protective ward or forced-target effect is not in implemented vocabulary | 1 | no protective ward that forces attackers to target another creature |
 | raising or creating undead is not in implemented vocabulary | 2 | no undead creation (a summoning gap plus an NPC-spawning gap) |
-| reaction cast is not in implemented vocabulary | 1 | unmapped vocabulary gap |
-| resistance or immunity buff is not in implemented vocabulary | 6 | unmapped vocabulary gap |
+| reaction cast is not in implemented vocabulary | 1 | no reaction-triggered casting |
+| resistance or immunity buff is not in implemented vocabulary | 6 | no damage-resistance or condition-immunity buff layer |
 | summoning a creature or object is not in implemented vocabulary | 14 | no runtime creature/object summoning |
-| sustained effect is not in implemented vocabulary | 10 | unmapped vocabulary gap |
-| sustained illusion is not in implemented vocabulary | 4 | unmapped vocabulary gap |
+| sustained effect is not in implemented vocabulary | 10 | no round-over-round sustained effect (repositioning or re-resolution) |
+| sustained illusion is not in implemented vocabulary | 4 | no sustained, controllable illusion |
 | transformation or terrain change is not in implemented vocabulary | 14 | no polymorph-style transformation or terrain mutation |
 | travel or planar effect is not in implemented vocabulary | 13 | no travel/planar movement mechanics |
-| vision or sense effect is not in implemented vocabulary | 13 | unmapped vocabulary gap |
-| vision-blocking or light-level effect is not in implemented vocabulary | 4 | unmapped vocabulary gap |
+| vision or sense effect is not in implemented vocabulary | 13 | no vision or sense enhancement or detection effects |
+| vision-blocking or light-level effect is not in implemented vocabulary | 4 | no vision-blocking or light-level effect on the map |
 | wall or barrier template is not in implemented vocabulary | 13 | no wall/barrier template that creates blocking terrain |
 
 ## Documented deviations
@@ -114,4 +114,11 @@ SRD 5.2 deviations the R1-R9 programmes and the Part IV closure plans deliberate
 - charmed's narrative text (the charmer can't hear the charmed creature's telepathy and the like) has no mechanical substrate and is not modeled (row 27);
 - exhaustion levels 1 and 3's saving-throw half and level 4's hit-point maximum halved are deferred: no partial-speed, save-mode, or hp-max vocabulary exists (row 27);
 - level-6 death at application is the only exhaustion transition shipped; no forced-march or food-and-water rule advances levels in play (row 27);
-- reaction economy (row 29) covers opportunity attacks at 5 ft reach only: one attack per reaction (Extra Attack does not apply) and no trigger for a hidden mover; readied-action triggers, reaction spells, reach > 5 ft weapons, other triggers, and a human reaction UI are deferred (row 29).
+- reaction economy (row 29) covers opportunity attacks at 5 ft reach only: one attack per reaction (Extra Attack does not apply) and no trigger for a hidden mover; readied-action triggers, reaction spells, reach > 5 ft weapons, other triggers, and a human reaction UI are deferred (row 29);
+- haste's extra-Attack rider is not modeled: the buff grants +2 AC and doubled speed only (row 30);
+- haste's detrimental end is deferred: the spell stays active until concentration breaks or its duration expires, with no lethargy round afterwards (row 30);
+- chain_lightning's jump geometry is not modeled: four targets take independent saves at the same DC chosen by the caster rather than the bolt bouncing from the primary target (row 30);
+- cylinder AoE templates have no height: on the 2D grid a cylinder is its radius disc with no vertical extension (row 30);
+- ice_storm's split damage is simplified to its primary type: 2d8 bludgeoning is rolled and the 2d6 cold is omitted (row 30);
+- prayer_of_healing's 10-minute casting time is modeled as an action: the casting-time vocabulary has no long-cast value (row 30);
+- scorching_ray and chain_lightning scale damage dice by slot level on upcast; SRD 5.2 upcasting adds rays (scorching_ray) or targets (chain_lightning) instead (row 30).
