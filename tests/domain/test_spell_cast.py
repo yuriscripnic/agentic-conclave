@@ -1734,6 +1734,7 @@ def test_multi_target_count_must_match_targets_count(ruleset):
     assert "3" in result.reason
     assert cleric.spell_slots_used == (0, 0, 0, 0, 0, 0, 0, 0, 0)
     assert combat.economy.action_taken is False
+    assert combat.economy.bonus_action_taken is False
     assert all(ally.hit_points.current == 4 for ally in allies)
     assert _payloads(collector, "healing_applied") == []
     assert _payloads(collector, "slot_spent") == []
@@ -1763,6 +1764,7 @@ def test_multi_target_cast_rejects_when_any_target_is_invalid(ruleset):
     assert result.reason == "target is out of range"
     assert cleric.spell_slots_used == (0, 0, 0, 0, 0, 0, 0, 0, 0)
     assert combat.economy.action_taken is False
+    assert combat.economy.bonus_action_taken is False
     assert all(ally.hit_points.current == 4 for ally in allies)
     assert _payloads(collector, "spell_cast") == []
     assert _types(collector)[-1] == "action_rejected"
