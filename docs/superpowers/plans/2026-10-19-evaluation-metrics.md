@@ -66,9 +66,9 @@ def _invalid_decision_count(runs: tuple[RunRecord, ...]) -> int: ...
 
 Keys: `rule_adherence`, `fallback_rate`, `invalid_decision_count`.
 
-- [ ] **Step 1: failing tests** — `test_rule_adherence_is_accepted_over_attempted_agent_turns` (scripted run with one accepted and one fallback turn ⇒ exact fraction); `test_rule_adherence_is_none_without_agent_turns` (GM-only steps ⇒ `None`); `test_invalid_decision_count_counts_every_failed_attempt` (accepted on attempt 2 ⇒ 1; fallback turn of 3 attempts ⇒ 3; total exact); `test_fallback_rate_measures_fallback_turns`.
-- [ ] **Step 2: FAIL** → **Step 3: implement** (`TurnSummary`, runner collection, three metric functions added to `compute_metrics`) → **Step 4: PASS** →
-- [ ] **Step 5: full suite + commit** — `feat(evaluation): rule adherence, fallback rate, and invalid-decision metrics`.
+- [x] **Step 1: failing tests** — `test_rule_adherence_is_accepted_over_attempted_agent_turns` (scripted run with one accepted and one fallback turn ⇒ exact fraction); `test_rule_adherence_is_none_without_agent_turns` (GM-only steps ⇒ `None`); `test_invalid_decision_count_counts_every_failed_attempt` (accepted on attempt 2 ⇒ 1; fallback turn of 3 attempts ⇒ 3; total exact); `test_fallback_rate_measures_fallback_turns`.
+- [x] **Step 2: FAIL** → **Step 3: implement** (`TurnSummary`, runner collection, three metric functions added to `compute_metrics`) → **Step 4: PASS** →
+- [x] **Step 5: full suite + commit** — `feat(evaluation): rule adherence, fallback rate, and invalid-decision metrics`.
 
 ### Task 3: memory retrieval volume
 
