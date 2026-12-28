@@ -11,7 +11,7 @@ from domain.character.abilities import AbilityType
 from domain.character.character import Character
 
 
-def effective_ac(character: Character) -> int:
+def effective_ac(character: Character, *, buff_bonus: int = 0) -> int:
     armor = character.equipped_armor
     shield = character.equipped_shield
     if armor is None:
@@ -22,6 +22,6 @@ def effective_ac(character: Character) -> int:
             authored = armor.armor_class + dex_mod
         else:
             authored = armor.armor_class + min(dex_mod, armor.dex_cap)
-    if shield is None:
-        return authored
-    return authored + shield.armor_class
+    if shield is not None:
+        authored += shield.armor_class
+    return authored + buff_bonus

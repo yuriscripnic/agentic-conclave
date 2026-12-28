@@ -84,7 +84,7 @@ def apply_condition(
                 )
             )
             if blocks_actions:
-                break_concentration(target, collector, "incapacitated")
+                break_concentration(target, collector, "incapacitated", combat)
         return ValidationResult.ok()
     target.add_condition(condition)
     collector.record(
@@ -107,5 +107,5 @@ def apply_condition(
     # unconscious) incapacitates the target: a concentrating caster
     # loses concentration (R9). Holding nothing records nothing.
     if blocks_actions:
-        break_concentration(target, collector, "incapacitated")
+        break_concentration(target, collector, "incapacitated", combat)
     return ValidationResult.ok()

@@ -43,6 +43,7 @@ from domain.combat.concentration import break_concentration
 from domain.combat.conditions import apply_condition
 from domain.combat.damage import apply_damage_and_drop
 from domain.combat.healing import heal_and_wake
+from domain.combat.state import ActiveBuff
 from domain.common.errors import ValidationError
 from domain.common.ids import CharacterId
 from domain.events.collector import EventCollector
@@ -83,6 +84,7 @@ from domain.rules.spells import (
     bless_d4_bonus,
     slot_totals,
     spell_attack_bonus,
+    spell_buff_bonus,
     spell_damage_dice,
     spell_save_dc,
 )
@@ -312,8 +314,15 @@ class SpellCastResolver:
             # Self-cast: no target square to reach. A targeted effect still
             # needs a target on the proposal — _targets drops it for a
             # range-0 row, so without this rejection the effect resolver
-            # would crash on the missing target instead of rejecting.
+            # would crash on the missing target instead of rejecting. A
+            # self-range buff names its caster as the target (expeditious
+            # retreat: Range Self).
             if spell.effect in _TARGETED_EFFECTS:
+                if (
+                    spell.effect == "buff"
+                    and proposal.target_id == proposal.actor_id
+                ):
+                    return None
                 return ValidationResult.reject(
                     "the spell needs a target", "invalid_target"
                 )
@@ -496,8 +505,15 @@ class SpellCastResolver:
                 tuple(targets) if spell.effect == "buff" else ()
             )
             self._start_concentration(
-                actor, collector, spell.spell_id, targets_for_concentration
+                combat, actor, collector, spell.spell_id, targets_for_concentration
             )
+            if spell.effect == "buff":
+                # Stored after the old concentration is broken so a recast
+                # of the same spell never clears its own fresh buff.
+                for target_id in targets:
+                    self._apply_buff(
+                        combat, actor, game.characters[target_id], spell
+                    )
         return result
 
     def _dispatch_effect(
@@ -521,7 +537,7 @@ class SpellCastResolver:
         elif spell.effect == "save_condition":
             self._save_condition(game, combat, collector, actor, target, spell)
         elif spell.effect == "buff":
-            self._buff(collector, actor, target, spell)
+            self._buff(combat, collector, actor, target, spell)
         elif spell.effect == "heal":
             self._heal(game, combat, collector, actor, target, spell, proposal)
         elif spell.effect == "utility":
@@ -537,7 +553,7 @@ class SpellCastResolver:
             raise ValidationError(f"spell effect {spell.effect!r} has no resolver")
 
     def _start_concentration(
-        self, actor, collector: EventCollector, spell_id: str, targets=()
+        self, combat, actor, collector: EventCollector, spell_id: str, targets=()
     ) -> None:
         """Cast-time concentration (R9 spec §5): a held spell ends first.
 
@@ -549,30 +565,53 @@ class SpellCastResolver:
         concentration spells name none (their target is a victim, not a
         beneficiary).
         """
-        break_concentration(actor, collector, "new_spell")
+        break_concentration(actor, collector, "new_spell", combat)
         actor.start_concentration(spell_id, targets)
         collector.record(
             ConcentrationStarted(character_id=actor.id, spell_id=spell_id)
         )
 
     def _buff(
-        self, collector: EventCollector, actor, target, spell: SpellData
+        self, combat, collector: EventCollector, actor, target, spell: SpellData
     ) -> None:
-        """Record the buff marker on the blessed ally (R9 9b Task 10).
+        """Record the buff marker and store a numeric buff (R9 9b; Task 2).
 
-        The mechanical rider is not applied here: while the concentration
-        this cast starts holds, the ally's attack rolls and saving throws
-        add a seeded 1d4 via ``spells.bless_d4_bonus`` (consulted per roll
-        by attack.py and the saving_throw call sites), so the bonus expires
-        with the concentration through every break path. The d4 never adds
-        to damage.
+        Bless keeps its dedicated d4 path (``spell_buff_bonus`` is not
+        consulted for it): while the concentration holds, its allies add a
+        seeded 1d4 via ``spells.bless_d4_bonus``. A numeric buff
+        (``spell.buff_kind`` set) is stored on ``combat.buffs`` — one per
+        target, a second buff replacing the first. Concentration buffs are
+        stored by resolve after the old concentration is broken; a
+        non-concentration buff is stored here and ticks down at end of turn.
         """
+        if target is None:
+            raise ValidationError(
+                f"spell {spell.spell_id!r} effect 'buff' needs a target"
+            )
+        if not spell.concentration:
+            self._apply_buff(combat, actor, target, spell)
         collector.record(
             SpellEffectApplied(
                 character_id=target.id,
                 spell_id=spell.spell_id,
                 kind="buff",
             )
+        )
+
+    def _apply_buff(self, combat, actor, target, spell: SpellData) -> None:
+        """Write one ActiveBuff into the combat store (bless carries none)."""
+        if not spell.buff_kind:
+            return  # bless keeps its dedicated d4 path (R9 9b)
+        combat.buffs[target.id] = ActiveBuff(
+            spell_id=spell.spell_id,
+            caster_id=actor.id,
+            kind=spell.buff_kind,
+            value=spell.buff_value,
+            rounds_remaining=(
+                None
+                if spell.concentration
+                else (spell.duration_rounds or None)
+            ),
         )
 
     def _heal(
@@ -628,7 +667,11 @@ class SpellCastResolver:
         """
         if spell.targets_count > 1:
             return tuple(proposal.target_ids)
-        if spell.range_ft == 0 or proposal.target_id is None:
+        if spell.range_ft == 0:
+            if spell.effect == "buff" and proposal.target_id == proposal.actor_id:
+                return (proposal.actor_id,)
+            return ()
+        if proposal.target_id is None:
             return ()
         return (proposal.target_id,)
 
@@ -711,7 +754,10 @@ class SpellCastResolver:
         self, game, combat, collector, actor, target, spell: SpellData, proposal
     ) -> None:
         """Attack roll vs AC with the spell attack bonus; crit doubles dice."""
-        target_ac = effective_ac(target)
+        target_ac = effective_ac(
+            target,
+            buff_bonus=spell_buff_bonus(combat, target.id, "ac"),
+        )
         if combat.board is not None:
             # Cover bumps add to the effective AC (attack.py's rule).
             cover = cover_between(

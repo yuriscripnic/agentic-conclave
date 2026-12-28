@@ -228,3 +228,15 @@ def test_attack_against_an_armored_target_uses_effective_ac() -> None:
             break
     else:
         pytest.fail("no attack_resolved event")
+
+
+# --- Task 2: effective_ac carries an optional buff bonus ----------------------
+
+
+def test_effective_ac_adds_the_optional_buff_bonus() -> None:
+    # shield_of_faith / haste add +2 AC on top of armor + shield (R9 buff).
+    character = _character(armor_class=13)
+    character.equipped_shield = _shield()
+    assert effective_ac(character) == 15
+    assert effective_ac(character, buff_bonus=0) == 15
+    assert effective_ac(character, buff_bonus=2) == 17

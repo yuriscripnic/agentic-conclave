@@ -22,6 +22,8 @@ from domain.rules.actions.base import (
     ValidationResult,
 )
 from domain.rules.actions.protocol import validate_turn
+from domain.rules.conditions import effects_for
+from domain.rules.spells import spell_buff_bonus, spell_buff_speed_double
 from domain.space.geometry import distance_ft
 from domain.world.game import Game
 
@@ -90,7 +92,14 @@ class DashResolver(_TurnEffectResolver):
         collector: EventCollector,
     ) -> None:
         actor = game.characters[proposal.actor_id]
-        combat.economy.movement_budget_ft += actor.speed_ft
+        if effects_for(actor).speed_zero:
+            dash_speed = 0
+        else:
+            dash_speed = actor.speed_ft
+            if spell_buff_speed_double(combat, proposal.actor_id):
+                dash_speed *= 2
+            dash_speed += spell_buff_bonus(combat, proposal.actor_id, "speed")
+        combat.economy.movement_budget_ft += dash_speed
         collector.record(DashResolved(character_id=proposal.actor_id))
 
 

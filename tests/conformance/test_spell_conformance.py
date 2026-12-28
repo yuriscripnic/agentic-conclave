@@ -423,12 +423,12 @@ def test_one_template_case_per_spell_type() -> None:
 
 def test_active_deferred_split_matches_curation() -> None:
     """The R9 SRD curation plus the spell-vocabulary-growth activations:
-    49 spells active (mechanically shippable under the closed effect
-    vocabulary), 236 deferred with a reason — 285 rows, the SRD 5.2
+    53 spells active (mechanically shippable under the closed effect
+    vocabulary), 232 deferred with a reason — 285 rows, the SRD 5.2
     wizard/cleric list. wish is the canonical deferred 9th-level row: its
     open-ended effect has no engine vocabulary, so it is uncastable."""
     ruleset = load_srd_ruleset()
-    assert spell_coverage(ruleset) == (49, 236)
+    assert spell_coverage(ruleset) == (53, 232)
     wish = ruleset.spell("wish")
     assert wish.is_deferred
     assert wish.deferred_reason.strip()
@@ -1064,3 +1064,103 @@ def test_mass_healing_word_heals_three_named_allies() -> None:
     assert spent["level"] == 3 and spent["remaining"] == 1
     assert combat.economy.bonus_action_taken is True
     assert combat.economy.action_taken is False
+
+
+# --- duration-tracked numeric buffs (spell-vocabulary-growth Task 2) --------------
+
+
+def test_buff_spell_rows_match_srd() -> None:
+    """SRD 5.2 numeric buff rows: the four activated spells carry their
+    buff kind/value, concentration, casting time, and duration."""
+    ruleset = load_srd_ruleset()
+    expected = {
+        # spell_id: (level, kind, value, concentration, casting_time, rounds, classes)
+        "longstrider": (1, "speed", 10, False, "action", 480, {"wizard"}),
+        "expeditious_retreat": (
+            1, "speed", 30, True, "bonus_action", 600, {"wizard"}
+        ),
+        "shield_of_faith": (1, "ac", 2, True, "bonus_action", 600, {"cleric"}),
+        "haste": (3, "haste", 0, True, "action", 600, {"wizard"}),
+    }
+    for spell_id, values in expected.items():
+        spell = ruleset.spell(spell_id)
+        assert not spell.is_deferred, spell_id
+        assert spell.effect == "buff", spell_id
+        assert (
+            spell.level,
+            spell.buff_kind,
+            spell.buff_value,
+            spell.concentration,
+            spell.casting_time,
+            spell.duration_rounds,
+            set(spell.classes),
+        ) == values, spell_id
+        assert spell.damage_die_count == 0 and spell.damage_die_size == 0
+        assert spell.damage_bonus == 0 and spell.damage_type == ""
+        assert spell.targets_count == 1
+
+
+def test_shield_of_faith_raises_weapon_attack_ac_by_two() -> None:
+    """SRD 5.2 shield of faith: +2 AC while concentration holds — the
+    attack path reads the buff through effective_ac's buff_bonus."""
+    from domain.rules.actions import AttackProposal
+    from domain.rules.defense import effective_ac
+    from domain.rules.spells import spell_buff_bonus
+
+    ruleset = load_srd_ruleset()
+    cleric = _cleric(level=3)
+    cleric.prepare_spells(["sacred_flame"], ["shield_of_faith"])
+    ally = _fighter()
+    goblin = _goblin()
+    seed = _seed_with_rolls([20, 19, 18])
+    game, engine, combat, collector = _scene(
+        seed, cleric, ally, goblin, first=cleric, ruleset=ruleset
+    )
+    cast = SpellCastProposal(
+        actor_id=cleric.id,
+        spell_id="shield_of_faith",
+        target_id=ally.id,
+        slot_level=1,
+    )
+    assert engine.resolve(game, combat, cast, collector).valid
+    assert spell_buff_bonus(combat, ally.id, "ac") == 2
+
+    while combat.active_actor() != goblin.id:
+        engine.advance_turn(game, combat, collector)
+    collector.drain()
+    attack = AttackProposal(actor_id=goblin.id, target_id=ally.id)
+    assert engine.resolve(game, combat, attack, collector).valid
+
+    resolved = _last(collector, "attack_resolved").payload
+    assert resolved["target_ac"] == effective_ac(ally, buff_bonus=2)
+    assert resolved["target_ac"] == ally.armor_class + 2
+
+
+def test_expeditious_retreat_adds_thirty_feet_speed() -> None:
+    """SRD 5.2 expeditious retreat: a bonus-action self concentration buff
+    adding 30 feet to the movement budget on the caster's next turn."""
+    from domain.rules.spells import spell_buff_bonus, spell_buff_speed_double
+
+    ruleset = load_srd_ruleset()
+    wizard = _wizard(level=3)
+    wizard.prepare_spells(["fire_bolt"], ["expeditious_retreat"])
+    goblin = _goblin()
+    game, engine, combat, collector = _scene(
+        _seed_with_rolls([20, 1]), wizard, goblin, first=wizard, ruleset=ruleset
+    )
+    cast = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="expeditious_retreat",
+        target_id=wizard.id,
+        slot_level=1,
+    )
+    assert engine.resolve(game, combat, cast, collector).valid
+    assert combat.economy.bonus_action_taken is True
+    assert combat.economy.action_taken is False
+    assert spell_buff_bonus(combat, wizard.id, "speed") == 30
+    assert spell_buff_speed_double(combat, wizard.id) is False
+
+    engine.advance_turn(game, combat, collector)  # wizard's turn ends
+    engine.advance_turn(game, combat, collector)  # goblin's turn ends
+    assert combat.active_actor() == wizard.id
+    assert combat.economy.movement_budget_ft == wizard.speed_ft + 30

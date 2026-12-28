@@ -56,7 +56,7 @@ def apply_damage_and_drop(
         )
     )
     if target.concentrating_on is not None:
-        concentration_damage_save(game, target, collector, dice, damage)
+        concentration_damage_save(game, target, collector, dice, damage, combat)
     # R5 drop path (Task 3): every hit that leaves the target at 0 hp is a
     # drop. Task 4's branches come first: massive damage (the damage that
     # REMAINS after the target is down — SRD 5.2: "damage reduces you to 0
@@ -98,4 +98,4 @@ def apply_damage_and_drop(
         target.concentrating_on is not None
         and target.has_condition(ConditionType.UNCONSCIOUS)
     ):
-        break_concentration(target, collector, "incapacitated")
+        break_concentration(target, collector, "incapacitated", combat)

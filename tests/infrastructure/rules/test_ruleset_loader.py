@@ -441,3 +441,101 @@ def test_targets_count_rejected_on_unsupported_effects(tmp_path: Path) -> None:
     directory = _minimal_ruleset(nested, {"spells.toml": aoe_row})
     with pytest.raises(RulesetError, match="targets_count"):
         load_ruleset(directory)
+
+
+# --- spell-vocabulary-growth Task 2: buff rows -------------------------------
+
+
+def test_buff_rows_carry_a_closed_buff_kind(tmp_path: Path) -> None:
+    """Buff rows name one closed kind (ac/speed/haste), a non-negative
+    value (0 for haste), and a duration or concentration; non-buff rows
+    never carry buff fields."""
+    def row(**overrides):
+        fields: dict[str, object] = {
+            "spell_id": '"test_buff"',
+            "name": '"Test Buff"',
+            "level": 1,
+            "classes": '["fighter"]',
+            "casting_time": '"action"',
+            "range_ft": 5,
+            "aoe": '""',
+            "concentration": "true",
+            "ritual": "false",
+            "effect": '"buff"',
+            "damage_die_count": 0,
+            "damage_die_size": 0,
+            "damage_type": '""',
+            "scaling": '"none"',
+            "save_ability": '""',
+            "save_success": '""',
+            "condition": '""',
+            "duration_rounds": 10,
+            "buff_kind": '"ac"',
+            "buff_value": 2,
+            "status": '"active"',
+        }
+        for key, value in overrides.items():
+            if value is None:
+                fields.pop(key, None)
+            else:
+                fields[key] = value
+        return "slot_table = []\n[[spell]]\n" + "\n".join(
+            f"{key} = {value}" for key, value in fields.items()
+        ) + "\n"
+
+    valid = load_ruleset(_minimal_ruleset(tmp_path, {"spells.toml": row()}))
+    spell = valid.spell("test_buff")
+    assert spell.buff_kind == "ac" and spell.buff_value == 2
+
+    haste_dir = tmp_path / "haste"
+    haste_dir.mkdir()
+    haste = load_ruleset(
+        _minimal_ruleset(
+            haste_dir,
+            {"spells.toml": row(buff_kind='"haste"', buff_value=0)},
+        )
+    )
+    assert haste.spell("test_buff").buff_kind == "haste"
+
+    for index, overrides in enumerate(
+        (
+            {"buff_kind": None},
+            {"buff_kind": '"speed_double"'},
+            {"buff_kind": '"haste"', "buff_value": 2},
+            {
+                "buff_kind": '"speed"',
+                "buff_value": 10,
+                "duration_rounds": 0,
+                "concentration": "false",
+            },
+        )
+    ):
+        directory = tmp_path / f"bad-buff-{index}"
+        directory.mkdir()
+        with pytest.raises(RulesetError, match="buff"):
+            load_ruleset(
+                _minimal_ruleset(directory, {"spells.toml": row(**overrides)})
+            )
+
+    non_buff_dir = tmp_path / "non-buff"
+    non_buff_dir.mkdir()
+    with pytest.raises(RulesetError, match="buff"):
+        load_ruleset(
+            _minimal_ruleset(
+                non_buff_dir,
+                {
+                    "spells.toml": row(
+                        effect='"utility"',
+                        buff_kind='"ac"',
+                        buff_value=0,
+                        damage_die_count=0,
+                        damage_die_size=0,
+                        damage_type='""',
+                        save_ability='""',
+                        save_success='""',
+                        condition='""',
+                        casting_time='"action"',
+                    )
+                },
+            )
+        )

@@ -64,7 +64,11 @@ from domain.rules.conditions import (
 )
 from domain.rules.dice import DiceRoller
 from domain.rules.ruleset import Ruleset
-from domain.rules.spells import bless_d4_bonus
+from domain.rules.spells import (
+    bless_d4_bonus,
+    spell_buff_bonus,
+    spell_buff_speed_double,
+)
 from domain.space.board import Board, Spawns
 from domain.space.square import Square
 from domain.world.game import Game
@@ -299,7 +303,7 @@ class CombatEngine:
             self._roll_death_save(game, combat, collector, actor_id)
         elif not actor.is_dead():
             # A corpse (died mid-round, popped from `dying`) rolls nothing.
-            self._roll_recovery_saves(game, collector, actor_id)
+            self._roll_recovery_saves(game, combat, collector, actor_id)
         collector.record(
             TurnEnded(round_number=combat.round_number, actor_id=actor_id)
         )
@@ -324,7 +328,13 @@ class CombatEngine:
             combat.turn_index = index
             self._auto_clear_grapple(game, combat, collector, candidate)
             economy = game.characters[candidate]
-            speed = 0 if effects_for(economy).speed_zero else economy.speed_ft
+            if effects_for(economy).speed_zero:
+                speed = 0
+            else:
+                speed = economy.speed_ft
+                if spell_buff_speed_double(combat, candidate):
+                    speed *= 2
+                speed += spell_buff_bonus(combat, candidate, "speed")
             combat.economy = ActionEconomy(movement_budget_ft=speed)
             combat.clear_turn_effects(candidate)
             # A combatant's reaction returns at the start of their own turn.
@@ -430,9 +440,13 @@ class CombatEngine:
             confirm_death(game, combat, collector, actor_id)
 
     def _roll_recovery_saves(
-        self, game: Game, collector: EventCollector, actor_id: CharacterId
+        self,
+        game: Game,
+        combat: Combat,
+        collector: EventCollector,
+        actor_id: CharacterId,
     ) -> None:
-        """End-of-turn recovery saves and duration ticks for the actor's conditions.
+        """End-of-turn recovery saves and duration ticks for the actor.
 
         Recovery rolls are FRESH rolls (R4 binding ruling): the condition's own
         auto-fail effects (e.g. paralyzed STR/DEX) do not apply to them, and no
@@ -442,7 +456,9 @@ class CombatEngine:
         has no save machinery, on its own — and expires at zero with reason
         ``"removed"``: the duration cap ends the effect where the SRD's
         "up to N rounds" wording does. Conditions with neither save machinery
-        nor a duration persist silently.
+        nor a duration persist silently. A non-concentration numeric buff
+        ticks down at this same end-of-turn site and expires at zero
+        (spell-vocabulary-growth Task 2).
         """
         actor = game.characters[actor_id]
         for condition in list(actor.conditions):
@@ -492,6 +508,11 @@ class CombatEngine:
                             reason="removed",
                         )
                     )
+        buff = combat.buffs.get(actor_id)
+        if buff is not None and buff.rounds_remaining is not None:
+            buff.rounds_remaining -= 1
+            if buff.rounds_remaining <= 0:
+                del combat.buffs[actor_id]
 
     def apply_condition(
         self,

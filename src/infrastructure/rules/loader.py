@@ -26,6 +26,7 @@ from domain.rules.spells import (
     MAX_SPELL_LEVEL,
     PREPARATION_MODES,
     SAVE_SUCCESSES,
+    SPELL_BUFF_KINDS,
     SPELL_EFFECTS,
     SPELL_SAVE_ABILITIES,
     SPELL_SCALING,
@@ -561,6 +562,11 @@ def _spell(row: dict[str, Any], where: str, spell_id: str) -> SpellData:
     die_count, die_size = _damage_dice(row, where, spell_id)
     aoe = _validate_aoe(_optional_string(row, "aoe", where), where)
     effect = _effect(row, where)
+    concentration = _bool(row, "concentration", where)
+    duration_rounds = _non_negative(row, "duration_rounds", where, default=0)
+    buff_kind = _buff_kind(row, where, spell_id, effect)
+    buff_value = _buff_value(row, where, effect, buff_kind)
+    _buff_duration(where, effect, concentration, duration_rounds)
     return SpellData(
         spell_id=spell_id,
         name=_string(row, "name", where),
@@ -569,7 +575,7 @@ def _spell(row: dict[str, Any], where: str, spell_id: str) -> SpellData:
         casting_time=_casting_time(row, where),
         range_ft=_non_negative(row, "range_ft", where, default=0),
         aoe=aoe,
-        concentration=_bool(row, "concentration", where),
+        concentration=concentration,
         ritual=_bool(row, "ritual", where),
         effect=effect,
         damage_die_count=die_count,
@@ -581,10 +587,71 @@ def _spell(row: dict[str, Any], where: str, spell_id: str) -> SpellData:
         save_ability=_save_ability(row, where, spell_id),
         save_success=_save_success(row, where, spell_id),
         condition=_condition(row, where, spell_id),
-        duration_rounds=_non_negative(row, "duration_rounds", where, default=0),
+        duration_rounds=duration_rounds,
         targets_count=_targets_count(row, where, effect, aoe),
+        buff_kind=buff_kind,
+        buff_value=buff_value,
         status=status,
     )
+
+
+def _buff_kind(
+    row: dict[str, Any], where: str, spell_id: str, effect: str
+) -> str:
+    """Closed numeric-buff kind (spell-vocabulary-growth Task 2).
+
+    ``buff_kind`` is one of ac/speed/haste on numeric buff rows; every buff
+    row except the legacy d4 bless row must declare one. Non-buff rows must
+    leave it empty.
+    """
+    value = _optional_string(row, "buff_kind", where)
+    if effect != "buff":
+        if value:
+            raise RulesetError(
+                f"{where} buff_kind is only valid on buff rows, "
+                f"got effect {effect!r}"
+            )
+        return ""
+    if not value:
+        if spell_id == "bless":
+            # Bless keeps its dedicated 1d4 path (R9 9b), not a numeric buff.
+            return ""
+        raise RulesetError(f"{where} buff row requires a buff_kind")
+    if value not in SPELL_BUFF_KINDS:
+        raise RulesetError(
+            f"{where} buff_kind must be one of {sorted(SPELL_BUFF_KINDS)}, "
+            f"got {value!r}"
+        )
+    return value
+
+
+def _buff_value(
+    row: dict[str, Any], where: str, effect: str, buff_kind: str
+) -> int:
+    value = _non_negative(row, "buff_value", where, default=0)
+    if effect != "buff":
+        if value != 0:
+            raise RulesetError(
+                f"{where} buff_value is only valid on buff rows, "
+                f"got effect {effect!r}"
+            )
+        return 0
+    if buff_kind == "haste" and value != 0:
+        raise RulesetError(
+            f"{where} buff_value must be 0 for buff_kind 'haste', "
+            f"got {value}"
+        )
+    return value
+
+
+def _buff_duration(
+    where: str, effect: str, concentration: bool, duration_rounds: int
+) -> None:
+    if effect == "buff" and not concentration and duration_rounds == 0:
+        raise RulesetError(
+            f"{where} buff row requires duration_rounds > 0 or "
+            f"concentration = true"
+        )
 
 
 def _targets_count(

@@ -65,7 +65,7 @@ progression conformance cases).
 
 ## Spells
 
-The registry holds 49 active and 236 deferred spells (285 total); the SRD 5.2 wizard/cleric list is the only spell data shipped. Deferred spells are uncastable; each carries
+The registry holds 53 active and 232 deferred spells (285 total); the SRD 5.2 wizard/cleric list is the only spell data shipped. Deferred spells are uncastable; each carries
 a `deferred_reason` naming the engine vocabulary gap it waits on.
 
 Deferred spells by first deferred reason:
@@ -74,9 +74,9 @@ Deferred spells by first deferred reason:
 |---|---|---|
 | condition or forced behavior is not in implemented vocabulary | 26 | the condition or forced behavior it applies is outside the condition registry |
 | cylinder template is not in implemented vocabulary | 15 | no cylinder AoE template on the grid |
-| effect is not in implemented vocabulary | 84 | the spell's mechanical effect has no implemented effect verb |
+| effect is not in implemented vocabulary | 83 | the spell's mechanical effect has no implemented effect verb |
 | effect not in implemented vocabulary | 1 | the spell's mechanical effect has no implemented effect verb |
-| multi-target or sustained effect is not in implemented vocabulary | 54 | no multi-target selection or round-over-round sustained effect support |
+| multi-target or sustained effect is not in implemented vocabulary | 51 | no multi-target selection or round-over-round sustained effect support |
 | raising or creating undead is not in implemented vocabulary | 2 | no undead creation (a summoning gap plus an NPC-spawning gap) |
 | summoning a creature or object is not in implemented vocabulary | 14 | no runtime creature/object summoning |
 | transformation or terrain change is not in implemented vocabulary | 14 | no polymorph-style transformation or terrain mutation |

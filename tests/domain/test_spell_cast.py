@@ -1,6 +1,7 @@
 """R9 9a Task 5: SpellCastResolver — single-target spell effects (seeded)."""
 
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -10,15 +11,29 @@ from domain.character.character import Character, CharacterClass, CharacterType
 from domain.character.vitals import HitPoints
 from domain.character.weapon import Weapon
 from domain.combat.conditions import apply_condition
+from domain.combat.damage import apply_damage_and_drop
 from domain.combat.engine import CombatEngine
 from domain.combat.state import CombatStatus, DeathSaveTracker
 from domain.common.ids import CampaignId, CharacterId, GameId
 from domain.events.collector import EventCollector
-from domain.rules.actions.base import SpellCastProposal
+from domain.rules.actions.base import (
+    ActionEconomy,
+    ActionType,
+    AttackProposal,
+    GenericActionProposal,
+    SpellCastProposal,
+)
 from domain.rules.classes import ClassData
 from domain.rules.conditions import ActiveCondition, ConditionType, find
+from domain.rules.defense import effective_ac
 from domain.rules.dice import DiceRoller
-from domain.rules.spells import SlotTable, SpellData, slot_totals
+from domain.rules.spells import (
+    SlotTable,
+    SpellData,
+    slot_totals,
+    spell_buff_bonus,
+    spell_buff_speed_double,
+)
 from domain.space.board import Board, CoverLevel, Spawns
 from domain.space.square import Square
 from domain.world.game import Game
@@ -1905,3 +1920,359 @@ def test_chain_lightning_saves_each_target_independently(ruleset):
     spent = _payloads(collector, "slot_spent")
     assert spent[0]["level"] == 6 and spent[0]["remaining"] == 0
     assert wizard.spell_slots_used[5] == 1
+
+
+# --- duration-tracked numeric buffs (spell-vocabulary-growth Task 2) -------------
+
+
+def _buff_wizard(level: int = 1) -> Character:
+    wizard = Character(
+        id=CharacterId.generate(),
+        name="Wex",
+        character_type=CharacterType.PLAYER_CHARACTER,
+        character_class=CharacterClass.WIZARD,
+        level=level,
+        ability_scores=AbilityScores(
+            strength=8,
+            dexterity=13,
+            constitution=12,
+            intelligence=16,
+            wisdom=10,
+            charisma=10,
+        ),
+        armor_class=12,
+        speed_ft=30,
+        hit_points=HitPoints(current=10 * level, maximum=10 * level),
+    )
+    wizard.prepare_spells(
+        cantrips=("fire_bolt",),
+        prepared=("longstrider", "expeditious_retreat", "haste"),
+    )
+    return wizard
+
+
+def _buff_cleric(level: int = 3) -> Character:
+    cleric = Character(
+        id=CharacterId.generate(),
+        name="Cael",
+        character_type=CharacterType.PLAYER_CHARACTER,
+        character_class=CharacterClass.CLERIC,
+        level=level,
+        ability_scores=AbilityScores(
+            strength=10,
+            dexterity=12,
+            constitution=12,
+            intelligence=10,
+            wisdom=16,
+            charisma=10,
+        ),
+        armor_class=14,
+        speed_ft=30,
+        hit_points=HitPoints(current=80, maximum=80),
+    )
+    cleric.prepare_spells(
+        cantrips=("sacred_flame",), prepared=("shield_of_faith",)
+    )
+    return cleric
+
+
+def _buff_ally() -> Character:
+    return Character(
+        id=CharacterId.generate(),
+        name="Brom",
+        character_type=CharacterType.PLAYER_CHARACTER,
+        character_class=CharacterClass.FIGHTER,
+        level=1,
+        ability_scores=AbilityScores(
+            strength=16,
+            dexterity=14,
+            constitution=14,
+            intelligence=10,
+            wisdom=10,
+            charisma=9,
+        ),
+        armor_class=16,
+        speed_ft=30,
+        hit_points=HitPoints(current=20, maximum=20),
+    )
+
+
+def _seat_first(combat, character: Character) -> None:
+    index = next(
+        i for i, entry in enumerate(combat.entries)
+        if entry.character_id == character.id
+    )
+    combat.entries.insert(0, combat.entries.pop(index))
+    combat.turn_index = 0
+    combat.economy = ActionEconomy(movement_budget_ft=character.speed_ft)
+
+
+def _buff_scene(ruleset, *party):
+    goblin = _goblin()
+    game = _game(*party, goblin)
+    engine = CombatEngine(DiceRoller(seed=1), ruleset=ruleset)
+    collector = EventCollector(game_id=game.game_id)
+    combat = engine.start(game, (*game.party_ids, *game.enemy_ids), collector)
+    _seat_first(combat, party[0])
+    collector.drain()
+    return engine, combat, collector, game, goblin
+
+
+def test_shield_of_faith_adds_two_to_ac_while_concentration_holds(ruleset):
+    cleric = _buff_cleric()
+    ally = _buff_ally()
+    engine, combat, collector, game, goblin = _buff_scene(ruleset, cleric, ally)
+    proposal = SpellCastProposal(
+        actor_id=cleric.id,
+        spell_id="shield_of_faith",
+        target_id=ally.id,
+        slot_level=1,
+    )
+
+    result = engine.resolve(game, combat, proposal, collector)
+
+    assert result.valid
+    assert cleric.concentrating_on == "shield_of_faith"
+    buff = combat.buffs[ally.id]
+    assert buff.spell_id == "shield_of_faith"
+    assert buff.caster_id == cleric.id
+    assert buff.kind == "ac" and buff.value == 2
+    assert buff.rounds_remaining is None
+    assert spell_buff_bonus(combat, ally.id, "ac") == 2
+    assert spell_buff_bonus(combat, ally.id, "haste") == 0
+    assert effective_ac(
+        ally, buff_bonus=spell_buff_bonus(combat, ally.id, "ac")
+    ) == ally.armor_class + 2
+    markers = _payloads(collector, "spell_effect_applied")
+    assert markers[-1] == {
+        "character_id": str(ally.id),
+        "spell_id": "shield_of_faith",
+        "kind": "buff",
+    }
+
+    # The weapon-attack path reads the same lookup.
+    while combat.active_actor() != goblin.id:
+        engine.advance_turn(game, combat, collector)
+    collector.drain()
+    attack = AttackProposal(actor_id=goblin.id, target_id=ally.id)
+    assert engine.resolve(game, combat, attack, collector).valid
+    resolved = _payloads(collector, "attack_resolved")[-1]
+    assert resolved["target_ac"] == ally.armor_class + 2
+
+
+def test_longstrider_adds_ten_feet_to_the_movement_budget(ruleset):
+    wizard = _buff_wizard()
+    engine, combat, collector, game, goblin = _buff_scene(ruleset, wizard)
+    proposal = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="longstrider",
+        target_id=wizard.id,
+        slot_level=1,
+    )
+
+    result = engine.resolve(game, combat, proposal, collector)
+
+    assert result.valid
+    assert wizard.concentrating_on is None  # longstrider is not concentration
+    buff = combat.buffs[wizard.id]
+    assert buff.kind == "speed" and buff.value == 10
+    assert buff.rounds_remaining == 480
+    assert spell_buff_bonus(combat, wizard.id, "speed") == 10
+
+    engine.advance_turn(game, combat, collector)  # wizard's turn ends
+    engine.advance_turn(game, combat, collector)  # goblin's turn ends
+    assert combat.active_actor() == wizard.id
+    assert combat.economy.movement_budget_ft == wizard.speed_ft + 10 == 40
+
+    # Dash adds the buffed speed too (not the unbuffed base).
+    dash = GenericActionProposal(actor_id=wizard.id, action_type=ActionType.DASH)
+    assert engine.resolve(game, combat, dash, collector).valid
+    assert combat.economy.movement_budget_ft == 80
+
+
+def test_haste_doubles_speed_and_adds_two_ac(ruleset):
+    wizard = _buff_wizard(level=5)
+    engine, combat, collector, game, goblin = _buff_scene(ruleset, wizard)
+    proposal = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="haste",
+        target_id=wizard.id,
+        slot_level=3,
+    )
+
+    result = engine.resolve(game, combat, proposal, collector)
+
+    assert result.valid
+    buff = combat.buffs[wizard.id]
+    assert buff.spell_id == "haste"
+    assert buff.kind == "haste" and buff.value == 0
+    assert buff.rounds_remaining is None
+    assert spell_buff_bonus(combat, wizard.id, "haste") == 2
+    assert spell_buff_bonus(combat, wizard.id, "ac") == 2
+    assert spell_buff_speed_double(combat, wizard.id) is True
+    assert effective_ac(
+        wizard, buff_bonus=spell_buff_bonus(combat, wizard.id, "ac")
+    ) == wizard.armor_class + 2
+
+    engine.advance_turn(game, combat, collector)
+    engine.advance_turn(game, combat, collector)
+    assert combat.active_actor() == wizard.id
+    assert combat.economy.movement_budget_ft == wizard.speed_ft * 2
+
+
+def test_buff_expires_after_duration_rounds(ruleset):
+    class _ShortLongstrider:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def spell(self, spell_id):
+            spell = self._inner.spell(spell_id)
+            if spell_id == "longstrider":
+                return replace(spell, duration_rounds=2)
+            return spell
+
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+
+    wizard = _buff_wizard()
+    engine, combat, collector, game, goblin = _buff_scene(
+        _ShortLongstrider(ruleset), wizard
+    )
+    proposal = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="longstrider",
+        target_id=wizard.id,
+        slot_level=1,
+    )
+    assert engine.resolve(game, combat, proposal, collector).valid
+    assert combat.buffs[wizard.id].rounds_remaining == 2
+
+    engine.advance_turn(game, combat, collector)  # wizard's turn ends: 2 -> 1
+    assert combat.buffs[wizard.id].rounds_remaining == 1
+    engine.advance_turn(game, combat, collector)  # goblin's turn ends
+    engine.advance_turn(game, combat, collector)  # wizard's turn starts/ends
+
+    assert wizard.id not in combat.buffs
+    assert spell_buff_bonus(combat, wizard.id, "speed") == 0
+
+
+def test_buff_clears_on_concentration_break(ruleset):
+    cleric = _buff_cleric()
+    ally = _buff_ally()
+    engine, combat, collector, game, goblin = _buff_scene(ruleset, cleric, ally)
+    proposal = SpellCastProposal(
+        actor_id=cleric.id,
+        spell_id="shield_of_faith",
+        target_id=ally.id,
+        slot_level=1,
+    )
+    assert engine.resolve(game, combat, proposal, collector).valid
+    assert ally.id in combat.buffs
+
+    applied = engine.apply_condition(
+        game,
+        combat,
+        collector,
+        cleric.id,
+        ActiveCondition(type=ConditionType.STUNNED),
+    )
+
+    assert applied.valid
+    assert cleric.concentrating_on is None
+    assert ally.id not in combat.buffs
+    assert spell_buff_bonus(combat, ally.id, "ac") == 0
+    broken = _payloads(collector, "concentration_broken")
+    assert broken[-1]["spell_id"] == "shield_of_faith"
+    assert broken[-1]["reason"] == "incapacitated"
+
+
+def test_buff_clears_when_the_caster_fails_a_concentration_save(ruleset):
+    cleric = _buff_cleric()
+    ally = _buff_ally()
+    engine, combat, collector, game, goblin = _buff_scene(ruleset, cleric, ally)
+    proposal = SpellCastProposal(
+        actor_id=cleric.id,
+        spell_id="shield_of_faith",
+        target_id=ally.id,
+        slot_level=1,
+    )
+    assert engine.resolve(game, combat, proposal, collector).valid
+    assert ally.id in combat.buffs
+
+    apply_damage_and_drop(
+        game, combat, collector, cleric, 60, DiceRoller(seed=1)
+    )
+
+    assert cleric.concentrating_on is None
+    assert ally.id not in combat.buffs
+    assert spell_buff_bonus(combat, ally.id, "ac") == 0
+    broken = _payloads(collector, "concentration_broken")
+    assert broken[-1]["reason"] == "damage"
+
+
+def test_second_buff_replaces_the_first(ruleset):
+    wizard = _buff_wizard()
+    cleric = _buff_cleric()
+    ally = _buff_ally()
+    engine, combat, collector, game, goblin = _buff_scene(
+        ruleset, wizard, cleric, ally
+    )
+    first = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="longstrider",
+        target_id=ally.id,
+        slot_level=1,
+    )
+    assert engine.resolve(game, combat, first, collector).valid
+    assert combat.buffs[ally.id].spell_id == "longstrider"
+    assert spell_buff_bonus(combat, ally.id, "speed") == 10
+
+    while combat.active_actor() != cleric.id:
+        engine.advance_turn(game, combat, collector)
+    second = SpellCastProposal(
+        actor_id=cleric.id,
+        spell_id="shield_of_faith",
+        target_id=ally.id,
+        slot_level=1,
+    )
+    assert engine.resolve(game, combat, second, collector).valid
+
+    assert combat.buffs[ally.id].spell_id == "shield_of_faith"
+    assert spell_buff_bonus(combat, ally.id, "speed") == 0
+    assert spell_buff_bonus(combat, ally.id, "ac") == 2
+
+
+def test_expeditious_retreat_self_buff_survives_a_concentration_recast(ruleset):
+    wizard = _buff_wizard(level=5)
+    engine, combat, collector, game, goblin = _buff_scene(ruleset, wizard)
+    haste = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="haste",
+        target_id=wizard.id,
+        slot_level=3,
+    )
+    assert engine.resolve(game, combat, haste, collector).valid
+    assert combat.buffs[wizard.id].spell_id == "haste"
+
+    engine.advance_turn(game, combat, collector)
+    engine.advance_turn(game, combat, collector)
+    retreat = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="expeditious_retreat",
+        target_id=wizard.id,
+        slot_level=1,
+    )
+    assert engine.resolve(game, combat, retreat, collector).valid
+
+    assert wizard.concentrating_on == "expeditious_retreat"
+    assert combat.economy.bonus_action_taken is True
+    assert combat.economy.action_taken is False
+    buff = combat.buffs[wizard.id]
+    assert buff.spell_id == "expeditious_retreat"
+    assert buff.kind == "speed" and buff.value == 30
+    assert spell_buff_bonus(combat, wizard.id, "speed") == 30
+    assert spell_buff_bonus(combat, wizard.id, "ac") == 0
+    assert spell_buff_speed_double(combat, wizard.id) is False
+    broken = _payloads(collector, "concentration_broken")
+    assert broken[-1]["spell_id"] == "haste"
+    assert broken[-1]["reason"] == "new_spell"

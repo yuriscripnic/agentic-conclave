@@ -12,6 +12,8 @@ holding nothing has nothing to break.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from domain.character.abilities import AbilityType
 from domain.character.character import Character
 from domain.common.errors import ValidationError
@@ -26,14 +28,33 @@ from domain.rules.dice import DiceRoller
 from domain.rules.spells import bless_d4_bonus
 from domain.world.game import Game
 
+if TYPE_CHECKING:
+    from domain.combat.state import Combat
+
 #: The closed reason set (R9 spec §6).
 BREAK_REASONS: frozenset[str] = frozenset({"damage", "new_spell", "incapacitated"})
 
 
-def break_concentration(caster: Character, collector: EventCollector, reason: str) -> str | None:
+def _clear_buffs_of(caster_id, spell_id, combat: Combat | None) -> None:
+    """Drop numeric buffs held by the broken concentration (Task 2)."""
+    if combat is None:
+        return
+    for target_id, buff in list(combat.buffs.items()):
+        if buff.caster_id == caster_id and buff.spell_id == spell_id:
+            del combat.buffs[target_id]
+
+
+def break_concentration(
+    caster: Character,
+    collector: EventCollector,
+    reason: str,
+    combat: Combat | None = None,
+) -> str | None:
     """End the caster's concentration, recording ``ConcentrationBroken``.
 
     Returns the dropped spell id, or None when the caster holds nothing.
+    With ``combat`` supplied, numeric buffs that ride the dropped
+    concentration are cleared from the combat's buff store.
     """
     if reason not in BREAK_REASONS:
         raise ValidationError(
@@ -43,6 +64,7 @@ def break_concentration(caster: Character, collector: EventCollector, reason: st
     if spell_id is None:
         return None
     caster.end_concentration()
+    _clear_buffs_of(caster.id, spell_id, combat)
     collector.record(ConcentrationBroken(character_id=caster.id, spell_id=spell_id, reason=reason))
     return spell_id
 
@@ -53,6 +75,7 @@ def concentration_damage_save(
     collector: EventCollector,
     dice: DiceRoller,
     damage: int,
+    combat: Combat | None = None,
 ) -> None:
     """A concentrating caster's Constitution save after taking damage (SRD).
 
@@ -85,4 +108,4 @@ def concentration_damage_save(
         )
     )
     if not check.success:
-        break_concentration(caster, collector, "damage")
+        break_concentration(caster, collector, "damage", combat)

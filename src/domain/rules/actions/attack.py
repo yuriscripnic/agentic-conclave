@@ -31,7 +31,7 @@ from domain.rules.conditions_sight import fear_source_in_sight
 from domain.rules.defense import effective_ac
 from domain.rules.dice import DiceRoller, RollMode
 from domain.rules.progression import proficiency_bonus
-from domain.rules.spells import bless_d4_bonus
+from domain.rules.spells import bless_d4_bonus, spell_buff_bonus
 from domain.space.board import CoverLevel
 from domain.space.geometry import cover_between, distance_ft, line_of_sight
 from domain.space.square import Square
@@ -262,7 +262,10 @@ class AttackResolver:
             actor.ability_scores.modifier(weapon.ability) + proficiency_bonus(actor.level)
         )
         # Cover bumps add to the effective AC (the armor-adjusted base).
-        target_ac = effective_ac(target)
+        target_ac = effective_ac(
+            target,
+            buff_bonus=spell_buff_bonus(combat, target.id, "ac"),
+        )
         target_square = self._target_square(combat, proposal)
         if combat.board is not None and target_square is not None:
             cover = cover_between(

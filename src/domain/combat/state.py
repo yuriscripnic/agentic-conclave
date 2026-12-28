@@ -78,6 +78,22 @@ class OpportunityAttackTrigger:
 
 
 @dataclass
+class ActiveBuff:
+    """One duration-tracked numeric buff held by a combatant (Task 2).
+
+    ``rounds_remaining`` is None only while concentration holds (the
+    concentration lifecycle ends the buff); a non-concentration buff ticks
+    down at the end of the buffed combatant's turn and expires at zero.
+    """
+
+    spell_id: str
+    caster_id: CharacterId
+    kind: str
+    value: int
+    rounds_remaining: int | None
+
+
+@dataclass
 class Combat:
     entries: list[InitiativeEntry]
     economy: ActionEconomy
@@ -105,6 +121,10 @@ class Combat:
     # per combatant, restored at the start of that combatant's own turn.
     reaction_used: set[CharacterId] = field(default_factory=set)
     pending_reactions: list[OpportunityAttackTrigger] = field(default_factory=list)
+    # Duration-tracked numeric buffs (spell-vocabulary-growth Task 2): one
+    # active buff per character; a second buff cast on the same character
+    # replaces the first. Concentration buffs clear on every break path.
+    buffs: dict[CharacterId, ActiveBuff] = field(default_factory=dict)
 
     def active_actor(self) -> CharacterId:
         return self.entries[self.turn_index].character_id
