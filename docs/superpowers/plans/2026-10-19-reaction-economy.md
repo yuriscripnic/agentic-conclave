@@ -87,9 +87,9 @@ docs/superpowers/plans/README.md            # row 29 → Done (T6)
 
 **Interfaces:** `SubmitReactionCommand(game_id: GameId, actor_id: CharacterId, take: bool)`; `GameService.submit_reaction(command: SubmitReactionCommand) -> TurnReport` — validates the actor owns the oldest pending reaction (`InvalidActionError` otherwise), builds `OpportunityAttackProposal(actor_id=actor_id, target_id=trigger.mover_id)` on take or records `OpportunityAttackDeclined` on decline, resolves via the engine (`reaction=True` path through the OPPORTUNITY_ATTACK mapping), pops the trigger either way; `GameService.submit_action` drains `combat.pending_reactions` after a valid move resolution (before `advance_turn`), discarding leftovers if combat ends; `GameView.pending_reactions: list[PendingReactionView]` with `enemy_id`, `mover_id`.
 
-- [ ] **Step 1: failing tests** — `test_move_out_of_reach_surfaces_pending_reaction`; `test_submit_reaction_take_resolves_attack`; `test_submit_reaction_decline_records_declined_event`; `test_pending_reactions_cleared_when_combat_ends`; `test_submit_reaction_wrong_actor_is_rejected` (no mutation, no pool spend).
-- [ ] **Step 2: FAIL** → **Step 3: implement** the command, the drain in `submit_action`, `submit_reaction`, and the view field → **Step 4: PASS** →
-- [ ] **Step 5: full suite + commit** — `feat(application): pending reaction wiring through submit_action and submit_reaction`.
+- [x] **Step 1: failing tests** — `test_move_out_of_reach_surfaces_pending_reaction`; `test_submit_reaction_take_resolves_attack`; `test_submit_reaction_decline_records_declined_event`; `test_pending_reactions_cleared_when_combat_ends`; `test_submit_reaction_wrong_actor_is_rejected` (no mutation, no pool spend).
+- [x] **Step 2: FAIL** → **Step 3: implement** the command, the drain in `submit_action`, `submit_reaction`, and the view field → **Step 4: PASS** →
+- [x] **Step 5: full suite + commit** — `feat(application): pending reaction wiring through submit_action and submit_reaction`.
 
 ### Task 5: Agent decision pipeline for reactions
 
