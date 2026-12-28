@@ -85,8 +85,8 @@ tests/conformance/test_spell_conformance.py
 
 **Files:** `data/rules/dnd5e-srd-5.2/spells.toml` (reason text only).
 
-- [ ] **Step 1: update `deferred_reason`** on rows whose reason changed shape (e.g. spells now blocked only by sustained-effect machinery say so explicitly; cylinder rows that stay deferred name vision-blocking or sustained as the blocker) →
-- [ ] **Step 2: full suite + commit** — `chore(rules): refresh deferred reasons after the vocabulary growth`.
+- [x] **Step 1: update `deferred_reason`** on rows whose reason changed shape (e.g. spells now blocked only by sustained-effect machinery say so explicitly; cylinder rows that stay deferred name vision-blocking or sustained as the blocker) →
+- [x] **Step 2: full suite + commit** — `chore(rules): refresh deferred reasons after the vocabulary growth`.
 
 ### Task 5: Coverage report + register (last; mechanical)
 
