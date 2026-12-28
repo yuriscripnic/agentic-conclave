@@ -57,9 +57,9 @@ docs/superpowers/plans/README.md            # row 29 → Done (T6)
 
 **Interfaces:** `ActionType.OPPORTUNITY_ATTACK = "opportunity_attack"`; `ACTION_CATEGORY[ActionType.OPPORTUNITY_ATTACK] is ActionCategory.REACTION`; `@dataclass(frozen=True) class OpportunityAttackProposal(AttackProposal)` overriding `action_type`.
 
-- [ ] **Step 1: failing tests** — `test_opportunity_attack_is_a_reaction_category_action` (category mapping); `test_opportunity_attack_proposal_carries_attack_fields` (subclass of `AttackProposal`, `action_type` property).
-- [ ] **Step 2: FAIL** → **Step 3: implement** the enum member, category entry, and proposal subclass → **Step 4: PASS** →
-- [ ] **Step 5: full suite + commit** — `feat(rules): add the opportunity attack action type`.
+- [x] **Step 1: failing tests** — `test_opportunity_attack_is_a_reaction_category_action` (category mapping); `test_opportunity_attack_proposal_carries_attack_fields` (subclass of `AttackProposal`, `action_type` property).
+- [x] **Step 2: FAIL** → **Step 3: implement** the enum member, category entry, and proposal subclass → **Step 4: PASS** →
+- [x] **Step 5: full suite + commit** — `feat(rules): add the opportunity attack action type`.
 
 ### Task 2: Per-combatant reaction pool + reaction validation path
 
