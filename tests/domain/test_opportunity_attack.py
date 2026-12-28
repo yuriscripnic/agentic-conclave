@@ -11,15 +11,19 @@ from domain.character.character import Character, CharacterClass, CharacterType
 from domain.character.vitals import HitPoints
 from domain.character.weapon import Weapon
 from domain.combat.engine import CombatEngine
+from domain.combat.state import OpportunityAttackTrigger
 from domain.common.errors import ActionNotAvailableError
 from domain.common.ids import CampaignId, CharacterId, GameId
 from domain.events.collector import EventCollector
+from domain.events.events import OpportunityAttackDeclined
 from domain.rules.actions.base import (
     ACTION_CATEGORY,
     ActionCategory,
     ActionEconomy,
     ActionType,
     AttackProposal,
+    GenericActionProposal,
+    MoveProposal,
     OpportunityAttackProposal,
 )
 from domain.rules.conditions import ActiveCondition, ConditionType
@@ -317,3 +321,155 @@ def test_opportunity_attack_resolves_through_attack_chain() -> None:
     assert combat.reaction_used == {hero.id}
     assert combat.can_take_reaction(hero.id) is False
     assert combat.economy.action_taken is False
+
+
+# --- Task 3: MoveResolver trigger scan + events --------------------------------
+
+
+def test_leaving_reach_appends_one_trigger_per_hostile_enemy() -> None:
+    fighter = _fighter()
+    ally = _fighter("Brix")
+    first = _goblin("Goblin One")
+    second = _goblin("Goblin Two")
+    game, engine, combat, collector = _scene(
+        0,
+        fighter,
+        ally,
+        first,
+        second,
+        order=[fighter.id, ally.id, first.id, second.id],
+        party_spawns=(Square(0, 0), Square(2, 0)),
+        enemy_spawns=(Square(1, 0), Square(1, 1)),
+    )
+    assert combat.active_actor() == fighter.id
+    result = engine.resolve(
+        game,
+        combat,
+        MoveProposal(actor_id=fighter.id, square=Square(0, 3)),
+        collector,
+    )
+    assert result.valid, result.reason
+    assert [trigger.enemy_id for trigger in combat.pending_reactions] == [
+        first.id,
+        second.id,
+    ]
+    assert all(
+        trigger.mover_id == fighter.id for trigger in combat.pending_reactions
+    )
+    triggered = [
+        event
+        for event in collector.events
+        if event.event_type == "opportunity_attack_triggered"
+    ]
+    assert [event.payload["enemy_id"] for event in triggered] == [
+        str(first.id),
+        str(second.id),
+    ]
+
+
+def test_disengaging_move_raises_no_trigger() -> None:
+    fighter = _fighter()
+    goblin = _goblin()
+    game, engine, combat, collector = _scene(
+        0, fighter, goblin, order=[fighter.id, goblin.id]
+    )
+    disengage = engine.resolve(
+        game,
+        combat,
+        GenericActionProposal(actor_id=fighter.id, action_type=ActionType.DISENGAGE),
+        collector,
+    )
+    assert disengage.valid, disengage.reason
+    move = engine.resolve(
+        game,
+        combat,
+        MoveProposal(actor_id=fighter.id, square=Square(0, 2)),
+        collector,
+    )
+    assert move.valid, move.reason
+    assert combat.pending_reactions == []
+    assert "opportunity_attack_triggered" not in [
+        event.event_type for event in collector.events
+    ]
+
+
+def test_move_within_reach_raises_no_trigger() -> None:
+    fighter = _fighter()
+    goblin = _goblin()
+    game, engine, combat, collector = _scene(
+        0, fighter, goblin, order=[fighter.id, goblin.id]
+    )
+    result = engine.resolve(
+        game,
+        combat,
+        MoveProposal(actor_id=fighter.id, square=Square(0, 1)),
+        collector,
+    )
+    assert result.valid, result.reason
+    assert combat.pending_reactions == []
+
+
+def test_trigger_records_from_and_to_squares() -> None:
+    fighter = _fighter()
+    goblin = _goblin()
+    game, engine, combat, collector = _scene(
+        0, fighter, goblin, order=[fighter.id, goblin.id]
+    )
+    destination = Square(1, 3)
+    result = engine.resolve(
+        game,
+        combat,
+        MoveProposal(actor_id=fighter.id, square=destination),
+        collector,
+    )
+    assert result.valid, result.reason
+    assert combat.pending_reactions == [
+        OpportunityAttackTrigger(
+            mover_id=fighter.id,
+            enemy_id=goblin.id,
+            from_square=Square(0, 0),
+            to_square=destination,
+        )
+    ]
+    event = [
+        event
+        for event in collector.events
+        if event.event_type == "opportunity_attack_triggered"
+    ][-1]
+    assert event.payload == {
+        "mover_id": str(fighter.id),
+        "enemy_id": str(goblin.id),
+        "from_square": {"x": 0, "y": 0},
+        "to_square": {"x": 1, "y": 3},
+    }
+
+
+def test_incapacitated_enemy_raises_no_trigger() -> None:
+    fighter = _fighter()
+    goblin = _goblin()
+    game, engine, combat, collector = _scene(
+        0, fighter, goblin, order=[fighter.id, goblin.id]
+    )
+    goblin.add_condition(ActiveCondition(type=ConditionType.INCAPACITATED))
+    result = engine.resolve(
+        game,
+        combat,
+        MoveProposal(actor_id=fighter.id, square=Square(0, 2)),
+        collector,
+    )
+    assert result.valid, result.reason
+    assert combat.pending_reactions == []
+    assert "opportunity_attack_triggered" not in [
+        event.event_type for event in collector.events
+    ]
+
+
+def test_opportunity_attack_declined_event_carries_enemy_and_mover() -> None:
+    enemy = CharacterId("goblin-1")
+    mover = CharacterId("fighter-1")
+    event = OpportunityAttackDeclined(enemy_id=enemy, mover_id=mover)
+    assert event.event_type == "opportunity_attack_declined"
+    assert event.to_payload() == {
+        "enemy_id": "goblin-1",
+        "mover_id": "fighter-1",
+    }

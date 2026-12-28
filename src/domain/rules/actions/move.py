@@ -14,19 +14,27 @@ movement refinement can replace the cost model without touching callers.
 
 from __future__ import annotations
 
-from domain.combat.state import Combat
+from domain.combat.state import Combat, OpportunityAttackTrigger
 from domain.common.ids import CharacterId
 from domain.events.collector import EventCollector
-from domain.events.events import ActionRejected, Moved
+from domain.events.events import (
+    ActionRejected,
+    Moved,
+    OpportunityAttackTriggered,
+)
 from domain.rules.actions.base import (
     ActionType,
     MoveProposal,
     ValidationResult,
 )
 from domain.rules.actions.protocol import validate_turn
+from domain.rules.conditions import effects_for
 from domain.space.geometry import distance_ft
 from domain.space.square import Square
 from domain.world.game import Game
+
+#: SRD 5.2 Opportunity Attacks: "within 5 feet of you" (no reach > 5 ft yet).
+OPPORTUNITY_ATTACK_REACH_FT = 5
 
 
 class MoveResolver:
@@ -105,7 +113,61 @@ class MoveResolver:
                 feet=feet,
             )
         )
+        self._trigger_opportunity_attacks(
+            game, combat, proposal.actor_id, actor_square, proposal.square, collector
+        )
         return result
+
+    def _trigger_opportunity_attacks(
+        self,
+        game: Game,
+        combat: Combat,
+        mover_id: CharacterId,
+        from_square: Square,
+        to_square: Square,
+        collector: EventCollector,
+    ) -> None:
+        """Append one trigger per hostile enemy whose reach the mover left.
+
+        Pure position/side/condition arithmetic (reaction-economy design
+        §2.4): no dice. Disengaging suppresses every trigger. Triggers are
+        appended in ``combat.positions`` order and are never auto-resolved.
+        """
+        if mover_id in combat.disengaging:
+            return
+        mover_side = game.side_of(mover_id)
+        for enemy_id, enemy_square in combat.positions.items():
+            if enemy_id == mover_id or enemy_id not in game.characters:
+                continue
+            if game.side_of(enemy_id) == mover_side:
+                continue
+            enemy = game.characters[enemy_id]
+            if enemy.is_defeated() or effects_for(enemy).blocks_actions:
+                continue
+            before = distance_ft(
+                from_square, enemy_square, diagonal_rule=self._diagonal_rule
+            )
+            after = distance_ft(
+                to_square, enemy_square, diagonal_rule=self._diagonal_rule
+            )
+            if before > OPPORTUNITY_ATTACK_REACH_FT or after <= OPPORTUNITY_ATTACK_REACH_FT:
+                continue
+            combat.pending_reactions.append(
+                OpportunityAttackTrigger(
+                    mover_id=mover_id,
+                    enemy_id=enemy_id,
+                    from_square=from_square,
+                    to_square=to_square,
+                )
+            )
+            collector.record(
+                OpportunityAttackTriggered(
+                    mover_id=mover_id,
+                    enemy_id=enemy_id,
+                    from_square=from_square,
+                    to_square=to_square,
+                )
+            )
 
 
 def _occupant(combat: Combat, square: Square) -> CharacterId | None:

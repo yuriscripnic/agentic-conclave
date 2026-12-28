@@ -55,6 +55,24 @@ class Moved(BaseEvent):
 
 
 @dataclass(frozen=True)
+class OpportunityAttackTriggered(BaseEvent):
+    """A mover left an enemy's reach, opening an opportunity attack."""
+
+    mover_id: CharacterId
+    enemy_id: CharacterId
+    from_square: Square
+    to_square: Square
+
+
+@dataclass(frozen=True)
+class OpportunityAttackDeclined(BaseEvent):
+    """An enemy with an opportunity attack trigger chose not to take it."""
+
+    enemy_id: CharacterId
+    mover_id: CharacterId
+
+
+@dataclass(frozen=True)
 class AttackRequested(BaseEvent):
     attacker_id: CharacterId
     target_id: CharacterId

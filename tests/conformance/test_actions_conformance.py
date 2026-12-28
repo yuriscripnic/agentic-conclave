@@ -47,11 +47,13 @@ from domain.rules.actions import (
     ActionType,
     AttackProposal,
     GenericActionProposal,
+    MoveProposal,
     OpportunityAttackProposal,
     SpellCastProposal,
 )
 from domain.rules.conditions import ActiveCondition, ConditionType
 from domain.rules.dice import DiceRoller
+from domain.space.square import Square
 from domain.world.game import Game
 
 
@@ -323,6 +325,53 @@ def test_action_economy_across_a_round() -> None:
     assert combat.economy.action_taken is False
     assert combat.economy.bonus_action_taken is False
     assert combat.economy.movement_budget_ft == cleric.speed_ft
+
+
+def test_opportunity_attack_trigger_conformance() -> None:
+    """SRD 5.2, ch. 9 Opportunity Attacks: "You can make an Opportunity
+    Attack when a creature that you can see leaves your reach." and
+    Disengage: "your movement doesn't provoke Opportunity Attacks." A move
+    out of the goblin's 5 ft reach appends exactly one trigger for it; a
+    Disengage first raises none."""
+    seed = _seed_with_rolls([15, 3])
+
+    fighter = _fighter()
+    goblin = _goblin()
+    game, engine, combat, collector = _scene(seed, fighter, goblin, first=fighter)
+    assert combat.positions[fighter.id] == Square(0, 0)
+    assert combat.positions[goblin.id] == Square(1, 0)
+    result = engine.resolve(
+        game,
+        combat,
+        MoveProposal(actor_id=fighter.id, square=Square(0, 2)),
+        collector,
+    )
+    assert result.valid, result.reason
+    assert len(combat.pending_reactions) == 1
+    trigger = combat.pending_reactions[0]
+    assert (trigger.mover_id, trigger.enemy_id) == (fighter.id, goblin.id)
+    assert (trigger.from_square, trigger.to_square) == (
+        Square(0, 0),
+        Square(0, 2),
+    )
+    assert "opportunity_attack_triggered" in _types(collector)
+
+    fighter = _fighter()
+    goblin = _goblin()
+    game, engine, combat, collector = _scene(seed, fighter, goblin, first=fighter)
+    disengage = GenericActionProposal(
+        actor_id=fighter.id, action_type=ActionType.DISENGAGE
+    )
+    assert engine.resolve(game, combat, disengage, collector).valid
+    result = engine.resolve(
+        game,
+        combat,
+        MoveProposal(actor_id=fighter.id, square=Square(0, 2)),
+        collector,
+    )
+    assert result.valid, result.reason
+    assert combat.pending_reactions == []
+    assert "opportunity_attack_triggered" not in _types(collector)
 
 
 # --- the nine inert actions, one seeded case per SRD effect --------------------
