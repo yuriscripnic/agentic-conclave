@@ -76,9 +76,9 @@ Keys: `rule_adherence`, `fallback_rate`, `invalid_decision_count`.
 
 **Interfaces:** `InvocationSummary` gains `retrieval_count: int` (copied from `LLMInvocation.retrieval_count` in `_summarize_invocation`); new metrics `memory_retrievals_per_game` (`_memory_retrievals_per_game(runs) -> int | None`, sum over runs / run count, `None` without runs) and `memory_retrievals_per_turn` (`float | None`, mean `TurnSummary.memory_retrieved` over agent turns, `None` without agent turns).
 
-- [ ] **Step 1: failing tests** — `test_memory_retrievals_per_game_sums_retrieval_counts`; `test_memory_retrievals_per_turn_averages_turn_retrievals` (exact mean; `None` when no agent turns).
-- [ ] **Step 2: FAIL** → **Step 3: implement** → **Step 4: PASS** →
-- [ ] **Step 5: full suite + commit** — `feat(evaluation): memory retrieval volume metrics`.
+- [x] **Step 1: failing tests** — `test_memory_retrievals_per_game_sums_retrieval_counts`; `test_memory_retrievals_per_turn_averages_turn_retrievals` (exact mean; `None` when no agent turns).
+- [x] **Step 2: FAIL** → **Step 3: implement** → **Step 4: PASS** →
+- [x] **Step 5: full suite + commit** — `feat(evaluation): memory retrieval volume metrics`.
 
 ### Task 4: report and CLI surface
 
