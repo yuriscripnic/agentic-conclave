@@ -2076,7 +2076,7 @@ def test_longstrider_adds_ten_feet_to_the_movement_budget(ruleset):
     assert wizard.concentrating_on is None  # longstrider is not concentration
     buff = combat.buffs[wizard.id]
     assert buff.kind == "speed" and buff.value == 10
-    assert buff.rounds_remaining == 480
+    assert buff.rounds_remaining == 600
     assert spell_buff_bonus(combat, wizard.id, "speed") == 10
 
     engine.advance_turn(game, combat, collector)  # wizard's turn ends

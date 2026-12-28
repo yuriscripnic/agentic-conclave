@@ -1075,12 +1075,12 @@ def test_buff_spell_rows_match_srd() -> None:
     ruleset = load_srd_ruleset()
     expected = {
         # spell_id: (level, kind, value, concentration, casting_time, rounds, classes)
-        "longstrider": (1, "speed", 10, False, "action", 480, {"wizard"}),
+        "longstrider": (1, "speed", 10, False, "action", 600, {"wizard"}),
         "expeditious_retreat": (
-            1, "speed", 30, True, "bonus_action", 600, {"wizard"}
+            1, "speed", 30, True, "bonus_action", 100, {"wizard"}
         ),
-        "shield_of_faith": (1, "ac", 2, True, "bonus_action", 600, {"cleric"}),
-        "haste": (3, "haste", 0, True, "action", 600, {"wizard"}),
+        "shield_of_faith": (1, "ac", 2, True, "bonus_action", 100, {"cleric"}),
+        "haste": (3, "haste", 0, True, "action", 10, {"wizard"}),
     }
     for spell_id, values in expected.items():
         spell = ruleset.spell(spell_id)
