@@ -77,7 +77,7 @@ suite makes each closure safe), then new rules content, then measurement.
 | 28 | `2026-10-19-armor-equipment-data.md` | Armor item data file, AC from armor data, don/doff off real data | Complete |
 | 29 | `2026-10-19-reaction-economy.md` | Reaction pool, opportunity attacks, reaction trigger wiring | Complete |
 | 30 | `2026-10-19-spell-vocabulary-growth.md` | Activate deferred spells by bucket (largest vocabulary gaps first) | Complete |
-| 31 | `<date>-evaluation-metrics.md` | CLAUDE.md §65 metric set: legal action rate, invalid tool calls, rule adherence, memory relevance, information leakage, cost/latency per game | Planned |
+| 31 | `2026-10-19-evaluation-metrics.md` | CLAUDE.md §65 metric set: legal action rate, invalid tool calls, rule adherence, memory relevance, information leakage, cost/latency per game | Complete |
 
 Row 25 completion note: Tasks 1-5 and 7 shipped as planned. Task 6 (suite
 warning) is documented rather than fixed: starlette's TestClient prefers
@@ -145,6 +145,20 @@ the new deviations registered (haste extra-Attack rider and detrimental end,
 chain_lightning jump geometry, cylinder height, ice_storm split damage,
 prayer_of_healing casting time, upcast scaling). Deferred minors are recorded
 in the plan ledger; none block the roadmap.
+
+Row 31 completion note: all five tasks shipped and reviewed clean (commits
+2ac1344..f2f8577; tick commits through 6a0fc26). `EventSummary.action_type`
+and `ScenarioResult.rejection_action_types` break rejections down by action
+type; `TurnSummary`/`RunRecord.turns` feed `rule_adherence`, `fallback_rate`,
+and `invalid_decision_count`; `InvocationSummary.retrieval_count` feeds
+`memory_retrievals_per_game`/`memory_retrievals_per_turn`; the report payload
+carries per-run turns plus top-level rejection breakdowns and the CLI adds a
+"Decision and memory metrics" table; the offline end-to-end proof pins the
+seeded ground truth (goblin-skirmish seed 42: 10/13 rule adherence, 3/13
+fallback, 9 invalid decisions, 32 retrievals per game / 32/13 per turn) and a
+forced-rejection scenario, and the original evaluation-design spec carries the
+one-line cross-reference. Deferred minors are recorded in the plan ledger;
+none block the roadmap.
 
 ## Known documentation gaps (resolve before the corresponding plan)
 
