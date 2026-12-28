@@ -8,8 +8,20 @@ from evaluation.model import (
     RunRecord,
     Scenario,
     ScenarioResult,
+    TurnSummary,
 )
 from evaluation.report import write_report
+
+_METRICS = {
+    "legal_action_rate": 1.0,
+    "rejection_count": 3,
+    "retry_count": 0,
+    "rule_adherence": 0.5,
+    "fallback_rate": 0.5,
+    "invalid_decision_count": 3,
+    "memory_retrievals_per_game": 2,
+    "memory_retrievals_per_turn": 1.5,
+}
 
 
 def _result() -> ScenarioResult:
@@ -27,6 +39,16 @@ def _result() -> ScenarioResult:
         turn_reports=("accepted",),
         party_messages=("Brix: Focus the nearest standing foe.",),
         duration_ms=120,
+        turns=(
+            TurnSummary(
+                actor_name="Brix",
+                accepted=True,
+                proposal_source="model",
+                action_attempts=2,
+                rejection_count=1,
+                memory_retrieved=3,
+            ),
+        ),
     )
     return ScenarioResult(
         scenario=scenario,
@@ -34,8 +56,9 @@ def _result() -> ScenarioResult:
         model="z-ai/glm-5.3-flash",
         runs=(run,),
         checks=(),
-        metrics={"legal_action_rate": 1.0, "rejection_count": 0},
-        rejection_reasons={},
+        metrics=dict(_METRICS),
+        rejection_reasons={"invalid target": 3},
+        rejection_action_types={"attack": 2, "escape": 1},
     )
 
 
@@ -51,6 +74,26 @@ def test_write_report_writes_parseable_json_with_the_contract_name(tmp_path) -> 
     assert payload["metrics"]["legal_action_rate"] == 1.0
     assert payload["runs"][0]["event_types"] == ["combat_started", "turn_started"]
     assert payload["runs"][0]["party_messages"] == ["Brix: Focus the nearest standing foe."]
+
+
+def test_report_includes_turn_summaries_and_action_type_breakdown(tmp_path) -> None:
+    path = write_report(_result(), tmp_path)
+
+    payload = json.loads(path.read_text(encoding="utf-8"))
+
+    assert payload["rejection_action_types"] == {"attack": 2, "escape": 1}
+    assert payload["runs"][0]["turn_reports"] == ["accepted"]
+    assert payload["runs"][0]["turns"] == [
+        {
+            "actor_name": "Brix",
+            "accepted": True,
+            "proposal_source": "model",
+            "action_attempts": 2,
+            "rejection_count": 1,
+            "memory_retrieved": 3,
+        }
+    ]
+    assert payload["metrics"] == _METRICS
 
 
 def test_write_report_creates_a_missing_out_dir(tmp_path) -> None:

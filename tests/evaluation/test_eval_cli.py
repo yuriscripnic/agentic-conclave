@@ -34,6 +34,36 @@ def test_eval_cli_runs_goblin_skirmish_offline(tmp_path) -> None:
     assert "goblin-skirmish" in buffer.getvalue()
 
 
+def test_cli_table_shows_new_metrics(tmp_path) -> None:
+    console, buffer = _console()
+    out_dir = tmp_path / "results"
+
+    code = main(
+        ["--scenario", "goblin-skirmish", "--repeat", "1", "--out-dir", str(out_dir)],
+        console=console,
+    )
+
+    assert code == 0
+    payload = json.loads(
+        next(out_dir.glob("goblin-skirmish-*.json")).read_text(encoding="utf-8")
+    )
+    metrics = payload["metrics"]
+    output = buffer.getvalue()
+    for label in (
+        "rule adherence",
+        "fallback rate",
+        "invalid decisions",
+        "memory/game",
+        "memory/turn",
+    ):
+        assert label in output
+    assert f"{metrics['rule_adherence']:.0%}" in output
+    assert f"{metrics['fallback_rate']:.0%}" in output
+    assert str(metrics["invalid_decision_count"]) in output
+    assert str(metrics["memory_retrievals_per_game"]) in output
+    assert str(metrics["memory_retrievals_per_turn"]) in output
+
+
 def test_eval_cli_repeat_overrides_scenario_runs(tmp_path) -> None:
     console, _ = _console()
     out_dir = tmp_path / "results"

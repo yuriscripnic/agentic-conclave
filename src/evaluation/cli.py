@@ -59,6 +59,36 @@ def _table(results: list[ScenarioResult]) -> Table:
     return table
 
 
+def _format_metric(value: float | int | None, *, percent: bool = False) -> str:
+    if value is None:
+        return "—"
+    if percent:
+        return f"{value:.0%}"
+    return str(value)
+
+
+def _metrics_table(results: list[ScenarioResult]) -> Table:
+    table = Table(title="Decision and memory metrics")
+    for column in ("metric", *(result.scenario.name for result in results)):
+        table.add_column(column)
+    rows = (
+        ("rule adherence", "rule_adherence", True),
+        ("fallback rate", "fallback_rate", True),
+        ("invalid decisions", "invalid_decision_count", False),
+        ("memory/game", "memory_retrievals_per_game", False),
+        ("memory/turn", "memory_retrievals_per_turn", False),
+    )
+    for label, key, percent in rows:
+        table.add_row(
+            label,
+            *(
+                _format_metric(result.metrics.get(key), percent=percent)
+                for result in results
+            ),
+        )
+    return table
+
+
 def main(argv: list[str] | None = None, console: Console | None = None) -> int:
     parser = argparse.ArgumentParser(prog="conclave-eval")
     parser.add_argument("--scenario", default="all", help="all | <scenario name>")
@@ -109,4 +139,5 @@ def main(argv: list[str] | None = None, console: Console | None = None) -> int:
         if result.status != "ok" or not all(check.passed for check in result.checks):
             exit_code = 1
     console.print(_table(results))
+    console.print(_metrics_table(results))
     return exit_code

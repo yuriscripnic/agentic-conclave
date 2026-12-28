@@ -44,6 +44,7 @@ def _payload(result: ScenarioResult) -> dict[str, object]:
         ],
         "metrics": dict(result.metrics),
         "rejection_reasons": dict(result.rejection_reasons),
+        "rejection_action_types": dict(result.rejection_action_types),
         "runs": [
             {
                 "run_index": run.run_index,
@@ -74,6 +75,17 @@ def _payload(result: ScenarioResult) -> dict[str, object]:
                     for invocation in run.invocation_summaries
                 ],
                 "turn_reports": list(run.turn_reports),
+                "turns": [
+                    {
+                        "actor_name": turn.actor_name,
+                        "accepted": turn.accepted,
+                        "proposal_source": turn.proposal_source,
+                        "action_attempts": turn.action_attempts,
+                        "rejection_count": turn.rejection_count,
+                        "memory_retrieved": turn.memory_retrieved,
+                    }
+                    for turn in run.turns
+                ],
                 "party_messages": list(run.party_messages),
             }
             for run in result.runs
