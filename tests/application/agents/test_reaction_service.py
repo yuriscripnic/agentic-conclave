@@ -6,6 +6,7 @@ No real LLM: every model response is scripted through FakeModelGateway.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from ai.agents.retry import RetryPolicy
@@ -188,14 +189,15 @@ def _reaction_service(
     *,
     max_action_retries: int = 2,
     retry_attempts: int = 1,
+    profile: AgentProfile = _GOBLIN_PROFILE,
 ) -> ReactionTurnService:
     runtime = AgentRuntime(gateway, RetryPolicy(max_attempts=retry_attempts))
     profiles = AgentProfileCatalog(
         max_action_retries=max_action_retries,
-        agents={"goblin": _GOBLIN_PROFILE},
+        agents={profile.name: profile},
     )
     reaction = ReactionTurnService(service, runtime, _MODEL_CATALOG, profiles)
-    reaction.register(goblin_id, _GOBLIN_PROFILE)
+    reaction.register(goblin_id, profile)
     return reaction
 
 
@@ -369,3 +371,39 @@ def test_agent_cannot_attack_a_non_mover_target() -> None:
     assert "- brix:" not in prompt.lower()
     validate_against = DECISION_SCHEMA["properties"]["action_type"]
     assert "opportunity_attack" in validate_against["enum"]
+
+
+def test_missing_model_profile_falls_back_to_decline() -> None:
+    service, game_id, arin_id, _brix_id, goblin_id = _reaction_game()
+    fake = FakeModelGateway()
+    misconfigured = replace(_GOBLIN_PROFILE, model_profile="missing-profile")
+    _reaction_service(
+        service,
+        fake,
+        goblin_id,
+        max_action_retries=2,
+        retry_attempts=3,
+        profile=misconfigured,
+    )
+
+    report = _move_arin_out_of_reach(service, game_id, arin_id)
+
+    types = _types(report)
+    assert "opportunity_attack_triggered" in types
+    assert "opportunity_attack_declined" in types
+    assert "attack_requested" not in types
+    assert "attack_resolved" not in types
+    declined = next(
+        event
+        for event in report.events
+        if event.event_type == "opportunity_attack_declined"
+    )
+    assert declined.payload == {
+        "enemy_id": str(goblin_id),
+        "mover_id": str(arin_id),
+    }
+    combat = service._combats[game_id]
+    assert combat.pending_reactions == []
+    assert goblin_id not in combat.reaction_used
+    # Misconfiguration declines immediately: no model call and no retries.
+    assert fake.invocations == []

@@ -6,6 +6,7 @@ from dataclasses import replace
 
 from ai.agents.errors import AgentRuntimeError, AgentRuntimeMisconfiguredError
 from ai.agents.runtime import AgentRuntime
+from ai.models.errors import ModelError
 from ai.models.profiles import ModelProfileCatalog
 from ai.models.types import LLMInvocation
 from application.agents.character_agent import (
@@ -75,11 +76,16 @@ class ReactionTurnService:
         if context is None:
             return None
         agent = CharacterAgent(profile)
-        model_profile = self._catalog.get(profile.model_profile)
         invocations: list[LLMInvocation] = []
         rejection: str | None = None
         correlation_id = new_correlation_id()
         try:
+            try:
+                model_profile = self._catalog.get(profile.model_profile)
+            except ModelError:
+                # A missing/mistyped model profile is a misconfiguration, not a
+                # retryable failure: fall back to decline immediately.
+                return None
             for _ in range(1, self._max_action_retries + 2):
                 try:
                     response = self._runtime.decide_structured(

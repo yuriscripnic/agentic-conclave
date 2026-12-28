@@ -421,7 +421,12 @@ class GameService:
             trigger = combat.pending_reactions.pop(index)
             proposal: OpportunityAttackProposal | None = None
             if self._reaction_decider is not None:
-                proposal = self._reaction_decider.decide(game, combat, trigger)
+                try:
+                    proposal = self._reaction_decider.decide(game, combat, trigger)
+                except Exception:
+                    # Any unexpected decider failure degrades to the
+                    # deterministic fallback: decline, never an attack.
+                    proposal = None
                 if proposal is not None and (
                     proposal.actor_id != trigger.enemy_id
                     or proposal.target_id != trigger.mover_id
