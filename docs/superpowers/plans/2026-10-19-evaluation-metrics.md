@@ -84,9 +84,9 @@ Keys: `rule_adherence`, `fallback_rate`, `invalid_decision_count`.
 
 **Files:** Modify `src/evaluation/report.py`, `src/evaluation/cli.py`; Test `tests/evaluation/test_report.py`, `tests/evaluation/test_eval_cli.py` (extend).
 
-- [ ] **Step 1: failing tests** — `test_report_includes_turn_summaries_and_action_type_breakdown` (payload has per-run `turns` and top-level `rejection_action_types`; existing `turn_reports` strings and metric keys unchanged); `test_cli_table_shows_new_metrics` (the Rich table renders the new metric rows for a scripted result).
-- [ ] **Step 2: FAIL** → **Step 3: implement** (payload keys; one table section) → **Step 4: PASS** →
-- [ ] **Step 5: full suite + commit** — `feat(evaluation): report turns and action-type breakdown`.
+- [x] **Step 1: failing tests** — `test_report_includes_turn_summaries_and_action_type_breakdown` (payload has per-run `turns` and top-level `rejection_action_types`; existing `turn_reports` strings and metric keys unchanged); `test_cli_table_shows_new_metrics` (the Rich table renders the new metric rows for a scripted result).
+- [x] **Step 2: FAIL** → **Step 3: implement** (payload keys; one table section) → **Step 4: PASS** →
+- [x] **Step 5: full suite + commit** — `feat(evaluation): report turns and action-type breakdown`.
 
 ### Task 5: end-to-end offline proof + spec cross-reference
 
