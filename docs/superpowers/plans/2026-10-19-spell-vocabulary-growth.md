@@ -77,9 +77,9 @@ tests/conformance/test_spell_conformance.py
 
 **Interfaces:** `cylinder(radius_ft)` joins the template spec pattern and `_ARGUMENT_COUNTS` (1 argument): squares within `radius_ft` of the origin (5e diagonal rule) in line of effect — sphere's disc semantics, no vertical extension. `_aoe_save_damage` dispatches unchanged (stinking_cloud rides the deviation-closures aoe condition rider: `condition = "poisoned"`, `save_ability = "con"`, `duration_rounds = 10`). Data rows: `flame_strike` (cylinder(10), dex, half, fire 4d6), `ice_storm` (cylinder(20), dex, half, bludgeoning 2d8+2d6 — modeled as a single row with the primary damage type and a documented split-damage simplification), `stinking_cloud` (cylinder(20), con, none-success, poisoned).
 
-- [ ] **Step 1: failing tests** — `test_cylinder_template_matches_sphere_disc_squares` (same radius → same square set); `test_cylinder_excludes_squares_without_line_of_effect`; `test_flame_strike_saves_and_damages_the_cylinder`; `test_stinking_cloud_poisons_failed_saves_in_the_cylinder`; loader test `test_cylinder_template_parses_one_argument`.
-- [ ] **Step 2: FAIL** → **Step 3: implement** (template + loader + data rows) → **Step 4: PASS** →
-- [ ] **Step 5: full suite + commit** — `feat(rules): cylinder AoE template activates three SRD spells`.
+- [x] **Step 1: failing tests** — `test_cylinder_template_matches_sphere_disc_squares` (same radius → same square set); `test_cylinder_excludes_squares_without_line_of_effect`; `test_flame_strike_saves_and_damages_the_cylinder`; `test_stinking_cloud_poisons_failed_saves_in_the_cylinder`; loader test `test_cylinder_template_parses_one_argument`.
+- [x] **Step 2: FAIL** → **Step 3: implement** (template + loader + data rows) → **Step 4: PASS** →
+- [x] **Step 5: full suite + commit** — `feat(rules): cylinder AoE template activates three SRD spells`.
 
 ### Task 4: Deferred reasons refreshed on the remaining rows
 
