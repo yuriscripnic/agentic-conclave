@@ -473,3 +473,82 @@ def test_opportunity_attack_declined_event_carries_enemy_and_mover() -> None:
         "enemy_id": "goblin-1",
         "mover_id": "fighter-1",
     }
+
+
+# --- Task 4 review round 1: provoking-square condition geometry ---------------
+
+
+def _seed_after_init_rolls(rolls: list[int]) -> int:
+    for seed in range(100_000):
+        roller = DiceRoller(seed=seed)
+        roller.roll_d20()
+        roller.roll_d20()  # init rolls are overridden by the forced order
+        if [roller.roll_d20().natural for _ in rolls] == rolls:
+            return seed
+    raise AssertionError("no seed produced the requested tail rolls")
+
+
+def test_opportunity_attack_condition_advantage_uses_provoking_square() -> None:
+    """A prone mover gets the within-5-ft advantage from the provoking square.
+
+    The goblin was adjacent (1,0) before moving to (3,0); the post-move
+    position is 15 ft away. With advantage the seeded rolls [3, 15] keep 15
+    (hit); with post-move geometry prone would impose DISADVANTAGE and keep 3
+    (miss).
+    """
+    hero = _fighter()
+    goblin = _goblin(hp=30)
+    seed = _seed_after_init_rolls([3, 15])
+    game, engine, combat, collector = _scene(
+        seed, hero, goblin, order=[goblin.id, hero.id]
+    )
+    goblin.add_condition(ActiveCondition(type=ConditionType.PRONE))
+    move = engine.resolve(
+        game,
+        combat,
+        MoveProposal(actor_id=goblin.id, square=Square(3, 0)),
+        collector,
+    )
+    assert move.valid, move.reason
+    assert len(combat.pending_reactions) == 1
+    trigger = combat.pending_reactions[0]
+    proposal = OpportunityAttackProposal(
+        actor_id=hero.id,
+        target_id=goblin.id,
+        provoking_square=trigger.from_square,
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid, result.reason
+    resolved = [
+        event for event in collector.events if event.event_type == "attack_resolved"
+    ][-1]
+    assert resolved.payload["hit"] is True
+
+
+def test_opportunity_attack_auto_crit_uses_provoking_square() -> None:
+    """A paralyzed mover still triggers the adjacent auto-crit path.
+
+    Paralyzed combatants cannot move, so the post-move state is staged
+    directly: before the move the goblin was adjacent at (1,0), after it is
+    15 ft away. The auto-crit path consumes no d20 (roll 0, critical hit).
+    """
+    hero = _fighter()
+    goblin = _goblin(hp=30)
+    game, engine, combat, collector = _scene(
+        0, hero, goblin, order=[goblin.id, hero.id]
+    )
+    goblin.add_condition(ActiveCondition(type=ConditionType.PARALYZED))
+    combat.positions[goblin.id] = Square(3, 0)
+    proposal = OpportunityAttackProposal(
+        actor_id=hero.id,
+        target_id=goblin.id,
+        provoking_square=Square(1, 0),
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid, result.reason
+    resolved = [
+        event for event in collector.events if event.event_type == "attack_resolved"
+    ][-1]
+    assert resolved.payload["roll"] == 0
+    assert resolved.payload["hit"] is True
+    assert resolved.payload["critical"] is True

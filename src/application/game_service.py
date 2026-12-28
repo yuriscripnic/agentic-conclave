@@ -33,7 +33,7 @@ from domain.character.weapon import Weapon
 from domain.combat.engine import CombatEngine
 from domain.combat.healing import heal_and_wake
 from domain.combat.policy import SimpleMeleeEnemyPolicy
-from domain.combat.state import Combat, CombatStatus
+from domain.combat.state import Combat, CombatStatus, OpportunityAttackTrigger
 from domain.common.errors import (
     AgentDecisionFailedError,
     CombatNotActiveError,
@@ -384,16 +384,22 @@ class GameService:
         triggers stay queued for ``submit_reaction`` and surface in the view.
         If combat ends, every leftover trigger is discarded.
         """
-        while combat.status is CombatStatus.ACTIVE and combat.pending_reactions:
-            trigger = combat.pending_reactions[0]
-            if game.side_of(trigger.enemy_id) != "enemies":
-                break  # a party combatant answers through submit_reaction
-            combat.pending_reactions.pop(0)
-            collector.record(
-                OpportunityAttackDeclined(
-                    enemy_id=trigger.enemy_id, mover_id=trigger.mover_id
+        if combat.status is not CombatStatus.ACTIVE:
+            combat.pending_reactions.clear()
+            return
+        remaining: list[OpportunityAttackTrigger] = []
+        for trigger in combat.pending_reactions:
+            if game.side_of(trigger.enemy_id) == "enemies":
+                collector.record(
+                    OpportunityAttackDeclined(
+                        enemy_id=trigger.enemy_id, mover_id=trigger.mover_id
+                    )
                 )
-            )
+            else:
+                # A party combatant answers through submit_reaction, which
+                # validates ownership of the OLDEST pending trigger.
+                remaining.append(trigger)
+        combat.pending_reactions[:] = remaining
         if combat.status is CombatStatus.ENDED:
             combat.pending_reactions.clear()
 

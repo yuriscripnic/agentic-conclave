@@ -2111,3 +2111,43 @@ def test_submit_reaction_wrong_actor_is_rejected() -> None:
         )
     assert combat.pending_reactions == []
     assert len(service.get_events(game_id)) == events_after_decline
+
+
+def test_drain_handles_enemy_trigger_behind_party_head() -> None:
+    """An enemy-owned trigger appended behind a still-pending party trigger
+    is drained/declined; the party trigger stays queued in order."""
+    service, game_id, arin_id, goblin_id = _reaction_game(_GOBLIN_FIRST_SEED)
+    # Goblin's first turn: moves out of Arin's reach -> party trigger pending.
+    _goblin_moves_out_of_reach(service, game_id, arin_id, goblin_id)
+
+    # Arin's turn: steps adjacent to the goblin without leaving reach.
+    step = service.submit_action(
+        SubmitActionCommand(
+            game_id=game_id, actor_id=arin_id, action_type="move", square=(3, 2)
+        )
+    )
+    assert step.accepted is True, step.reason
+    combat = service._combats[game_id]
+    assert [trigger.enemy_id for trigger in combat.pending_reactions] == [arin_id]
+    assert combat.active_actor() == arin_id  # the enemy chain ran and returned
+
+    # Arin's next turn: leaves the goblin's reach. The goblin-owned trigger is
+    # appended behind the still-pending party trigger.
+    out = service.submit_action(
+        SubmitActionCommand(
+            game_id=game_id, actor_id=arin_id, action_type="move", square=(6, 2)
+        )
+    )
+    assert out.accepted is True, out.reason
+    declined = [
+        event for event in out.events
+        if event.event_type == "opportunity_attack_declined"
+    ]
+    assert declined, "the goblin-owned trigger must be drained/declined"
+    assert declined[0].payload == {
+        "enemy_id": str(goblin_id),
+        "mover_id": str(arin_id),
+    }
+    assert [trigger.enemy_id for trigger in combat.pending_reactions] == [arin_id]
+    assert [view.enemy_id for view in out.view.pending_reactions] == [str(arin_id)]
+    assert goblin_id not in combat.reaction_used

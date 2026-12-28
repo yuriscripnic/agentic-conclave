@@ -146,7 +146,9 @@ class AttackResolver:
             mode = combine_modes(mode, candidate)
         return mode
 
-    def _target_mode(self, combat, attacker_id, target) -> RollMode:
+    def _target_mode(
+        self, combat, attacker_id, target, target_square: Square | None = None
+    ) -> RollMode:
         """The target's conditions' effect on attacks against them.
 
         Adjacent (<= 5 ft) attacks against a prone/stunned/paralyzed target
@@ -155,15 +157,17 @@ class AttackResolver:
         """
         adjacent = False
         board = combat.board
+        if target_square is None:
+            target_square = combat.positions.get(target.id)
         if (
             board is not None
             and attacker_id in combat.positions
-            and target.id in combat.positions
+            and target_square is not None
         ):
             adjacent = (
                 distance_ft(
                     combat.positions[attacker_id],
-                    combat.positions[target.id],
+                    target_square,
                     diagonal_rule=self._diagonal_rule,
                 )
                 <= 5
@@ -177,7 +181,9 @@ class AttackResolver:
                 mode = combine_modes(mode, row.attacks_against_you)
         return mode
 
-    def _attack_mode(self, game, combat, proposal) -> RollMode:
+    def _attack_mode(
+        self, game, combat, proposal, target_square: Square | None = None
+    ) -> RollMode:
         """Dodge/hidden selection, then attacker, then target conditions."""
         mode = (
             RollMode.DISADVANTAGE
@@ -187,7 +193,12 @@ class AttackResolver:
         actor = game.characters[proposal.actor_id]
         target = game.characters[proposal.target_id]
         mode = combine_modes(mode, self._attacker_mode(game, combat, actor))
-        mode = combine_modes(mode, self._target_mode(combat, actor.id, target))
+        mode = combine_modes(
+            mode,
+            self._target_mode(
+                combat, actor.id, target, target_square=target_square
+            ),
+        )
         # Guiding bolt's illumination (deviation closure C3c): a target
         # illuminated by someone other than the attacker grants this attack
         # roll advantage, and the grant is consumed — only the next attack
@@ -198,16 +209,22 @@ class AttackResolver:
             del combat.illuminated[proposal.target_id]
         return mode
 
-    def _auto_crit(self, combat, actor, target, weapon) -> bool:
+    def _auto_crit(
+        self, combat, actor, target, weapon, target_square: Square | None = None
+    ) -> bool:
         """Paralyzed-style auto-crit: adjacent (<= 5 ft) melee weapon attack."""
         board = combat.board
         if board is None:
             return False
-        if actor.id not in combat.positions or target.id not in combat.positions:
+        if actor.id not in combat.positions:
+            return False
+        if target_square is None:
+            target_square = combat.positions.get(target.id)
+        if target_square is None:
             return False
         distance = distance_ft(
             combat.positions[actor.id],
-            combat.positions[target.id],
+            target_square,
             diagonal_rule=self._diagonal_rule,
         )
         return (
@@ -257,7 +274,9 @@ class AttackResolver:
                 target_ac += 2
             elif cover is CoverLevel.THREE_QUARTERS:
                 target_ac += 5
-        mode = self._attack_mode(game, combat, proposal)
+        mode = self._attack_mode(
+            game, combat, proposal, target_square=target_square
+        )
         # The mode is computed once and reused for the Extra Attack repeats:
         # the attacker's and target's conditions persist across the attacks
         # within one action, and reusing it keeps the set simple.
@@ -277,6 +296,7 @@ class AttackResolver:
                 target_ac=target_ac,
                 mode=mode,
                 consume_action=index == 0,
+                target_square=target_square,
                 reaction=reaction,
             )
         return result
@@ -330,11 +350,14 @@ class AttackResolver:
         target_ac: int,
         mode: RollMode,
         consume_action: bool,
+        target_square: Square | None = None,
         reaction: bool = False,
     ) -> None:
         """One attack roll plus its damage and drop/death paths."""
         recorded_bonus = attack_bonus
-        if self._auto_crit(combat, actor, target, weapon):
+        if self._auto_crit(
+            combat, actor, target, weapon, target_square=target_square
+        ):
             # No d20 is consumed: the auto-crit is deterministic (R4 spec).
             natural, total, hit, is_critical = 0, 0, True, True
         else:
