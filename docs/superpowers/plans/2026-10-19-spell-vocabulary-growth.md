@@ -92,9 +92,9 @@ tests/conformance/test_spell_conformance.py
 
 **Files:** Modify `src/infrastructure/rules/coverage_report.py`, `tests/docs/test_rules_coverage.py`; Regenerate `docs/rules-coverage.md`.
 
-- [ ] **Step 1: shrink the not-in-vocabulary counts in lockstep** — multi-target 59 → 54, effect-not-in-vocabulary 84 → 80, cylinder 15 → 12 (exact numbers asserted by the test, adjusted to whatever the regenerated report shows); add the new deviation notes (haste's extra-Attack rider unimplemented, chain_lightning's jump geometry unmodeled, cylinder height unrepresented, ice_storm split damage simplified, haste's detrimental end deferred) to the documented-deviations register.
-- [ ] **Step 2: regenerate** `docs/rules-coverage.md` via the report builder; freshness gate byte-for-byte.
-- [ ] **Step 3: full suite + commit** — `docs(rules): record the spell vocabulary growth in the coverage report`.
+- [x] **Step 1: shrink the not-in-vocabulary counts in lockstep** — multi-target 59 → 54, effect-not-in-vocabulary 84 → 80, cylinder 15 → 12 (exact numbers asserted by the test, adjusted to whatever the regenerated report shows); add the new deviation notes (haste's extra-Attack rider unimplemented, chain_lightning's jump geometry unmodeled, cylinder height unrepresented, ice_storm split damage simplified, haste's detrimental end deferred) to the documented-deviations register.
+- [x] **Step 2: regenerate** `docs/rules-coverage.md` via the report builder; freshness gate byte-for-byte.
+- [x] **Step 3: full suite + commit** — `docs(rules): record the spell vocabulary growth in the coverage report`.
 
 ## Self-Review Checklist
 
