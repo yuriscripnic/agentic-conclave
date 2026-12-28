@@ -75,7 +75,7 @@ suite makes each closure safe), then new rules content, then measurement.
 | 26 | `2026-10-19-deviation-closures.md` | Close the documented SRD deviations the vocabulary already supports: cantrip level scaling, cover on spell saves + sacred-flame rider, dropped riders (sunburst, ray_of_sickness, guiding bolt, thunderwave push), Extra Attack at 17, bless d4 on death saves | Complete |
 | 27 | `2026-10-19-conditions-completion.md` | Charmed and exhaustion conditions with mechanical effects; petrified stays deferred unless vocabulary grows | Complete |
 | 28 | `2026-10-19-armor-equipment-data.md` | Armor item data file, AC from armor data, don/doff off real data | Complete |
-| 29 | `<date>-reaction-economy.md` | Reaction pool, opportunity attacks, reaction trigger wiring | Planned |
+| 29 | `2026-10-19-reaction-economy.md` | Reaction pool, opportunity attacks, reaction trigger wiring | Complete |
 | 30 | `<date>-spell-vocabulary-growth.md` | Activate deferred spells by bucket (largest vocabulary gaps first) | Planned |
 | 31 | `<date>-evaluation-metrics.md` | CLAUDE.md §65 metric set: legal action rate, invalid tool calls, rule adherence, memory relevance, information leakage, cost/latency per game | Planned |
 
@@ -106,6 +106,23 @@ is live behind the Ruleset port, AC resolves from armor data with the shield
 slot, and don/doff is data-driven; the armor-data deviation is closed in the
 coverage report and the unarmored-AC deviation is narrowed to the authored
 statblock state.
+
+Row 29 completion note: all six tasks shipped and reviewed clean (commits
+9dc767f..436a0fd; this report commit closes Task 6). `Combat` carries a
+per-combatant reaction pool (`reaction_used`, `pending_reactions`, reset at
+the spender's own turn start); `ActionType.OPPORTUNITY_ATTACK` and
+`OpportunityAttackProposal` resolve through the shared `AttackResolver` on
+the `reaction=True` validation path with the trigger's provoking square
+threaded through for pre-move range geometry; `MoveResolver` records
+`OpportunityAttackTriggered` and `OpportunityAttackDeclined`; and
+`SubmitReactionCommand`/`submit_reaction` (with `GameView.pending_reactions`)
+drains triggers after a move, answered for AI-controlled enemies by
+`ReactionTurnService` through the agent decision pipeline with a
+deterministic decline fallback. Readied actions, reaction spells, reach > 5 ft
+weapons, other triggers, and a human reaction UI remain deferred as the spec
+records; parked review minors (Extra Attack on an opportunity attack,
+stale-trigger lifetime, no production composition root for
+`ReactionTurnService`) are recorded in the plan ledger.
 
 ## Known documentation gaps (resolve before the corresponding plan)
 

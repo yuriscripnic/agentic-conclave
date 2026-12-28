@@ -105,9 +105,9 @@ docs/superpowers/plans/README.md            # row 29 → Done (T6)
 
 **Files:** `docs/superpowers/plans/README.md` (row 29 → Done with this plan's date).
 
-- [ ] **Step 1: flip row 29** →
-- [ ] **Step 2: roadmap-consistency tests green** →
-- [ ] **Step 3: full suite + commit** — `docs: mark reaction-economy done`.
+- [x] **Step 1: flip row 29** →
+- [x] **Step 2: roadmap-consistency tests green** →
+- [x] **Step 3: full suite + commit** — `docs: mark reaction-economy done`.
 
 ## Self-Review Checklist
 
