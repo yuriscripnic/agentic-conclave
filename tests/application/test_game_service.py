@@ -1,4 +1,5 @@
 # tests/application/test_game_service.py
+import dataclasses
 from pathlib import Path
 
 import pytest
@@ -7,9 +8,11 @@ from application.commands import (
     AddCharacterCommand,
     CreateGameCommand,
     SubmitActionCommand,
+    SubmitReactionCommand,
     WeaponSpec,
 )
 from application.game_service import GameService
+from application.views import PendingReactionView
 from application.world_catalog import BattleMap
 from domain.character.inventory import ItemCategory
 from domain.common.errors import (
@@ -1892,3 +1895,219 @@ def test_add_item_requires_a_name_off_the_armor_path() -> None:
     service, game_id, arin_id, _ = _quiet_game()
     with pytest.raises(ValidationError):
         service.add_item(game_id, arin_id, "torch", None)
+
+
+# --- Reaction economy task 4: pending reaction wiring -------------------------
+
+
+def _reaction_game(
+    seed: int,
+    *,
+    fighter_range_ft: int = 5,
+    goblin_hp: int = 7,
+) -> tuple[GameService, GameId, CharacterId, CharacterId]:
+    """Fighter at (2,2), goblin at (3,2), goblin active first.
+
+    The seed is chosen so the goblin wins initiative, then moves out of the
+    fighter's 5 ft reach, leaving a pending reaction owned by the party.
+    """
+    event_store = InMemoryEventRepository()
+    service = GameService(
+        InMemoryGameRepository(event_store),
+        event_store,
+        battle_map=BattleMap(
+            board=Board(width=10, height=10),
+            spawns=Spawns(party=(Square(2, 2),), enemies=(Square(3, 2),)),
+        ),
+    )
+    game_id = service.create_game(CreateGameCommand(seed=seed, campaign_name="Ruins"))
+    arin_id = service.add_character(game_id, _fighter_command(range_ft=fighter_range_ft))
+    goblin = dataclasses.replace(_goblin_command(), max_hp=goblin_hp)
+    goblin_id = service.add_character(game_id, goblin)
+    service.start_combat(game_id)
+    view = service.get_view(game_id)
+    assert view.combat is not None
+    assert view.combat.active_actor_id == str(goblin_id), (
+        "seed must give the goblin initiative first"
+    )
+    return service, game_id, arin_id, goblin_id
+
+
+# Arin rolls 5 (total 6), goblin rolls 10 (total 12): goblin acts first.
+_GOBLIN_FIRST_SEED = _seed_with_rolls([5, 10])
+
+
+def _goblin_moves_out_of_reach(
+    service: GameService,
+    game_id: GameId,
+    arin_id: CharacterId,
+    goblin_id: CharacterId,
+) -> None:
+    report = service.submit_action(
+        SubmitActionCommand(
+            game_id=game_id, actor_id=goblin_id, action_type="move", square=(4, 2)
+        )
+    )
+    assert report.accepted is True, report.reason
+    combat = service._combats[game_id]
+    assert [trigger.enemy_id for trigger in combat.pending_reactions] == [arin_id]
+
+
+def test_move_out_of_reach_surfaces_pending_reaction() -> None:
+    service, game_id, arin_id, goblin_id = _reaction_game(_GOBLIN_FIRST_SEED)
+
+    report = service.submit_action(
+        SubmitActionCommand(
+            game_id=game_id, actor_id=goblin_id, action_type="move", square=(4, 2)
+        )
+    )
+
+    assert report.accepted is True, report.reason
+    types = [event.event_type for event in report.events]
+    assert "opportunity_attack_triggered" in types
+    assert "opportunity_attack_declined" not in types
+    assert report.view.pending_reactions == [
+        PendingReactionView(
+            enemy_id=str(arin_id),
+            mover_id=str(goblin_id),
+            message="Arin may make an opportunity attack against Goblin",
+        )
+    ]
+    trigger_event = next(
+        event for event in report.events
+        if event.event_type == "opportunity_attack_triggered"
+    )
+    assert trigger_event.payload["enemy_id"] == str(arin_id)
+    assert trigger_event.payload["mover_id"] == str(goblin_id)
+
+
+def test_enemy_owned_reaction_is_drained_as_decline() -> None:
+    """A party mover's trigger belongs to an AI enemy: no agent pipeline is
+    wired yet (task 4), so the deterministic fallback declines it."""
+    service, game_id, arin_id, goblin_id = _board_service()
+
+    report = service.submit_action(
+        SubmitActionCommand(
+            game_id=game_id, actor_id=arin_id, action_type="move", square=(5, 2)
+        )
+    )
+
+    assert report.accepted is True, report.reason
+    types = [event.event_type for event in report.events]
+    assert "opportunity_attack_triggered" in types
+    assert "opportunity_attack_declined" in types
+    declined = next(
+        event for event in report.events
+        if event.event_type == "opportunity_attack_declined"
+    )
+    assert declined.payload == {
+        "enemy_id": str(goblin_id),
+        "mover_id": str(arin_id),
+    }
+    assert report.view.pending_reactions == []
+    combat = service._combats[game_id]
+    assert combat.pending_reactions == []
+    assert goblin_id not in combat.reaction_used
+
+
+def test_submit_reaction_take_resolves_attack() -> None:
+    service, game_id, arin_id, goblin_id = _reaction_game(_GOBLIN_FIRST_SEED)
+    _goblin_moves_out_of_reach(service, game_id, arin_id, goblin_id)
+
+    report = service.submit_reaction(
+        SubmitReactionCommand(game_id=game_id, actor_id=arin_id, take=True)
+    )
+
+    assert report.accepted is True, report.reason
+    types = [event.event_type for event in report.events]
+    assert "attack_requested" in types
+    assert "attack_resolved" in types
+    combat = service._combats[game_id]
+    assert combat.pending_reactions == []
+    assert report.view.pending_reactions == []
+    assert arin_id in combat.reaction_used
+    assert goblin_id not in combat.reaction_used
+
+
+def test_submit_reaction_decline_records_declined_event() -> None:
+    service, game_id, arin_id, goblin_id = _reaction_game(_GOBLIN_FIRST_SEED)
+    _goblin_moves_out_of_reach(service, game_id, arin_id, goblin_id)
+
+    report = service.submit_reaction(
+        SubmitReactionCommand(game_id=game_id, actor_id=arin_id, take=False)
+    )
+
+    assert report.accepted is True
+    types = [event.event_type for event in report.events]
+    assert "opportunity_attack_declined" in types
+    assert "attack_requested" not in types
+    assert "attack_resolved" not in types
+    declined = next(
+        event for event in report.events
+        if event.event_type == "opportunity_attack_declined"
+    )
+    assert declined.payload == {
+        "enemy_id": str(arin_id),
+        "mover_id": str(goblin_id),
+    }
+    combat = service._combats[game_id]
+    assert combat.pending_reactions == []
+    assert report.view.pending_reactions == []
+    assert arin_id not in combat.reaction_used
+
+
+def test_pending_reactions_cleared_when_combat_ends() -> None:
+    # Rolls: initiative 5 (Arin) / 10 (goblin), then Arin's attack roll 15 —
+    # a hit that kills the 1 hp goblin. Long range lets Arin reach the mover.
+    seed = _seed_with_rolls([5, 10, 15])
+    service, game_id, arin_id, goblin_id = _reaction_game(
+        seed, fighter_range_ft=60, goblin_hp=1
+    )
+    _goblin_moves_out_of_reach(service, game_id, arin_id, goblin_id)
+
+    report = service.submit_action(
+        SubmitActionCommand(
+            game_id=game_id,
+            actor_id=arin_id,
+            action_type="attack",
+            target_id=goblin_id,
+        )
+    )
+
+    assert report.accepted is True, report.reason
+    assert report.game_over is True
+    assert "combat_ended" in [event.event_type for event in report.events]
+    combat = service._combats[game_id]
+    assert combat.pending_reactions == []
+    assert report.view.pending_reactions == []
+
+
+def test_submit_reaction_wrong_actor_is_rejected() -> None:
+    service, game_id, arin_id, goblin_id = _reaction_game(_GOBLIN_FIRST_SEED)
+    _goblin_moves_out_of_reach(service, game_id, arin_id, goblin_id)
+    combat = service._combats[game_id]
+    pending_before = list(combat.pending_reactions)
+    events_before = len(service.get_events(game_id))
+
+    with pytest.raises(InvalidActionError):
+        service.submit_reaction(
+            SubmitReactionCommand(game_id=game_id, actor_id=goblin_id, take=True)
+        )
+
+    assert combat.pending_reactions == pending_before
+    assert arin_id not in combat.reaction_used
+    assert goblin_id not in combat.reaction_used
+    assert len(service.get_events(game_id)) == events_before
+
+    # Answering with no pending trigger also raises and mutates nothing.
+    service.submit_reaction(
+        SubmitReactionCommand(game_id=game_id, actor_id=arin_id, take=False)
+    )
+    assert combat.pending_reactions == []
+    events_after_decline = len(service.get_events(game_id))
+    with pytest.raises(InvalidActionError):
+        service.submit_reaction(
+            SubmitReactionCommand(game_id=game_id, actor_id=arin_id, take=False)
+        )
+    assert combat.pending_reactions == []
+    assert len(service.get_events(game_id)) == events_after_decline

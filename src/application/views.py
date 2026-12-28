@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from domain.events.collector import EventEnvelope
 
@@ -61,6 +61,13 @@ class SceneView:
 
 
 @dataclass(frozen=True)
+class PendingReactionView:
+    enemy_id: str
+    mover_id: str
+    message: str = ""
+
+
+@dataclass(frozen=True)
 class GameView:
     game_id: str
     campaign_name: str
@@ -69,6 +76,7 @@ class GameView:
     enemies: list[CharacterView]
     combat: CombatView | None
     scene: SceneView | None = None
+    pending_reactions: list[PendingReactionView] = field(default_factory=list)
 
 
 @dataclass(frozen=True)

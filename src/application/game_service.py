@@ -9,6 +9,7 @@ from application.commands import (
     AddCharacterCommand,
     CreateGameCommand,
     SubmitActionCommand,
+    SubmitReactionCommand,
     TravelCommand,
     WeaponSpec,
 )
@@ -19,6 +20,7 @@ from application.views import (
     CombatView,
     GameView,
     InitiativeEntryView,
+    PendingReactionView,
     SceneView,
     TurnReport,
 )
@@ -51,6 +53,7 @@ from domain.events.events import (
     ItemGained,
     LevelGained,
     LongRestCompleted,
+    OpportunityAttackDeclined,
     ShortRestCompleted,
     SpellCast,
     SpellEffectApplied,
@@ -61,6 +64,7 @@ from domain.rules.actions import (
     AttackProposal,
     GenericActionProposal,
     MoveProposal,
+    OpportunityAttackProposal,
     SpellCastProposal,
 )
 from domain.rules.conditions import ConditionType
@@ -324,6 +328,7 @@ class GameService:
                 self._run_enemy_chain(game, combat, engine, collector)
             game_over = combat.status is CombatStatus.ENDED
             if game_over:
+                combat.pending_reactions.clear()
                 game.mark_ended()
             events = self._persist(game)
             return TurnReport(
@@ -344,12 +349,15 @@ class GameService:
         if result.valid:
             # A rejected proposal must not mutate state (CLAUDE.md §28): no turn
             # advance and no enemy chain — the game waits for a legal action.
+            if isinstance(proposal, MoveProposal):
+                self._drain_pending_reactions(game, combat, collector)
             if combat.status is CombatStatus.ACTIVE:
                 engine.advance_turn(game, combat, collector)
             self._run_enemy_chain(game, combat, engine, collector)
 
         game_over = combat.status is CombatStatus.ENDED
         if game_over:
+            combat.pending_reactions.clear()
             game.mark_ended()
         events = self._persist(game)
         return TurnReport(
@@ -357,6 +365,93 @@ class GameService:
             accepted=result.valid,
             error_code=result.error_code,
             reason=result.reason,
+            events=events,
+            view=self.get_view(command.game_id),
+            game_over=game_over,
+        )
+
+    def _drain_pending_reactions(
+        self,
+        game: Game,
+        combat: Combat,
+        collector: EventCollector,
+    ) -> None:
+        """Answer pending triggers in the order they were raised (design §2.6).
+
+        Enemy-side (AI) triggers are answered here: until the agent decision
+        pipeline is wired (reaction-economy Task 5), the deterministic
+        fallback is decline — no attack, no reaction spent. Party-held
+        triggers stay queued for ``submit_reaction`` and surface in the view.
+        If combat ends, every leftover trigger is discarded.
+        """
+        while combat.status is CombatStatus.ACTIVE and combat.pending_reactions:
+            trigger = combat.pending_reactions[0]
+            if game.side_of(trigger.enemy_id) != "enemies":
+                break  # a party combatant answers through submit_reaction
+            combat.pending_reactions.pop(0)
+            collector.record(
+                OpportunityAttackDeclined(
+                    enemy_id=trigger.enemy_id, mover_id=trigger.mover_id
+                )
+            )
+        if combat.status is CombatStatus.ENDED:
+            combat.pending_reactions.clear()
+
+    def submit_reaction(self, command: SubmitReactionCommand) -> TurnReport:
+        """Answer the oldest pending reaction trigger (reaction-economy §2.7).
+
+        The actor must own the trigger (``InvalidActionError`` otherwise).
+        Taking builds an ``OpportunityAttackProposal`` resolved through the
+        engine's reaction path; declining records ``OpportunityAttackDeclined``.
+        The trigger is popped either way, including when the engine rejects
+        the attack (a rejected reaction spends no reaction pool).
+        """
+        game = self._game(command.game_id)
+        if game.status is not GameStatus.RUNNING:
+            raise GameNotRunningError("the game must be running to submit reactions")
+        combat = self._combats.get(command.game_id)
+        if combat is None or combat.status is not CombatStatus.ACTIVE:
+            raise CombatNotActiveError("no active combat for this game")
+        if not combat.pending_reactions:
+            raise InvalidActionError("there is no pending reaction to answer")
+        trigger = combat.pending_reactions[0]
+        if trigger.enemy_id != command.actor_id:
+            raise InvalidActionError(
+                f"'{command.actor_id}' does not own the oldest pending reaction"
+            )
+        collector = self._collector(game)
+        engine = self._engine(game)
+        accepted = True
+        error_code = ""
+        reason = ""
+        if command.take:
+            proposal = OpportunityAttackProposal(
+                actor_id=command.actor_id,
+                target_id=trigger.mover_id,
+                provoking_square=trigger.from_square,
+            )
+            result = engine.resolve(game, combat, proposal, collector)
+            accepted = result.valid
+            error_code = result.error_code
+            reason = result.reason
+        else:
+            collector.record(
+                OpportunityAttackDeclined(
+                    enemy_id=trigger.enemy_id, mover_id=trigger.mover_id
+                )
+            )
+        combat.pending_reactions.pop(0)
+        if combat.status is CombatStatus.ENDED:
+            combat.pending_reactions.clear()
+        game_over = combat.status is CombatStatus.ENDED
+        if game_over:
+            game.mark_ended()
+        events = self._persist(game)
+        return TurnReport(
+            game_id=str(command.game_id),
+            accepted=accepted,
+            error_code=error_code,
+            reason=reason,
             events=events,
             view=self.get_view(command.game_id),
             game_over=game_over,
@@ -537,6 +632,7 @@ class GameService:
 
         game_over = combat.status is CombatStatus.ENDED
         if game_over:
+            combat.pending_reactions.clear()
             game.mark_ended()
         events = self._persist(game)
         return TurnReport(
@@ -570,6 +666,7 @@ class GameService:
             self._run_enemy_chain(game, combat, engine, collector)
         game_over = combat.status is CombatStatus.ENDED
         if game_over:
+            combat.pending_reactions.clear()
             game.mark_ended()
         events = self._persist(game)
         return TurnReport(
@@ -1251,7 +1348,31 @@ class GameService:
             enemies=self._enemy_views(game, combat),
             combat=combat_view,
             scene=self._scene_view(game),
+            pending_reactions=self._pending_reaction_views(game, combat),
         )
+
+    def _pending_reaction_views(
+        self, game: Game, combat: Combat | None
+    ) -> list[PendingReactionView]:
+        if combat is None:
+            return []
+        views: list[PendingReactionView] = []
+        for trigger in combat.pending_reactions:
+            enemy = game.characters.get(trigger.enemy_id)
+            mover = game.characters.get(trigger.mover_id)
+            enemy_name = enemy.name if enemy is not None else str(trigger.enemy_id)
+            mover_name = mover.name if mover is not None else str(trigger.mover_id)
+            views.append(
+                PendingReactionView(
+                    enemy_id=str(trigger.enemy_id),
+                    mover_id=str(trigger.mover_id),
+                    message=(
+                        f"{enemy_name} may make an opportunity attack "
+                        f"against {mover_name}"
+                    ),
+                )
+            )
+        return views
 
     def _enemy_views(self, game: Game, combat: Combat | None) -> list[CharacterView]:
         """Enemies visible to the viewer.

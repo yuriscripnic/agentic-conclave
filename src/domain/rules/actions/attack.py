@@ -15,6 +15,7 @@ from domain.events.events import (
 )
 from domain.rules.actions.base import (
     ActionType,
+    OpportunityAttackProposal,
     ValidationResult,
 )
 from domain.rules.actions.protocol import validate_turn
@@ -33,6 +34,7 @@ from domain.rules.progression import proficiency_bonus
 from domain.rules.spells import bless_d4_bonus
 from domain.space.board import CoverLevel
 from domain.space.geometry import cover_between, distance_ft, line_of_sight
+from domain.space.square import Square
 from domain.world.game import Game
 
 
@@ -43,6 +45,20 @@ class AttackResolver:
         self._dice = dice
         self._diagonal_rule = diagonal_rule
         self._checks = CheckResolver(dice)
+
+    def _target_square(self, combat, proposal) -> Square | None:
+        """The square geometry is checked against.
+
+        An opportunity attack interrupts the move, so a proposal carrying the
+        mover's pre-move square is measured against that square; every other
+        attack uses the target's current position.
+        """
+        if (
+            isinstance(proposal, OpportunityAttackProposal)
+            and proposal.provoking_square is not None
+        ):
+            return proposal.provoking_square
+        return combat.positions.get(proposal.target_id)
 
     def validate(
         self, game, combat, proposal, reaction: bool = False
@@ -99,7 +115,8 @@ class AttackResolver:
                 "target is not part of this encounter", "invalid_target"
             )
         actor_square = combat.positions[actor.id]
-        target_square = combat.positions[target.id]
+        target_square = self._target_square(combat, proposal)
+        assert target_square is not None  # target is positioned (checked above)
         if (
             distance_ft(actor_square, target_square, diagonal_rule=self._diagonal_rule)
             > weapon.range_ft
@@ -229,11 +246,12 @@ class AttackResolver:
         )
         # Cover bumps add to the effective AC (the armor-adjusted base).
         target_ac = effective_ac(target)
-        if combat.board is not None:
+        target_square = self._target_square(combat, proposal)
+        if combat.board is not None and target_square is not None:
             cover = cover_between(
                 combat.board,
                 combat.positions[actor.id],
-                combat.positions[target.id],
+                target_square,
             )
             if cover is CoverLevel.HALF:
                 target_ac += 2

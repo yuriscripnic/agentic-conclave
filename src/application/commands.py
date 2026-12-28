@@ -86,6 +86,15 @@ class SubmitActionCommand:
 
 
 @dataclass(frozen=True)
+class SubmitReactionCommand:
+    """Answer the oldest pending reaction trigger (reaction-economy §2.7)."""
+
+    game_id: GameId
+    actor_id: CharacterId
+    take: bool
+
+
+@dataclass(frozen=True)
 class TravelCommand:
     game_id: GameId
     actor_id: CharacterId

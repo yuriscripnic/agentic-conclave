@@ -81,8 +81,13 @@ class OpportunityAttackProposal(AttackProposal):
 
     Carries the same fields as :class:`AttackProposal`; the engine resolves
     it identically, the only difference being the action type and the
-    reaction it spends.
+    reaction it spends. ``provoking_square`` is the mover's pre-move square:
+    an opportunity attack interrupts the move, so range/line of sight/cover
+    are checked against that square rather than the mover's post-move one
+    (reaction-economy Task 4 ruling).
     """
+
+    provoking_square: Square | None = None
 
     @property
     def action_type(self) -> ActionType:
