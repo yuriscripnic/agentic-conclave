@@ -422,12 +422,13 @@ def test_one_template_case_per_spell_type() -> None:
 
 
 def test_active_deferred_split_matches_curation() -> None:
-    """The R9 SRD curation: 44 spells active (mechanically shippable under
-    the closed effect vocabulary), 241 deferred with a reason — 285 rows,
-    the SRD 5.2 wizard/cleric list. wish is the canonical deferred 9th-level
-    row: its open-ended effect has no engine vocabulary, so it is uncastable."""
+    """The R9 SRD curation plus the spell-vocabulary-growth activations:
+    49 spells active (mechanically shippable under the closed effect
+    vocabulary), 236 deferred with a reason — 285 rows, the SRD 5.2
+    wizard/cleric list. wish is the canonical deferred 9th-level row: its
+    open-ended effect has no engine vocabulary, so it is uncastable."""
     ruleset = load_srd_ruleset()
-    assert spell_coverage(ruleset) == (44, 241)
+    assert spell_coverage(ruleset) == (49, 236)
     wish = ruleset.spell("wish")
     assert wish.is_deferred
     assert wish.deferred_reason.strip()
@@ -985,3 +986,81 @@ def test_ray_of_sickness_poisons_on_a_hit_failed_save() -> None:
     for _ in range(3):
         mirror.roll_d20()
     assert mirror.roll_d20().natural == 11
+
+
+# --- multi-target casts (spell-vocabulary-growth Task 1) ---------------------------
+
+
+def test_multi_target_spell_rows_match_srd() -> None:
+    """SRD 5.2 multi-target rows: the five activated spells carry their
+    effect, target count, dice, and casting shape."""
+    ruleset = load_srd_ruleset()
+    expected = {
+        "mass_healing_word": (3, "heal", 3, 1, 4, "healing", "bonus_action"),
+        "prayer_of_healing": (2, "heal", 6, 2, 8, "healing", "action"),
+        "mass_cure_wounds": (5, "heal", 6, 5, 8, "healing", "action"),
+        "scorching_ray": (2, "spell_attack_damage", 3, 3, 6, "fire", "action"),
+        "chain_lightning": (6, "save_damage", 4, 10, 8, "lightning", "action"),
+    }
+    for spell_id, values in expected.items():
+        spell = ruleset.spell(spell_id)
+        assert not spell.is_deferred, spell_id
+        assert (
+            spell.level,
+            spell.effect,
+            spell.targets_count,
+            spell.damage_die_count,
+            spell.damage_die_size,
+            spell.damage_type,
+            spell.casting_time,
+        ) == values, spell_id
+    chain = ruleset.spell("chain_lightning")
+    assert chain.save_ability == "dex" and chain.save_success == "half"
+    assert chain.range_ft == 150
+    assert ruleset.spell("scorching_ray").range_ft == 120
+
+
+def test_mass_healing_word_heals_three_named_allies() -> None:
+    """SRD 5.2 mass healing word: a bonus-action 3rd-level spell healing up
+    to three chosen creatures for 1d4 + spellcasting modifier each."""
+    ruleset = load_srd_ruleset()
+    cleric = _cleric(level=5)
+    cleric.prepare_spells(["sacred_flame"], ["mass_healing_word"])
+    allies = []
+    for index in range(3):
+        ally = _fighter()
+        ally.name = f"Ally {index + 1}"
+        ally.hit_points = HitPoints(current=4, maximum=12)
+        allies.append(ally)
+    seed = _seed_with_rolls([15, 3, 2, 1])
+    game, engine, combat, collector = _scene(
+        seed, cleric, *allies, first=cleric, ruleset=ruleset
+    )
+    order = (allies[2].id, allies[0].id, allies[1].id)
+    proposal = SpellCastProposal(
+        actor_id=cleric.id,
+        spell_id="mass_healing_word",
+        slot_level=3,
+        target_ids=order,
+    )
+
+    assert engine.resolve(game, combat, proposal, collector).valid
+
+    healing = [
+        e for e in collector.events if e.event_type == "healing_applied"
+    ]
+    assert [e.payload["character_id"] for e in healing] == [
+        str(target) for target in order
+    ]
+    mirror = DiceRoller(seed=seed)
+    for _ in range(4):
+        mirror.roll_d20()
+    expected = [mirror.roll(1, 4).total + 3 for _ in order]  # WIS 16 (+3)
+    assert [e.payload["amount"] for e in healing] == expected
+    by_id = dict(zip(order, expected, strict=True))
+    for ally in allies:
+        assert ally.hit_points.current == 4 + by_id[ally.id]
+    spent = _last(collector, "slot_spent").payload
+    assert spent["level"] == 3 and spent["remaining"] == 1
+    assert combat.economy.bonus_action_taken is True
+    assert combat.economy.action_taken is False

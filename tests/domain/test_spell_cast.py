@@ -1639,3 +1639,267 @@ def test_burning_hands_saves_per_creature(ruleset):
     for goblin, payload in zip(goblins, damage, strict=True):
         assert goblin.hit_points.current < goblin.hit_points.maximum
         assert payload["hp_before"] == goblin.hit_points.maximum
+
+
+# -- multi-target casts (spell-vocabulary-growth Task 1) ---------------------------
+
+
+def _mirror_after(seed: int, n_init: int) -> DiceRoller:
+    """A roller advanced past ``n_init`` initiative d20 rolls."""
+    roller = DiceRoller(seed=seed)
+    for _ in range(n_init):
+        roller.roll_d20()
+    return roller
+
+
+def _party_seed_first(n_init: int) -> int:
+    """A seed seating participant 0 first among same-dex party members."""
+    for seed in range(1_000_000):
+        roller = DiceRoller(seed=seed)
+        rolls = [roller.roll_d20().natural for _ in range(n_init)]
+        if all(roll <= rolls[0] for roll in rolls[1:]):
+            return seed
+    raise AssertionError("no seed seated the leader first")
+
+
+def _multi_heal_setup(ruleset, seed: int, board=None, spawns=None):
+    cleric = _cleric()
+    cleric.level = 5
+    cleric.prepare_spells(
+        cantrips=("sacred_flame",), prepared=("mass_healing_word",)
+    )
+    allies = []
+    for index in range(3):
+        ally = _wounded_ally()
+        ally.name = f"Ally {index + 1}"
+        allies.append(ally)
+    game = _game(cleric, *allies)
+    engine = CombatEngine(DiceRoller(seed=seed), ruleset=ruleset)
+    collector = EventCollector(game_id=game.game_id)
+    combat = engine.start(
+        game, tuple(game.party_ids), collector, board=board, spawns=spawns
+    )
+    assert combat.active_actor() == cleric.id
+    return engine, combat, collector, game, cleric, allies
+
+
+def test_multi_target_heal_restores_each_named_ally(ruleset):
+    seed = _party_seed_first(4)
+    engine, combat, collector, game, cleric, allies = _multi_heal_setup(
+        ruleset, seed
+    )
+    order = (allies[2].id, allies[0].id, allies[1].id)
+    proposal = SpellCastProposal(
+        actor_id=cleric.id,
+        spell_id="mass_healing_word",
+        slot_level=3,
+        target_ids=order,
+    )
+
+    result = engine.resolve(game, combat, proposal, collector)
+
+    assert result.valid
+    casts = _payloads(collector, "spell_cast")
+    assert casts[0]["target_ids"] == [str(target) for target in order]
+    healing = _payloads(collector, "healing_applied")
+    assert [payload["character_id"] for payload in healing] == [
+        str(target) for target in order
+    ]
+    mirror = _mirror_after(seed, 4)
+    expected = [mirror.roll(1, 4).total + 3 for _ in order]  # 1d4 + wis 3
+    assert [payload["amount"] for payload in healing] == expected
+    by_id = dict(zip(order, expected, strict=True))
+    for ally in allies:
+        assert ally.hit_points.current == 4 + by_id[ally.id]
+    spent = _payloads(collector, "slot_spent")
+    assert spent[0]["level"] == 3 and spent[0]["remaining"] == 1
+
+
+def test_multi_target_count_must_match_targets_count(ruleset):
+    seed = _party_seed_first(4)
+    engine, combat, collector, game, cleric, allies = _multi_heal_setup(
+        ruleset, seed
+    )
+    proposal = SpellCastProposal(
+        actor_id=cleric.id,
+        spell_id="mass_healing_word",
+        slot_level=3,
+        target_ids=(allies[0].id, allies[1].id),  # 2 named for a 3-target row
+    )
+
+    result = engine.resolve(game, combat, proposal, collector)
+
+    assert not result.valid
+    assert result.error_code == "invalid_action"
+    assert "3" in result.reason
+    assert cleric.spell_slots_used == (0, 0, 0, 0, 0, 0, 0, 0, 0)
+    assert combat.economy.action_taken is False
+    assert all(ally.hit_points.current == 4 for ally in allies)
+    assert _payloads(collector, "healing_applied") == []
+    assert _payloads(collector, "slot_spent") == []
+
+
+def test_multi_target_cast_rejects_when_any_target_is_invalid(ruleset):
+    seed = _party_seed_first(4)
+    board = Board(width=20, height=1)
+    spawns = Spawns(
+        party=(Square(0, 0), Square(1, 0), Square(2, 0), Square(13, 0)),
+        enemies=(),
+    )
+    engine, combat, collector, game, cleric, allies = _multi_heal_setup(
+        ruleset, seed, board=board, spawns=spawns
+    )
+    proposal = SpellCastProposal(
+        actor_id=cleric.id,
+        spell_id="mass_healing_word",
+        slot_level=3,
+        target_ids=tuple(ally.id for ally in allies),  # ally 2 is 65 ft away
+    )
+
+    result = engine.resolve(game, combat, proposal, collector)
+
+    assert not result.valid
+    assert result.error_code == "invalid_target"
+    assert result.reason == "target is out of range"
+    assert cleric.spell_slots_used == (0, 0, 0, 0, 0, 0, 0, 0, 0)
+    assert combat.economy.action_taken is False
+    assert all(ally.hit_points.current == 4 for ally in allies)
+    assert _payloads(collector, "spell_cast") == []
+    assert _types(collector)[-1] == "action_rejected"
+
+
+def test_scorching_ray_rolls_in_target_order(ruleset):
+    def _scorching_seed() -> int:
+        # The attack rolls [15, 5, 15] hit, miss, hit; the first hit's 3d6
+        # damage dice sit between the first and second attack d20s.
+        for seed in range(1_000_000):
+            roller = DiceRoller(seed=seed)
+            init = [roller.roll_d20().natural for _ in range(4)]
+            if not all(init[0] + 1 > goblin + 2 for goblin in init[1:]):
+                continue
+            rolls = []
+            for _ in range(3):
+                roll = roller.roll_d20().natural
+                rolls.append(roll)
+                if roll + 5 >= 13:
+                    roller.roll(3, 6)
+            if rolls == [15, 5, 15]:
+                return seed
+        raise AssertionError("no scorching ray seed")
+
+    seed = _scorching_seed()
+    wizard = _wizard()
+    wizard.level = 3
+    wizard.prepare_spells(
+        cantrips=("fire_bolt",), prepared=("scorching_ray",)
+    )
+    goblins = [_goblin(f"Goblin {i}", hp=60) for i in range(3)]
+    game = _game(wizard, *goblins)
+    engine = CombatEngine(DiceRoller(seed=seed), ruleset=ruleset)
+    collector = EventCollector(game_id=game.game_id)
+    combat = engine.start(game, (*game.party_ids, *game.enemy_ids), collector)
+    assert combat.active_actor() == wizard.id
+    order = (goblins[2].id, goblins[0].id, goblins[1].id)
+    proposal = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="scorching_ray",
+        slot_level=2,
+        target_ids=order,
+    )
+
+    result = engine.resolve(game, combat, proposal, collector)
+
+    assert result.valid
+    attacks = _payloads(collector, "attack_resolved")
+    assert [payload["target_id"] for payload in attacks] == [
+        str(target) for target in order
+    ]
+    assert [payload["roll"] for payload in attacks] == [15, 5, 15]
+    assert [payload["hit"] for payload in attacks] == [True, False, True]
+    mirror = _mirror_after(seed, 4)
+    mirror.roll_d20()  # 15: hit
+    first_damage = mirror.roll(3, 6).total
+    mirror.roll_d20()  # 5: miss, no damage dice rolled
+    mirror.roll_d20()  # 15: hit
+    second_damage = mirror.roll(3, 6).total
+    damage = _payloads(collector, "damage_applied")
+    assert [payload["character_id"] for payload in damage] == [
+        str(goblins[2].id),
+        str(goblins[1].id),
+    ]
+    assert [payload["amount"] for payload in damage] == [
+        first_damage,
+        second_damage,
+    ]
+    assert goblins[2].hit_points.current == 60 - first_damage
+    assert goblins[1].hit_points.current == 60 - second_damage
+    assert goblins[0].hit_points.current == 60
+
+
+def test_chain_lightning_saves_each_target_independently(ruleset):
+    def _chain_seed() -> int:
+        for seed in range(1_000_000):
+            roller = DiceRoller(seed=seed)
+            init = [roller.roll_d20().natural for _ in range(5)]
+            if not all(init[0] + 1 > goblin + 2 for goblin in init[1:]):
+                continue
+            outcomes = []
+            for _ in range(4):
+                save = roller.roll_d20().natural
+                outcomes.append(save + 2 >= 15)  # goblin dex +2 vs DC 15
+                roller.roll(10, 8)
+            if outcomes == [False, True, False, True]:
+                return seed
+        raise AssertionError("no chain-lightning save pattern seed")
+
+    seed = _chain_seed()
+    wizard = _wizard()
+    wizard.level = 11  # one 6th-level slot
+    wizard.prepare_spells(
+        cantrips=("fire_bolt",), prepared=("chain_lightning",)
+    )
+    goblins = [_goblin(f"Goblin {i}", hp=100) for i in range(4)]
+    game = _game(wizard, *goblins)
+    engine = CombatEngine(DiceRoller(seed=seed), ruleset=ruleset)
+    collector = EventCollector(game_id=game.game_id)
+    combat = engine.start(game, (*game.party_ids, *game.enemy_ids), collector)
+    assert combat.active_actor() == wizard.id
+    order = (goblins[2].id, goblins[0].id, goblins[3].id, goblins[1].id)
+    proposal = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="chain_lightning",
+        slot_level=6,
+        target_ids=order,
+    )
+
+    result = engine.resolve(game, combat, proposal, collector)
+
+    assert result.valid
+    saves = _payloads(collector, "spell_save_resolved")
+    assert [payload["character_id"] for payload in saves] == [
+        str(target) for target in order
+    ]
+    assert all(payload["ability"] == "dex" for payload in saves)
+    assert all(payload["dc"] == 15 for payload in saves)
+    assert [payload["success"] for payload in saves] == [
+        False,
+        True,
+        False,
+        True,
+    ]
+    mirror = _mirror_after(seed, 5)
+    expected = []
+    for success in (False, True, False, True):
+        mirror.roll_d20()  # the target's own save
+        rolled = mirror.roll(10, 8).total
+        expected.append(rolled // 2 if success else rolled)
+    damage = _payloads(collector, "damage_applied")
+    assert [payload["character_id"] for payload in damage] == [
+        str(target) for target in order
+    ]
+    assert [payload["amount"] for payload in damage] == expected
+    for target, amount in zip(order, expected, strict=True):
+        assert game.characters[target].hit_points.current == 100 - amount
+    spent = _payloads(collector, "slot_spent")
+    assert spent[0]["level"] == 6 and spent[0]["remaining"] == 0
+    assert wizard.spell_slots_used[5] == 1

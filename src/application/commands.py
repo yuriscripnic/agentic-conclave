@@ -83,6 +83,9 @@ class SubmitActionCommand:
     # Bridge design §3: the destination square of a move, as a board
     # coordinate pair parsed into a Square at the boundary.
     square: tuple[int, int] | None = None
+    # Spell-vocabulary-growth Task 1: named targets for a multi-target cast
+    # (additive; single-target casts keep using target_id).
+    target_ids: tuple[CharacterId, ...] = ()
 
 
 @dataclass(frozen=True)

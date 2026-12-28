@@ -51,6 +51,9 @@ _SAVE_EFFECTS = frozenset({"save_damage", "aoe_save_damage", "save_condition"})
 _CONDITION_EFFECTS = frozenset(
     {"save_condition", "auto_condition", "aoe_save_damage", "spell_attack_damage"}
 )
+# Spell-vocabulary-growth Task 1: multi-target rows are limited to the
+# three per-target resolvers.
+_MULTI_TARGET_EFFECTS = frozenset({"heal", "spell_attack_damage", "save_damage"})
 
 
 @dataclass(frozen=True)
@@ -556,6 +559,8 @@ def _spell(row: dict[str, Any], where: str, spell_id: str) -> SpellData:
             deferred_reason=_string(row, "deferred_reason", where),
         )
     die_count, die_size = _damage_dice(row, where, spell_id)
+    aoe = _validate_aoe(_optional_string(row, "aoe", where), where)
+    effect = _effect(row, where)
     return SpellData(
         spell_id=spell_id,
         name=_string(row, "name", where),
@@ -563,10 +568,10 @@ def _spell(row: dict[str, Any], where: str, spell_id: str) -> SpellData:
         classes=classes,
         casting_time=_casting_time(row, where),
         range_ft=_non_negative(row, "range_ft", where, default=0),
-        aoe=_validate_aoe(_optional_string(row, "aoe", where), where),
+        aoe=aoe,
         concentration=_bool(row, "concentration", where),
         ritual=_bool(row, "ritual", where),
-        effect=_effect(row, where),
+        effect=effect,
         damage_die_count=die_count,
         damage_die_size=die_size,
         damage_bonus=_damage_bonus(row, where, spell_id),
@@ -577,8 +582,37 @@ def _spell(row: dict[str, Any], where: str, spell_id: str) -> SpellData:
         save_success=_save_success(row, where, spell_id),
         condition=_condition(row, where, spell_id),
         duration_rounds=_non_negative(row, "duration_rounds", where, default=0),
+        targets_count=_targets_count(row, where, effect, aoe),
         status=status,
     )
+
+
+def _targets_count(
+    row: dict[str, Any], where: str, effect: str, aoe: str
+) -> int:
+    """Multi-target count (spell-vocabulary-growth Task 1).
+
+    ``targets_count > 1`` is legal only on heal, spell_attack_damage, and
+    save_damage rows whose ``aoe`` is empty; every other row defaults to 1.
+    """
+    value = row.get("targets_count", 1)
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise RulesetError(f"{where} targets_count must be an int")
+    if value < 1:
+        raise RulesetError(
+            f"{where} targets_count must be >= 1, got {value}"
+        )
+    if value > 1:
+        if effect not in _MULTI_TARGET_EFFECTS:
+            raise RulesetError(
+                f"{where} targets_count > 1 is only valid on "
+                f"{sorted(_MULTI_TARGET_EFFECTS)}, got effect {effect!r}"
+            )
+        if aoe:
+            raise RulesetError(
+                f"{where} targets_count > 1 requires an empty aoe, got {aoe!r}"
+            )
+    return value
 
 
 def _row_effect(row: dict[str, Any]) -> str:

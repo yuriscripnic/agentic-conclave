@@ -35,6 +35,7 @@ wires the loaded ruleset through GameService.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from domain.character.abilities import AbilityType
@@ -268,10 +269,45 @@ class SpellCastResolver:
 
         Target identity is checked before the board exists (attack.py's
         order): a nonexistent, dead, own-side, or hidden target is invalid
-        with or without a grid.
+        with or without a grid. Multi-target rows validate the count and
+        then every named target independently before the slot is spent.
         """
         if spell.aoe:
             return self._aoe_geometry_check(game, combat, spell, proposal)
+        if spell.targets_count > 1:
+            return self._multi_target_geometry_check(game, combat, spell, proposal)
+        return self._single_target_geometry_check(game, combat, spell, proposal)
+
+    def _multi_target_geometry_check(
+        self,
+        game: Game,
+        combat: Combat,
+        spell: SpellData,
+        proposal: SpellCastProposal,
+    ) -> ValidationResult | None:
+        """Count match, then each named target's identity/range/LOS/cover."""
+        if len(proposal.target_ids) != spell.targets_count:
+            return ValidationResult.reject(
+                f"the spell needs {spell.targets_count} targets",
+                "invalid_action",
+            )
+        for target_id in proposal.target_ids:
+            per_target = replace(proposal, target_id=target_id)
+            rejection = self._single_target_geometry_check(
+                game, combat, spell, per_target
+            )
+            if rejection is not None:
+                return rejection
+        return None
+
+    def _single_target_geometry_check(
+        self,
+        game: Game,
+        combat: Combat,
+        spell: SpellData,
+        proposal: SpellCastProposal,
+    ) -> ValidationResult | None:
+        """One target's identity, range, line of sight, and cover."""
         if spell.range_ft == 0:
             # Self-cast: no target square to reach. A targeted effect still
             # needs a target on the proposal — _targets drops it for a
@@ -429,14 +465,53 @@ class SpellCastResolver:
                 )
             )
 
-        target = game.characters[targets[0]] if targets else None
-        if target is None and spell.effect in _TARGETED_EFFECTS:
-            # Targeted effects always name a target in validated data; a
-            # row that slips through validation would otherwise crash
-            # below, so this is a data-programming defect guard.
-            raise ValidationError(
-                f"spell {spell.spell_id!r} effect {spell.effect!r} needs a target"
+        if spell.targets_count > 1:
+            # Multi-target cast: the effect resolves per named target in
+            # proposal order (validation guaranteed the count and targets).
+            for target_id in targets:
+                self._dispatch_effect(
+                    game,
+                    combat,
+                    collector,
+                    actor,
+                    game.characters[target_id],
+                    spell,
+                    proposal,
+                    squares,
+                )
+        else:
+            target = game.characters[targets[0]] if targets else None
+            if target is None and spell.effect in _TARGETED_EFFECTS:
+                # Targeted effects always name a target in validated data; a
+                # row that slips through validation would otherwise crash
+                # below, so this is a data-programming defect guard.
+                raise ValidationError(
+                    f"spell {spell.spell_id!r} effect {spell.effect!r} needs a target"
+                )
+            self._dispatch_effect(
+                game, combat, collector, actor, target, spell, proposal, squares
             )
+        if spell.concentration:
+            targets_for_concentration = (
+                tuple(targets) if spell.effect == "buff" else ()
+            )
+            self._start_concentration(
+                actor, collector, spell.spell_id, targets_for_concentration
+            )
+        return result
+
+    def _dispatch_effect(
+        self,
+        game,
+        combat,
+        collector,
+        actor,
+        target,
+        spell: SpellData,
+        proposal,
+        squares,
+    ) -> None:
+        """Resolve one target through the effect's resolver."""
         if spell.effect == "spell_attack_damage":
             self._spell_attack_damage(game, combat, collector, actor, target, spell, proposal)
         elif spell.effect == "save_damage":
@@ -460,14 +535,6 @@ class SpellCastResolver:
             # The closed vocabulary makes any other value unrepresentable
             # in validated data, so this is a data-programming defect guard.
             raise ValidationError(f"spell effect {spell.effect!r} has no resolver")
-        if spell.concentration:
-            targets_for_concentration = (
-                tuple(targets) if spell.effect == "buff" else ()
-            )
-            self._start_concentration(
-                actor, collector, spell.spell_id, targets_for_concentration
-            )
-        return result
 
     def _start_concentration(
         self, actor, collector: EventCollector, spell_id: str, targets=()
@@ -556,8 +623,11 @@ class SpellCastResolver:
 
         A buff's target is the blessed ally (Task 10): the proposal names
         one ally for the MVP (SRD bless names up to three; the resolver's
-        single-target dispatch carries one today).
+        single-target dispatch carries one today). A multi-target row
+        (``targets_count > 1``) resolves ``target_ids`` in proposal order.
         """
+        if spell.targets_count > 1:
+            return tuple(proposal.target_ids)
         if spell.range_ft == 0 or proposal.target_id is None:
             return ()
         return (proposal.target_id,)
@@ -580,15 +650,21 @@ class SpellCastResolver:
             proficiency_bonus(actor.level),
         )
 
-    def _attack_mode(self, game: Game, combat: Combat, proposal: SpellCastProposal) -> RollMode:
+    def _attack_mode(
+        self,
+        game: Game,
+        combat: Combat,
+        proposal: SpellCastProposal,
+        target_id: CharacterId,
+    ) -> RollMode:
         """Dodge selection, then attacker, then target conditions (mirror of attack.py)."""
         mode = (
             RollMode.DISADVANTAGE
-            if proposal.target_id in combat.dodging
+            if target_id in combat.dodging
             else RollMode.NORMAL
         )
         actor = game.characters[proposal.actor_id]
-        target = game.characters[proposal.target_id]
+        target = game.characters[target_id]
         adjacent = False
         board = combat.board
         if (
@@ -625,10 +701,10 @@ class SpellCastResolver:
         # illuminated by someone other than the caster grants this spell
         # attack roll advantage, and the grant is consumed — the caster's
         # own attack neither benefits nor consumes.
-        granter = combat.illuminated.get(proposal.target_id)
+        granter = combat.illuminated.get(target_id)
         if granter is not None and granter != proposal.actor_id:
             mode = combine_modes(mode, RollMode.ADVANTAGE)
-            del combat.illuminated[proposal.target_id]
+            del combat.illuminated[target_id]
         return mode
 
     def _spell_attack_damage(
@@ -650,7 +726,7 @@ class SpellCastResolver:
         roll = self._checks.attack_roll(
             self._attack_bonus(actor),
             target_ac,
-            mode=self._attack_mode(game, combat, proposal),
+            mode=self._attack_mode(game, combat, proposal, target.id),
         )
         collector.record(
             AttackResolved(

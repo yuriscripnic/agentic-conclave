@@ -94,6 +94,9 @@ class SpellData:
     # SRD 5.2 cover rider (sacred flame): the target gains no benefit from
     # cover for this spell's saving throw.
     cover_bypass: bool = False
+    # Number of targets a multi-target cast names (spell-vocabulary-growth
+    # Task 1); 1 for every single-target row.
+    targets_count: int = 1
 
     @property
     def is_deferred(self) -> bool:
@@ -131,6 +134,11 @@ class SpellData:
         if self.duration_rounds < 0:
             raise ValidationError(
                 f"spell {self.spell_id!r} duration_rounds must be non-negative"
+            )
+        if self.targets_count < 1:
+            raise ValidationError(
+                f"spell {self.spell_id!r} targets_count must be >= 1, "
+                f"got {self.targets_count}"
             )
         if self.status not in {"active", "deferred"}:
             raise ValidationError(

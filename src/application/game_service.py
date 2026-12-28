@@ -557,6 +557,7 @@ class GameService:
                 target_id=command.target_id,
                 origin=origin,
                 direction=command.direction,
+                target_ids=tuple(command.target_ids),
             )
         if command.action_type not in self._GENERIC_ACTION_TYPES:
             raise InvalidActionError(f"unsupported action type: {command.action_type}")

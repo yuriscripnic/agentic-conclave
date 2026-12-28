@@ -407,3 +407,37 @@ def test_spell_attack_damage_rider_needs_save_and_condition_together(
     )
     with pytest.raises(RulesetError, match="save_success"):
         load_ruleset(directory)
+
+
+def test_targets_count_rejected_on_unsupported_effects(tmp_path: Path) -> None:
+    """Spell-vocabulary-growth: targets_count > 1 is valid only on heal,
+    spell_attack_damage, and save_damage rows with an empty aoe."""
+    unsupported = (
+        "slot_table = []\n"
+        '[[spell]]\nspell_id = "multi_condition"\nname = "Multi Condition"\n'
+        'level = 2\nclasses = ["fighter"]\ncasting_time = "action"\n'
+        'range_ft = 60\naoe = ""\nconcentration = false\nritual = false\n'
+        'effect = "save_condition"\ndamage_die_count = 0\ndamage_die_size = 0\n'
+        'damage_type = ""\nscaling = "none"\nsave_ability = "wis"\n'
+        'save_success = "none"\ncondition = "paralyzed"\n'
+        'duration_rounds = 10\ntargets_count = 2\nstatus = "active"\n'
+    )
+    directory = _minimal_ruleset(tmp_path, {"spells.toml": unsupported})
+    with pytest.raises(RulesetError, match="targets_count"):
+        load_ruleset(directory)
+
+    nested = tmp_path / "aoe"
+    nested.mkdir()
+    aoe_row = (
+        "slot_table = []\n"
+        '[[spell]]\nspell_id = "multi_heal"\nname = "Multi Heal"\n'
+        'level = 3\nclasses = ["fighter"]\ncasting_time = "action"\n'
+        'range_ft = 60\naoe = "sphere(10)"\nconcentration = false\n'
+        'ritual = false\neffect = "heal"\ndamage_die_count = 1\n'
+        'damage_die_size = 4\ndamage_type = "healing"\nscaling = "slot_level"\n'
+        'save_ability = ""\nsave_success = ""\ncondition = ""\n'
+        'duration_rounds = 0\ntargets_count = 3\nstatus = "active"\n'
+    )
+    directory = _minimal_ruleset(nested, {"spells.toml": aoe_row})
+    with pytest.raises(RulesetError, match="targets_count"):
+        load_ruleset(directory)

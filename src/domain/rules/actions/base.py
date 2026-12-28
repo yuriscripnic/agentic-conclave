@@ -121,6 +121,8 @@ class SpellCastProposal:
     ``slot_level`` 0 is a cantrip cast; leveled spells require
     ``slot_level >= spell.level``. ``origin``/``direction`` exist for the
     area effects (Task 6) and are unused by single-target dispatch.
+    ``target_ids`` names the targets of a multi-target row (``targets_count
+    > 1``); ``target_id`` keeps its meaning for single-target rows.
     """
 
     actor_id: CharacterId
@@ -129,6 +131,7 @@ class SpellCastProposal:
     target_id: CharacterId | None = None
     origin: Square | None = None
     direction: str | None = None
+    target_ids: tuple[CharacterId, ...] = ()
 
     @property
     def action_type(self) -> ActionType:

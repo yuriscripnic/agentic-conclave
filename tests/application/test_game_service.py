@@ -1467,6 +1467,23 @@ def test_cast_spell_passes_origin_and_direction_through() -> None:
     assert proposal.direction == "e"
 
 
+def test_cast_spell_passes_target_ids_through() -> None:
+    service, game_id, wiz_id, gob_id = _spell_game(seed=1)
+
+    proposal = service._proposal_from(
+        SubmitActionCommand(
+            game_id=game_id,
+            actor_id=wiz_id,
+            action_type="cast_spell",
+            spell_id="scorching_ray",
+            slot_level=2,
+            target_ids=(gob_id, wiz_id),
+        )
+    )
+
+    assert proposal.target_ids == (gob_id, wiz_id)
+
+
 def test_cast_spell_requires_a_spell_id() -> None:
     service, game_id, wiz_id, _ = _spell_game(seed=1)
     with pytest.raises(InvalidActionError):
