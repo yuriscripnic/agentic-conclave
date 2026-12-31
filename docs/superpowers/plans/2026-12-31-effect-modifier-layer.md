@@ -79,9 +79,9 @@ tests/domain/... / tests/infrastructure/rules/test_ruleset_loader.py / tests/con
 
 **Interfaces:** Save/check/attack call sites consult `modifiers_for` per spec §3; `save_buff` verb threads multiple targets and stores `ActiveEffect(save_ability, save_dc)` for repeat saves; guidance/resistance bonus dice add to one check/save and remove the effect; bane subtracts 1d4 on attack rolls and saves; ray_of_enfeeblement `strength_attack_disadvantage`; enlarge_reduce ±`damage_dice_bonus` and STR check/save modes; magic_weapon `attack_bonus`/`damage_bonus` scaling by slot level per SRD 5.2; warding_bond AC/save bonus, resistance to all damage, same-amount transfer while within 60 ft, ends if caster drops to 0; beacon_of_hope range-checked WIS-save advantage, death-save advantage, maximized healing.
 
-- [ ] **Step 1: failing tests** — `test_guidance_d4_applies_to_next_ability_check_once`; `test_resistance_d4_applies_to_next_saving_throw_once`; `test_bane_subtracts_d4_from_attacks_and_saves_up_to_three_targets`; `test_ray_of_enfeeblement_disadvantages_strength_attacks_and_repeat_save_ends_it`; `test_enlarge_reduce_changes_damage_by_d4_and_strength_modes`; `test_magic_weapon_bonus_applies_to_attack_and_damage`; `test_warding_bond_bonuses_and_damage_transfer`; `test_beacon_of_hope_advantage_and_maximized_healing`; loader/save_buff tests.
-- [ ] **Step 2: FAIL** → **Step 3: implement** → **Step 4: PASS**
-- [ ] **Step 5: full suite + commit** — `feat(rules): roll-modifier buff spells`.
+- [x] **Step 1: failing tests** — `test_guidance_d4_applies_to_next_ability_check_once`; `test_resistance_d4_applies_to_next_saving_throw_once`; `test_bane_subtracts_d4_from_attacks_and_saves_up_to_three_targets`; `test_ray_of_enfeeblement_disadvantages_strength_attacks_and_repeat_save_ends_it`; `test_enlarge_reduce_changes_damage_by_d4_and_strength_modes`; `test_magic_weapon_bonus_applies_to_attack_and_damage`; `test_warding_bond_bonuses_and_damage_transfer`; `test_beacon_of_hope_advantage_and_maximized_healing`; loader/save_buff tests.
+- [x] **Step 2: FAIL** → **Step 3: implement** → **Step 4: PASS**
+- [x] **Step 5: full suite + commit** — `feat(rules): roll-modifier buff spells`.
 
 ### Task 4: Attack/damage reaction buffs (4)
 
