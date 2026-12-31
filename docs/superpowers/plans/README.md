@@ -168,7 +168,7 @@ levels 1-20, and the reaction economy finished. Programme design:
 
 | # | Plan file | Covers | Status |
 |---|-----------|--------|--------|
-| 32 | `2026-12-31-petrified-condition.md` | Petrified condition, damage resistance/immunity layer, condition immunity, staged-save tracker, `flesh_to_stone` | Planned |
+| 32 | `2026-12-31-petrified-condition.md` | Petrified condition, damage resistance/immunity layer, condition immunity, staged-save tracker, `flesh_to_stone` | Complete |
 | 33 | `2026-12-31-effect-modifier-layer.md` | Generalised active-effect modifier layer + defensive/offensive buffs and debuffs: 27 spells | Planned |
 | 34 | `2026-12-31-restoration-life-effects.md` | Heal/revive/remove-condition/temp-HP/max-HP vocabulary: 13 spells | Planned |
 | 35 | `2026-12-31-reaction-economy-completion.md` | Readied-action triggers, reaction-cast spells (`feather_fall`, `shield`, `counterspell`), weapon reach, factory/UI wiring | Planned |
@@ -194,6 +194,21 @@ levels 1-20, and the reaction economy finished. Programme design:
 | 55 | `2026-12-31-class-sorcerer.md` | Sorcerer levels 1-20 | Planned |
 | 56 | `2026-12-31-class-warlock.md` | Warlock levels 1-20 | Planned |
 | 57 | `2026-12-31-full-srd-5.2-conformance.md` | Final conformance sweep: all spells active, all conditions, all classes, coverage register closed | Planned |
+
+Row 32 completion note: all three tasks shipped and reviewed clean (commits
+c145616, 64de619, 9ba5c32, fix de12b69; tick commits through c517439). PETRIFIED
+is live in the condition registry (15 of 15 conditions) with resistance to all
+damage, immunity to poisoned, and the SRD save/attack/speed rows; damage types
+are a closed vocabulary threaded through `apply_damage_and_drop` and
+`DamageApplied.damage_type`; condition immunity is enforced as a silent no-op;
+`Combat.staged_conditions` drives end-of-turn staged saves and `flesh_to_stone`
+is active (57 active / 228 deferred spells, transformation bucket 13). The
+report lists the petrified/flesh_to_stone deviations. Final whole-plan review
+clean; controller full suite at HEAD 1564 passed, 3 deselected, 1 warning.
+Parked minors: zero-damage early-return direct test; staged success does not
+end the caster's concentration (spec §5 item 3; candidate deviation note in a
+docs pass); loader deferred rows bypass staged validation; duplicate conformance
+assertions.
 
 ## Known documentation gaps (resolve before the corresponding plan)
 
