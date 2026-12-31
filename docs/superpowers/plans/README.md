@@ -160,6 +160,41 @@ forced-rejection scenario, and the original evaluation-design spec carries the
 one-line cross-reference. Deferred minors are recorded in the plan ledger;
 none block the roadmap.
 
+**Part V - Full SRD 5.2 Completeness.** Rows 32-57. The Part IV backlog is
+closed; this programme takes the documented gap list to zero: all 285 SRD 5.2
+spells active, all 15 conditions implemented, all 12 SRD classes playable at
+levels 1-20, and the reaction economy finished. Programme design:
+`docs/superpowers/specs/2026-12-31-full-srd-5.2-completeness-design.md`.
+
+| # | Plan file | Covers | Status |
+|---|-----------|--------|--------|
+| 32 | `2026-12-31-petrified-condition.md` | Petrified condition, damage resistance/immunity layer, condition immunity, staged-save tracker, `flesh_to_stone` | Planned |
+| 33 | `2026-12-31-reaction-economy-completion.md` | Readied-action triggers, reaction-cast spells (`feather_fall`, `shield`, `counterspell`), weapon reach, factory/UI wiring | Planned |
+| 34 | `2026-12-31-restoration-life-effects.md` | Heal/revive/remove-condition/temp-HP/max-HP vocabulary: 13 spells | Planned |
+| 35 | `2026-12-31-effect-modifier-layer.md` | Generalised active-effect modifier layer + defensive/offensive buffs and debuffs: 28 spells | Planned |
+| 36 | `2026-12-31-mobility-and-teleport.md` | Movement modes and teleport primitives: 11 spells | Planned |
+| 37 | `2026-12-31-vision-light-detection.md` | Vision/sense effects and light/obscurity: 17 spells | Planned |
+| 38 | `2026-12-31-mental-control.md` | Charm, domination, command and forced behavior: 12 spells | Planned |
+| 39 | `2026-12-31-conditions-power-words.md` | New debuff conditions and power words: 15 spells | Planned |
+| 40 | `2026-12-31-illusions.md` | Illusion subsystem: 9 spells | Planned |
+| 41 | `2026-12-31-transformation-terrain.md` | Transformation and terrain change: 10 spells | Planned |
+| 42 | `2026-12-31-summoning-created-entities.md` | Summoned creatures, created objects and undead: 21 spells | Planned |
+| 43 | `2026-12-31-sustained-zones.md` | Sustained round-over-round zones and multi-area templates: 12 spells | Planned |
+| 44 | `2026-12-31-walls-and-barriers.md` | Wall/barrier/antimagic templates: 13 spells | Planned |
+| 45 | `2026-12-31-travel-and-planar.md` | Travel, planar and imprisonment effects: 13 spells | Planned |
+| 46 | `2026-12-31-utility-and-communication.md` | Out-of-combat/ritual utility, communication and information: 24 spells | Planned |
+| 47 | `2026-12-31-high-magic-and-damage.md` | Remaining damage spells and high-level arcane effects: 14 spells | Planned |
+| 48 | `2026-12-31-class-framework.md` | `CharacterClass` x12, class resources, feature registry, half/pact casters, class spell lists | Planned |
+| 49 | `2026-12-31-class-barbarian.md` | Barbarian levels 1-20 | Planned |
+| 50 | `2026-12-31-class-bard.md` | Bard levels 1-20 | Planned |
+| 51 | `2026-12-31-class-druid.md` | Druid levels 1-20 | Planned |
+| 52 | `2026-12-31-class-monk.md` | Monk levels 1-20 | Planned |
+| 53 | `2026-12-31-class-paladin.md` | Paladin levels 1-20 | Planned |
+| 54 | `2026-12-31-class-ranger.md` | Ranger levels 1-20 | Planned |
+| 55 | `2026-12-31-class-sorcerer.md` | Sorcerer levels 1-20 | Planned |
+| 56 | `2026-12-31-class-warlock.md` | Warlock levels 1-20 | Planned |
+| 57 | `2026-12-31-full-srd-5.2-conformance.md` | Final conformance sweep: all spells active, all conditions, all classes, coverage register closed | Planned |
+
 ## Known documentation gaps (resolve before the corresponding plan)
 
 - Resolved (Plan 2): PostgreSQL test/dev strategy uses `pgserver` (pip-installable,
