@@ -584,3 +584,119 @@ def test_condition_only_cylinder_aoe_allows_zero_damage_dice(tmp_path: Path) -> 
     gas = ruleset.spell("gas")
     assert gas.damage_die_count == 0 and gas.damage_die_size == 0
     assert gas.damage_type == "" and gas.condition == "poisoned"
+
+
+# --- petrified-condition Task 2: staged_condition rows ---------------------
+
+
+def _spell_row(fields: dict[str, object]) -> str:
+    lines = ["slot_table = []", "[[spell]]"]
+    for key, value in fields.items():
+        if value is None:
+            continue
+        lines.append(f"{key} = {value}")
+    return "\n".join(lines) + "\n"
+
+
+def _staged_row(**overrides: object) -> str:
+    fields: dict[str, object] = {
+        "spell_id": '"test_stone"',
+        "name": '"Test Stone"',
+        "level": 6,
+        "classes": '["fighter"]',
+        "casting_time": '"action"',
+        "range_ft": 60,
+        "aoe": '""',
+        "concentration": "true",
+        "ritual": "false",
+        "effect": '"staged_condition"',
+        "condition": '"petrified"',
+        "initial_condition": '"restrained"',
+        "stage_fail_threshold": 3,
+        "stage_success_threshold": 3,
+        "save_ability": '"con"',
+        "save_success": '"none"',
+        "duration_rounds": 10,
+        "status": '"active"',
+    }
+    fields.update(overrides)
+    return _spell_row(fields)
+
+
+def test_staged_condition_requires_valid_thresholds_and_conditions(
+    tmp_path: Path,
+) -> None:
+    valid = load_ruleset(
+        _minimal_ruleset(tmp_path, {"spells.toml": _staged_row()})
+    )
+    spell = valid.spell("test_stone")
+    assert spell.effect == "staged_condition"
+    assert spell.condition == "petrified"
+    assert spell.initial_condition == "restrained"
+    assert spell.stage_fail_threshold == 3
+    assert spell.stage_success_threshold == 3
+
+    invalid = (
+        ({"condition": None}, "condition"),
+        ({"condition": '"ethereal"'}, "condition"),
+        ({"initial_condition": None}, "initial_condition"),
+        ({"initial_condition": '"floating"'}, "initial_condition"),
+        ({"initial_condition": '"petrified"'}, "distinct"),
+        ({"stage_fail_threshold": 0}, "stage_fail_threshold"),
+        ({"stage_fail_threshold": None}, "stage_fail_threshold"),
+        ({"stage_success_threshold": 0}, "stage_success_threshold"),
+        ({"stage_success_threshold": None}, "stage_success_threshold"),
+        ({"duration_rounds": 0}, "duration_rounds"),
+        ({"save_ability": None}, "save_ability"),
+        ({"save_ability": '""'}, "save_ability"),
+        ({"damage_die_count": 1, "damage_die_size": 6}, "damage dice"),
+    )
+    for index, (overrides, match) in enumerate(invalid):
+        directory = tmp_path / f"bad-staged-{index}"
+        directory.mkdir()
+        with pytest.raises(RulesetError, match=match):
+            load_ruleset(
+                _minimal_ruleset(
+                    directory, {"spells.toml": _staged_row(**overrides)}
+                )
+            )
+
+
+def test_staged_fields_rejected_on_other_effects(tmp_path: Path) -> None:
+    base: dict[str, object] = {
+        "spell_id": '"plain"',
+        "name": '"Plain"',
+        "level": 1,
+        "classes": '["fighter"]',
+        "casting_time": '"action"',
+        "range_ft": 0,
+        "aoe": '""',
+        "concentration": "false",
+        "ritual": "false",
+        "effect": '"utility"',
+        "damage_die_count": 0,
+        "damage_die_size": 0,
+        "damage_type": '""',
+        "scaling": '"none"',
+        "save_ability": '""',
+        "save_success": '""',
+        "condition": '""',
+        "duration_rounds": 0,
+        "status": '"active"',
+    }
+    for index, extra in enumerate(
+        (
+            {"initial_condition": '"restrained"'},
+            {"stage_fail_threshold": 3},
+            {"stage_success_threshold": 3},
+        )
+    ):
+        directory = tmp_path / f"staged-on-plain-{index}"
+        directory.mkdir()
+        fields = {**base, **extra}
+        with pytest.raises(RulesetError, match="staged"):
+            load_ruleset(
+                _minimal_ruleset(
+                    directory, {"spells.toml": _spell_row(fields)}
+                )
+            )

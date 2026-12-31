@@ -4,10 +4,16 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from domain.character.character import Character
 from domain.combat.conditions import apply_condition
 from domain.combat.death import confirm_death
 from domain.combat.healing import heal_and_wake
-from domain.combat.state import Combat, CombatStatus, roll_initiative
+from domain.combat.state import (
+    Combat,
+    CombatStatus,
+    StagedCondition,
+    roll_initiative,
+)
 from domain.common.errors import ValidationError
 from domain.common.ids import CharacterId
 from domain.events.collector import EventCollector
@@ -19,6 +25,7 @@ from domain.events.events import (
     InitiativeRolled,
     RecoverySaveRequested,
     RecoverySaveResolved,
+    SpellEffectApplied,
     Stabilized,
     TurnEnded,
     TurnStarted,
@@ -459,7 +466,12 @@ class CombatEngine:
         nor a duration persist silently. A non-concentration numeric buff
         ticks down at this same end-of-turn site and expires at zero
         (spell-vocabulary-growth Task 2).
+
+        A staged-save condition tracker (petrified-condition spec §5) rolls
+        first, before the ordinary recovery loop: one fresh check against its
+        own save; counting up to its success or failure threshold.
         """
+        self._roll_staged_save(game, combat, collector, actor_id)
         actor = game.characters[actor_id]
         for condition in list(actor.conditions):
             has_save = condition.save_ability is not None and condition.save_dc is not None
@@ -513,6 +525,99 @@ class CombatEngine:
             buff.rounds_remaining -= 1
             if buff.rounds_remaining <= 0:
                 del combat.buffs[actor_id]
+
+    def _roll_staged_save(
+        self,
+        game: Game,
+        combat: Combat,
+        collector: EventCollector,
+        actor_id: CharacterId,
+    ) -> None:
+        """One fresh end-of-turn staged save (petrified-condition spec §5).
+
+        The acting character's ``StagedCondition`` tracker rolls a fresh
+        ability check against its ``save_ability`` / ``save_dc`` (same fresh
+        ruling as R4 recovery saves). At ``successes_to_end`` the initial
+        condition is removed with reason ``"recovered"`` and the tracker
+        dropped; at ``failures_to_commit`` the initial condition is removed
+        and the final condition applied through the shared ``apply_condition``
+        rule (no save fields or duration cap — it persists until removed).
+        """
+        tracker = combat.staged_conditions.get(actor_id)
+        if tracker is None:
+            return
+        actor = game.characters[actor_id]
+        collector.record(
+            RecoverySaveRequested(
+                character_id=actor_id,
+                condition_type=tracker.condition.value,
+                ability=tracker.save_ability.value,
+                dc=tracker.save_dc,
+            )
+        )
+        modifier = actor.ability_scores.modifier(tracker.save_ability)
+        check = self._checks.ability_check(modifier, dc=tracker.save_dc)
+        collector.record(
+            RecoverySaveResolved(
+                character_id=actor_id,
+                condition_type=tracker.condition.value,
+                roll=check.roll,
+                modifier=check.modifier,
+                total=check.total,
+                dc=tracker.save_dc,
+                success=check.success,
+            )
+        )
+        if check.success:
+            tracker.successes += 1
+            if tracker.successes < tracker.successes_to_end:
+                return
+            del combat.staged_conditions[actor_id]
+            self._remove_staged_initial_condition(
+                collector, actor, tracker, actor_id, "recovered"
+            )
+            return
+        tracker.failures += 1
+        if tracker.failures < tracker.failures_to_commit:
+            return
+        del combat.staged_conditions[actor_id]
+        self._remove_staged_initial_condition(
+            collector, actor, tracker, actor_id, "removed"
+        )
+        applied = apply_condition(
+            game,
+            combat,
+            collector,
+            actor_id,
+            ActiveCondition(type=tracker.condition, source_id=tracker.caster_id),
+        )
+        if applied.valid:
+            collector.record(
+                SpellEffectApplied(
+                    character_id=actor_id,
+                    spell_id=tracker.spell_id,
+                    kind="condition",
+                )
+            )
+
+    def _remove_staged_initial_condition(
+        self,
+        collector: EventCollector,
+        actor: Character,
+        tracker: StagedCondition,
+        actor_id: CharacterId,
+        reason: str,
+    ) -> None:
+        if not actor.has_condition(tracker.initial_condition):
+            return
+        actor.remove_condition(tracker.initial_condition)
+        collector.record(
+            ConditionRemoved(
+                character_id=actor_id,
+                condition_type=tracker.initial_condition.value,
+                reason=reason,
+            )
+        )
 
     def apply_condition(
         self,

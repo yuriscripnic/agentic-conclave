@@ -11,6 +11,7 @@ from domain.character.character import Character
 from domain.common.errors import ActionNotAvailableError, ValidationError
 from domain.common.ids import CharacterId
 from domain.rules.actions.base import ActionEconomy
+from domain.rules.conditions import ConditionType
 from domain.rules.dice import DiceRoller
 from domain.space.board import Board
 from domain.space.square import Square
@@ -78,6 +79,30 @@ class OpportunityAttackTrigger:
 
 
 @dataclass
+class StagedCondition:
+    """A repeated-save condition progression (petrified-condition spec §5).
+
+    The target starts under ``initial_condition``; at the end of each of its
+    turns it rolls one fresh save against ``save_dc``. ``successes_to_end``
+    successes free it (removing the initial condition); ``failures_to_commit``
+    failures commit ``condition`` (removing the initial condition first). The
+    caster's concentration holds the progression: breaking it frees an
+    uncommitted target, while a committed ``condition`` stays.
+    """
+
+    spell_id: str
+    caster_id: CharacterId
+    condition: ConditionType
+    initial_condition: ConditionType
+    save_ability: AbilityType
+    save_dc: int
+    failures_to_commit: int
+    successes_to_end: int
+    failures: int = 0
+    successes: int = 0
+
+
+@dataclass
 class ActiveBuff:
     """One duration-tracked numeric buff held by a combatant (Task 2).
 
@@ -125,6 +150,11 @@ class Combat:
     # active buff per character; a second buff cast on the same character
     # replaces the first. Concentration buffs clear on every break path.
     buffs: dict[CharacterId, ActiveBuff] = field(default_factory=dict)
+    # Staged-save conditions (petrified-condition spec §5): one tracker per
+    # affected character, keyed by target id.
+    staged_conditions: dict[CharacterId, StagedCondition] = field(
+        default_factory=dict
+    )
 
     def active_actor(self) -> CharacterId:
         return self.entries[self.turn_index].character_id

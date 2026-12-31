@@ -38,6 +38,7 @@ SPELL_EFFECTS: frozenset[str] = frozenset(
         "heal",
         "buff",
         "utility",
+        "staged_condition",
     }
 )
 
@@ -108,6 +109,12 @@ class SpellData:
     # points for ac, 0 for haste — its riders are fixed).
     buff_kind: str = ""
     buff_value: int = 0
+    # Staged-save condition progression (petrified-condition spec §6):
+    # ``initial_condition`` is the intermediate condition, the two thresholds
+    # bound the repeated end-of-turn saves that end or commit it.
+    initial_condition: str = ""
+    stage_fail_threshold: int = 0
+    stage_success_threshold: int = 0
 
     @property
     def is_deferred(self) -> bool:

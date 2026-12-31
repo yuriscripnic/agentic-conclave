@@ -1328,3 +1328,61 @@ def test_stinking_cloud_poisons_failed_saves_in_the_cylinder() -> None:
     assert not outside.has_condition(ConditionType.POISONED)
     assert not any(e.event_type == "damage_applied" for e in collector.events)
     assert wizard.concentrating_on == "stinking_cloud"
+
+
+def test_flesh_to_stone_staged_saves_commit_petrified() -> None:
+    """SRD 5.2 flesh to stone: a failed initial Con save restrains the
+    target; three failed end-of-turn Con saves turn it to stone (petrified),
+    removing restrained and leaving the caster's concentration held."""
+    ruleset = load_srd_ruleset()
+    wizard = _wizard(level=11)
+    wizard.prepare_spells(["fire_bolt"], ["flesh_to_stone"])
+    goblin = _goblin(hp=60)
+    # Two initiative d20s, the initial save, then three staged saves; the
+    # goblin's Con is +0 and the wizard's DC is 15, so <= 14 fails.
+    seed = 0
+    for candidate in range(200_000):
+        roller = DiceRoller(seed=candidate)
+        for _ in range(2):
+            roller.roll_d20()
+        if roller.roll_d20().natural >= 15:
+            continue
+        if any(roller.roll_d20().natural >= 15 for _ in range(3)):
+            continue
+        seed = candidate
+        break
+    else:
+        pytest.fail("no seed with four failed flesh_to_stone saves")
+    game, engine, combat, collector = _scene(
+        seed, wizard, goblin, first=wizard, ruleset=ruleset
+    )
+    proposal = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="flesh_to_stone",
+        slot_level=6,
+        target_id=goblin.id,
+    )
+    assert engine.resolve(game, combat, proposal, collector).valid
+    target = game.characters[goblin.id]
+    assert target.has_condition(ConditionType.RESTRAINED)
+    assert wizard.concentrating_on == "flesh_to_stone"
+
+    for _ in range(3):
+        engine.advance_turn(game, combat, collector)  # caster's turn ends
+        engine.advance_turn(game, combat, collector)  # target's staged save
+
+    assert not target.has_condition(ConditionType.RESTRAINED)
+    assert target.has_condition(ConditionType.PETRIFIED)
+    assert goblin.id not in combat.staged_conditions
+    saves = [
+        e for e in collector.events if e.event_type == "recovery_save_resolved"
+    ]
+    assert len(saves) == 3
+    assert all(e.payload["condition_type"] == "petrified" for e in saves)
+    assert all(e.payload["success"] is False for e in saves)
+    applied = [
+        e for e in collector.events
+        if e.event_type == "condition_applied"
+        and e.payload["condition_type"] == "petrified"
+    ]
+    assert len(applied) == 1 and applied[0].payload["source_id"] == str(wizard.id)

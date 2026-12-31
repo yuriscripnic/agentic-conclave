@@ -113,4 +113,4 @@ def apply_damage_and_drop(
         target.concentrating_on is not None
         and target.has_condition(ConditionType.UNCONSCIOUS)
     ):
-        break_concentration(target, collector, "incapacitated", combat)
+        break_concentration(target, collector, "incapacitated", combat, game)

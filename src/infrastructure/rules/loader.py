@@ -48,9 +48,17 @@ _DAMAGE_EFFECTS = frozenset(
 # the dice-carrying effects for the loader's dice validation — but not to
 # the damage effects (no damage_bonus).
 _DICE_EFFECTS = _DAMAGE_EFFECTS | {"heal"}
-_SAVE_EFFECTS = frozenset({"save_damage", "aoe_save_damage", "save_condition"})
+_SAVE_EFFECTS = frozenset(
+    {"save_damage", "aoe_save_damage", "save_condition", "staged_condition"}
+)
 _CONDITION_EFFECTS = frozenset(
-    {"save_condition", "auto_condition", "aoe_save_damage", "spell_attack_damage"}
+    {
+        "save_condition",
+        "auto_condition",
+        "aoe_save_damage",
+        "spell_attack_damage",
+        "staged_condition",
+    }
 )
 # Spell-vocabulary-growth Task 1: multi-target rows are limited to the
 # three per-target resolvers.
@@ -584,6 +592,11 @@ def _spell(row: dict[str, Any], where: str, spell_id: str) -> SpellData:
     buff_kind = _buff_kind(row, where, spell_id, effect)
     buff_value = _buff_value(row, where, effect, buff_kind)
     _buff_duration(where, effect, concentration, duration_rounds)
+    (
+        initial_condition,
+        stage_fail_threshold,
+        stage_success_threshold,
+    ) = _staged_fields(row, where, effect, duration_rounds)
     return SpellData(
         spell_id=spell_id,
         name=_string(row, "name", where),
@@ -608,6 +621,9 @@ def _spell(row: dict[str, Any], where: str, spell_id: str) -> SpellData:
         targets_count=_targets_count(row, where, effect, aoe),
         buff_kind=buff_kind,
         buff_value=buff_value,
+        initial_condition=initial_condition,
+        stage_fail_threshold=stage_fail_threshold,
+        stage_success_threshold=stage_success_threshold,
         status=status,
     )
 
@@ -669,6 +685,71 @@ def _buff_duration(
             f"{where} buff row requires duration_rounds > 0 or "
             f"concentration = true"
         )
+
+
+def _staged_fields(
+    row: dict[str, Any], where: str, effect: str, duration_rounds: int
+) -> tuple[str, int, int]:
+    """Staged-save condition fields (petrified-condition spec §6).
+
+    ``staged_condition`` rows require a condition and a distinct
+    initial_condition (both valid ConditionType values), positive stage
+    thresholds and a positive duration; every other effect rejects non-empty
+    staged fields.
+    """
+    initial = _optional_string(row, "initial_condition", where)
+    fail_threshold = _non_negative(
+        row, "stage_fail_threshold", where, default=0
+    )
+    success_threshold = _non_negative(
+        row, "stage_success_threshold", where, default=0
+    )
+    if effect != "staged_condition":
+        if initial:
+            raise RulesetError(
+                f"{where} initial_condition is only valid on staged_condition "
+                f"rows, got effect {effect!r}"
+            )
+        if fail_threshold != 0 or success_threshold != 0:
+            raise RulesetError(
+                f"{where} stage thresholds are only valid on staged_condition "
+                f"rows, got effect {effect!r}"
+            )
+        return "", 0, 0
+    condition = _optional_string(row, "condition", where)
+    if not condition:
+        raise RulesetError(f"{where} staged_condition requires a condition")
+    if not initial:
+        raise RulesetError(
+            f"{where} staged_condition requires an initial_condition"
+        )
+    for key, value in (("condition", condition), ("initial_condition", initial)):
+        try:
+            ConditionType(value)
+        except ValueError as error:
+            raise RulesetError(
+                f"{where} {key} must be a known condition type, got {value!r}"
+            ) from error
+    if condition == initial:
+        raise RulesetError(
+            f"{where} staged_condition condition and initial_condition must "
+            f"be distinct, got {condition!r}"
+        )
+    if fail_threshold < 1:
+        raise RulesetError(
+            f"{where} stage_fail_threshold must be >= 1, got {fail_threshold}"
+        )
+    if success_threshold < 1:
+        raise RulesetError(
+            f"{where} stage_success_threshold must be >= 1, got "
+            f"{success_threshold}"
+        )
+    if duration_rounds < 1:
+        raise RulesetError(
+            f"{where} staged_condition requires duration_rounds >= 1, got "
+            f"{duration_rounds}"
+        )
+    return initial, fail_threshold, success_threshold
 
 
 def _targets_count(

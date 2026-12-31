@@ -2312,3 +2312,176 @@ def test_damage_applied_records_damage_type(ruleset):
     )
     assert engine.resolve(game, combat, proposal, collector).valid
     assert _payloads(collector, "damage_applied")[-1]["damage_type"] == "radiant"
+
+
+# -- staged-save conditions: flesh_to_stone (petrified-condition Task 2) ---------
+
+
+def _flesh_wizard() -> Character:
+    """A level-11 wizard (slot 6 available, prof +4, INT +3 -> DC 15)."""
+    wizard = _wizard()
+    wizard.level = 11
+    wizard.prepare_spells(
+        cantrips=("fire_bolt", "sacred_flame"),
+        prepared=("flesh_to_stone",),
+    )
+    return wizard
+
+
+def _flesh_setup(ruleset, seed: int):
+    wizard = _flesh_wizard()
+    goblin = _goblin()
+    game = _game(wizard, goblin)
+    engine = CombatEngine(DiceRoller(seed=seed), ruleset=ruleset)
+    collector = EventCollector(game_id=game.game_id)
+    combat = engine.start(game, (*game.party_ids, *game.enemy_ids), collector)
+    assert combat.active_actor() == wizard.id
+    return engine, combat, collector, game, wizard, goblin
+
+
+def _flesh_proposal(wizard, goblin) -> SpellCastProposal:
+    return SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="flesh_to_stone",
+        target_id=goblin.id,
+        slot_level=6,
+    )
+
+
+def _seed_flesh_staged(initial_success: bool, stages: list[bool]) -> int:
+    """A seed seating the wizard first whose cast-save outcome is
+    ``initial_success`` and whose next staged-save outcomes match
+    ``stages``. DC 15; goblin Con +0, so 15+ succeeds and 14- fails."""
+    for seed in range(100_000):
+        roller = DiceRoller(seed=seed)
+        w, g = (roller.roll_d20().natural for _ in range(2))
+        if not (w + 1 > g + 2):
+            continue
+        if (roller.roll_d20().natural >= 15) != initial_success:
+            continue
+        rolls = [roller.roll_d20().natural for _ in stages]
+        if all((roll >= 15) == ok for roll, ok in zip(rolls, stages, strict=True)):
+            return seed
+    raise AssertionError("no seed matched the flesh-to-stone pattern")
+
+
+def test_flesh_to_stone_data_row_loads(ruleset):
+    spell = ruleset.spell("flesh_to_stone")
+
+    assert spell.name == "Flesh to Stone"
+    assert spell.level == 6
+    assert spell.effect == "staged_condition"
+    assert spell.condition == "petrified"
+    assert spell.initial_condition == "restrained"
+    assert spell.stage_fail_threshold == 3
+    assert spell.stage_success_threshold == 3
+    assert spell.save_ability == "con"
+    assert spell.save_success == "none"
+    assert spell.duration_rounds == 10
+    assert spell.concentration is True
+    assert spell.status == "active"
+    assert spell.range_ft == 60
+    assert spell.damage_die_count == 0 and spell.damage_die_size == 0
+
+
+def test_flesh_to_stone_initial_save_success_does_nothing(ruleset):
+    seed = _seed_flesh_staged(True, [])
+    engine, combat, collector, game, wizard, goblin = _flesh_setup(ruleset, seed)
+
+    result = engine.resolve(game, combat, _flesh_proposal(wizard, goblin), collector)
+
+    assert result.valid
+    assert not goblin.has_condition(ConditionType.RESTRAINED)
+    assert not goblin.has_condition(ConditionType.PETRIFIED)
+    assert goblin.id not in combat.staged_conditions
+    assert _payloads(collector, "condition_applied") == []
+    assert _payloads(collector, "spell_effect_applied") == []
+    saves = _payloads(collector, "spell_save_resolved")
+    assert saves[0]["success"] is True
+    assert wizard.spell_slots_used[5] == 1
+    assert wizard.concentrating_on == "flesh_to_stone"
+
+
+def test_flesh_to_stone_initial_save_fail_restrains_and_tracks(ruleset):
+    seed = _seed_flesh_staged(False, [])
+    engine, combat, collector, game, wizard, goblin = _flesh_setup(ruleset, seed)
+
+    result = engine.resolve(game, combat, _flesh_proposal(wizard, goblin), collector)
+
+    assert result.valid
+    restrained = find(goblin, ConditionType.RESTRAINED)
+    assert restrained is not None
+    assert restrained.source_id == wizard.id
+    assert restrained.save_ability is None and restrained.save_dc is None
+    assert restrained.rounds_remaining is None
+    tracker = combat.staged_conditions[goblin.id]
+    assert tracker.spell_id == "flesh_to_stone"
+    assert tracker.caster_id == wizard.id
+    assert tracker.condition is ConditionType.PETRIFIED
+    assert tracker.initial_condition is ConditionType.RESTRAINED
+    assert tracker.save_ability is AbilityType.CONSTITUTION
+    assert tracker.save_dc == 15
+    assert tracker.failures_to_commit == 3
+    assert tracker.successes_to_end == 3
+    assert tracker.failures == 0 and tracker.successes == 0
+    assert wizard.spell_slots_used[5] == 1
+    assert wizard.concentrating_on == "flesh_to_stone"
+
+
+def test_flesh_to_stone_reaches_petrified_after_three_failed_saves(ruleset):
+    seed = _seed_flesh_staged(False, [False, False, False])
+    engine, combat, collector, game, wizard, goblin = _flesh_setup(ruleset, seed)
+    engine.resolve(game, combat, _flesh_proposal(wizard, goblin), collector)
+    assert goblin.has_condition(ConditionType.RESTRAINED)
+
+    for _ in range(3):
+        engine.advance_turn(game, combat, collector)  # wizard's turn ends
+        engine.advance_turn(game, combat, collector)  # goblin's staged save
+
+    assert not goblin.has_condition(ConditionType.RESTRAINED)
+    assert goblin.has_condition(ConditionType.PETRIFIED)
+    assert goblin.id not in combat.staged_conditions
+    recoveries = _payloads(collector, "recovery_save_resolved")
+    assert len(recoveries) == 3
+    assert all(r["condition_type"] == "petrified" for r in recoveries)
+    assert all(r["success"] is False for r in recoveries)
+    applied = _payloads(collector, "condition_applied")
+    petrified_events = [a for a in applied if a["condition_type"] == "petrified"]
+    assert len(petrified_events) == 1
+    assert petrified_events[0]["source_id"] == str(wizard.id)
+    removed = _payloads(collector, "condition_removed")
+    restrained_removal = [
+        r for r in removed if r["condition_type"] == "restrained"
+    ]
+    assert restrained_removal[-1]["reason"] == "removed"
+    effect = _payloads(collector, "spell_effect_applied")[-1]
+    assert effect == {
+        "character_id": str(goblin.id),
+        "spell_id": "flesh_to_stone",
+        "kind": "condition",
+    }
+
+
+def test_flesh_to_stone_frees_after_three_successful_saves(ruleset):
+    seed = _seed_flesh_staged(False, [True, True, True])
+    engine, combat, collector, game, wizard, goblin = _flesh_setup(ruleset, seed)
+    engine.resolve(game, combat, _flesh_proposal(wizard, goblin), collector)
+    assert goblin.has_condition(ConditionType.RESTRAINED)
+
+    for _ in range(3):
+        engine.advance_turn(game, combat, collector)  # wizard's turn ends
+        engine.advance_turn(game, combat, collector)  # goblin's staged save
+
+    assert not goblin.has_condition(ConditionType.RESTRAINED)
+    assert not goblin.has_condition(ConditionType.PETRIFIED)
+    assert goblin.id not in combat.staged_conditions
+    recoveries = _payloads(collector, "recovery_save_resolved")
+    assert len(recoveries) == 3
+    assert all(r["condition_type"] == "petrified" for r in recoveries)
+    assert all(r["success"] is True for r in recoveries)
+    removed = _payloads(collector, "condition_removed")
+    restrained_removal = [
+        r for r in removed if r["condition_type"] == "restrained"
+    ]
+    assert len(restrained_removal) == 1
+    assert restrained_removal[0]["reason"] == "recovered"

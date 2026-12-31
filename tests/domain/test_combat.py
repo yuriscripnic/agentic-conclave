@@ -16,6 +16,7 @@ from domain.combat.state import (
     CombatStatus,
     DeathSaveTracker,
     InitiativeEntry,
+    StagedCondition,
     roll_initiative,
 )
 from domain.common.errors import AgentDecisionFailedError, ValidationError
@@ -2112,3 +2113,164 @@ def test_damage_applied_records_damage_type() -> None:
     assert (
         _payloads(collector, "damage_applied")[-1]["damage_type"] == "slashing"
     )
+
+
+# --- staged-save conditions (petrified-condition Task 2) ---------------------
+
+
+def _staged_tracker(caster_id: CharacterId, **overrides) -> StagedCondition:
+    fields = {
+        "spell_id": "flesh_to_stone",
+        "caster_id": caster_id,
+        "condition": ConditionType.PETRIFIED,
+        "initial_condition": ConditionType.RESTRAINED,
+        "save_ability": AbilityType.CONSTITUTION,
+        "save_dc": 11,
+        "failures_to_commit": 3,
+        "successes_to_end": 3,
+    }
+    fields.update(overrides)
+    return StagedCondition(**fields)
+
+
+def test_staged_condition_end_of_turn_hook_rolls_a_fresh_save() -> None:
+    seed = _seed_with_rolls([16, 10, 5])
+    fighter = _fighter()
+    goblin = _goblin()
+    game = _game(fighter, goblin)
+    engine, combat, collector = _start(DiceRoller(seed=seed), game)
+    assert combat.active_actor() == fighter.id
+    applied = engine.apply_condition(
+        game,
+        combat,
+        collector,
+        goblin.id,
+        ActiveCondition(ConditionType.RESTRAINED, source_id=fighter.id),
+    )
+    assert applied.valid
+    tracker = _staged_tracker(fighter.id)
+    combat.staged_conditions[goblin.id] = tracker
+
+    engine.advance_turn(game, combat, collector)  # fighter's turn ends
+    engine.advance_turn(game, combat, collector)  # goblin's turn ends: roll 5
+
+    assert tracker.failures == 1 and tracker.successes == 0
+    assert goblin.has_condition(ConditionType.RESTRAINED)
+    assert not goblin.has_condition(ConditionType.PETRIFIED)
+    request = _payloads(collector, "recovery_save_requested")[-1]
+    assert request == {
+        "character_id": str(goblin.id),
+        "condition_type": "petrified",
+        "ability": "constitution",
+        "dc": 11,
+    }
+    resolved = _payloads(collector, "recovery_save_resolved")[-1]
+    assert resolved["condition_type"] == "petrified"
+    assert resolved["roll"] == 5 and resolved["modifier"] == 0
+    assert resolved["total"] == 5 and resolved["success"] is False
+
+
+def test_staged_condition_success_at_threshold_frees_the_target() -> None:
+    seed = _seed_with_rolls([16, 10, 11])
+    fighter = _fighter()
+    goblin = _goblin()
+    game = _game(fighter, goblin)
+    engine, combat, collector = _start(DiceRoller(seed=seed), game)
+    assert combat.active_actor() == fighter.id
+    engine.apply_condition(
+        game,
+        combat,
+        collector,
+        goblin.id,
+        ActiveCondition(ConditionType.RESTRAINED, source_id=fighter.id),
+    )
+    combat.staged_conditions[goblin.id] = _staged_tracker(
+        fighter.id, successes=2
+    )
+
+    engine.advance_turn(game, combat, collector)  # fighter's turn ends
+    engine.advance_turn(game, combat, collector)  # goblin's turn ends: roll 11
+
+    assert goblin.id not in combat.staged_conditions
+    assert not goblin.has_condition(ConditionType.RESTRAINED)
+    assert not goblin.has_condition(ConditionType.PETRIFIED)
+    removed = _payloads(collector, "condition_removed")[-1]
+    assert removed == {
+        "character_id": str(goblin.id),
+        "condition_type": "restrained",
+        "reason": "recovered",
+    }
+
+
+def test_concentration_break_frees_restrained_not_petrified() -> None:
+    # Uncommitted staged target: breaking the caster's concentration (the
+    # incapacitated path) frees the restrained creature and drops the tracker.
+    seed = _seed_with_rolls([16, 10])
+    fighter = _fighter()
+    goblin = _goblin()
+    game = _game(fighter, goblin)
+    engine, combat, collector = _start(DiceRoller(seed=seed), game)
+    fighter.start_concentration("flesh_to_stone")
+    engine.apply_condition(
+        game,
+        combat,
+        collector,
+        goblin.id,
+        ActiveCondition(ConditionType.RESTRAINED, source_id=fighter.id),
+    )
+    combat.staged_conditions[goblin.id] = _staged_tracker(fighter.id)
+
+    engine.apply_condition(
+        game,
+        combat,
+        collector,
+        fighter.id,
+        ActiveCondition(ConditionType.STUNNED),
+    )
+
+    assert fighter.concentrating_on is None
+    assert goblin.id not in combat.staged_conditions
+    assert not goblin.has_condition(ConditionType.RESTRAINED)
+    assert not goblin.has_condition(ConditionType.PETRIFIED)
+    removed = [
+        p
+        for p in _payloads(collector, "condition_removed")
+        if p["condition_type"] == "restrained"
+    ]
+    assert removed[-1]["reason"] == "removed"
+
+    # Committed petrified target: the third failed save commits petrified and
+    # drops the tracker; a later concentration break leaves petrified in place.
+    seed = _seed_with_rolls([16, 10, 5])
+    fighter = _fighter()
+    goblin = _goblin()
+    game = _game(fighter, goblin)
+    engine, combat, collector = _start(DiceRoller(seed=seed), game)
+    fighter.start_concentration("flesh_to_stone")
+    engine.apply_condition(
+        game,
+        combat,
+        collector,
+        goblin.id,
+        ActiveCondition(ConditionType.RESTRAINED, source_id=fighter.id),
+    )
+    combat.staged_conditions[goblin.id] = _staged_tracker(
+        fighter.id, failures=2
+    )
+    engine.advance_turn(game, combat, collector)  # fighter's turn ends
+    engine.advance_turn(game, combat, collector)  # goblin fails: commits
+    assert goblin.has_condition(ConditionType.PETRIFIED)
+    assert not goblin.has_condition(ConditionType.RESTRAINED)
+    assert goblin.id not in combat.staged_conditions
+
+    engine.apply_condition(
+        game,
+        combat,
+        collector,
+        fighter.id,
+        ActiveCondition(ConditionType.STUNNED),
+    )
+
+    assert fighter.concentrating_on is None
+    assert goblin.has_condition(ConditionType.PETRIFIED)
+    assert not goblin.has_condition(ConditionType.RESTRAINED)

@@ -20,6 +20,7 @@ from domain.common.errors import ValidationError
 from domain.events.collector import EventCollector
 from domain.events.events import (
     ConcentrationBroken,
+    ConditionRemoved,
     SavingThrowRequested,
     SavingThrowResolved,
 )
@@ -30,6 +31,7 @@ from domain.world.game import Game
 
 if TYPE_CHECKING:
     from domain.combat.state import Combat
+    from domain.world.game import Game
 
 #: The closed reason set (R9 spec §6).
 BREAK_REASONS: frozenset[str] = frozenset({"damage", "new_spell", "incapacitated"})
@@ -44,17 +46,51 @@ def _clear_buffs_of(caster_id, spell_id, combat: Combat | None) -> None:
             del combat.buffs[target_id]
 
 
+def _clear_staged_conditions_of(
+    caster_id,
+    collector: EventCollector,
+    combat: Combat | None,
+    game: Game | None,
+) -> None:
+    """Free uncommitted staged-save targets held by a broken concentration.
+
+    A committed final condition (e.g. petrified) is no longer in
+    ``staged_conditions`` — committing drops the tracker — so it survives
+    every break path. An uncommitted tracker's initial condition (restrained)
+    is removed with reason ``"removed"``.
+    """
+    if combat is None or game is None:
+        return
+    for target_id, tracker in list(combat.staged_conditions.items()):
+        if tracker.caster_id != caster_id:
+            continue
+        del combat.staged_conditions[target_id]
+        target = game.characters.get(target_id)
+        if target is not None and target.has_condition(tracker.initial_condition):
+            target.remove_condition(tracker.initial_condition)
+            collector.record(
+                ConditionRemoved(
+                    character_id=target_id,
+                    condition_type=tracker.initial_condition.value,
+                    reason="removed",
+                )
+            )
+
+
 def break_concentration(
     caster: Character,
     collector: EventCollector,
     reason: str,
     combat: Combat | None = None,
+    game: Game | None = None,
 ) -> str | None:
     """End the caster's concentration, recording ``ConcentrationBroken``.
 
     Returns the dropped spell id, or None when the caster holds nothing.
     With ``combat`` supplied, numeric buffs that ride the dropped
-    concentration are cleared from the combat's buff store.
+    concentration are cleared from the combat's buff store. With ``game``
+    too, uncommitted staged-save trackers of this caster are dropped and
+    their initial condition removed (petrified-condition spec §5).
     """
     if reason not in BREAK_REASONS:
         raise ValidationError(
@@ -66,6 +102,7 @@ def break_concentration(
     caster.end_concentration()
     _clear_buffs_of(caster.id, spell_id, combat)
     collector.record(ConcentrationBroken(character_id=caster.id, spell_id=spell_id, reason=reason))
+    _clear_staged_conditions_of(caster.id, collector, combat, game)
     return spell_id
 
 
@@ -108,4 +145,4 @@ def concentration_damage_save(
         )
     )
     if not check.success:
-        break_concentration(caster, collector, "damage", combat)
+        break_concentration(caster, collector, "damage", combat, game)

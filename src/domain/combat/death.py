@@ -41,7 +41,7 @@ def confirm_death(
     character.mark_dead()
     # A dead caster cannot concentrate (R9); the break records nothing when
     # they hold no spell.
-    break_concentration(character, collector, "incapacitated", combat)
+    break_concentration(character, collector, "incapacitated", combat, game)
     combat.dying.pop(character_id, None)
     if character.has_condition(ConditionType.UNCONSCIOUS):
         character.remove_condition(ConditionType.UNCONSCIOUS)

@@ -43,7 +43,7 @@ from domain.combat.concentration import break_concentration
 from domain.combat.conditions import apply_condition
 from domain.combat.damage import apply_damage_and_drop
 from domain.combat.healing import heal_and_wake
-from domain.combat.state import ActiveBuff
+from domain.combat.state import ActiveBuff, StagedCondition
 from domain.common.errors import ValidationError
 from domain.common.ids import CharacterId
 from domain.events.collector import EventCollector
@@ -134,6 +134,7 @@ _TARGETED_EFFECTS: frozenset[str] = frozenset(
         "save_condition",
         "heal",
         "buff",
+        "staged_condition",
     }
 )
 
@@ -474,6 +475,12 @@ class SpellCastResolver:
                 )
             )
 
+        if spell.concentration and spell.effect == "staged_condition":
+            # A staged tracker is stored during effect dispatch; break any
+            # concentration held before that so the new_spell cleanup frees
+            # the OLD cast's staged target, never this cast's fresh tracker
+            # (the same ordering concern the concentration buffs handle).
+            break_concentration(actor, collector, "new_spell", combat, game)
         if spell.targets_count > 1:
             # Multi-target cast: the effect resolves per named target in
             # proposal order (validation guaranteed the count and targets).
@@ -505,7 +512,12 @@ class SpellCastResolver:
                 tuple(targets) if spell.effect == "buff" else ()
             )
             self._start_concentration(
-                combat, actor, collector, spell.spell_id, targets_for_concentration
+                game,
+                combat,
+                actor,
+                collector,
+                spell.spell_id,
+                targets_for_concentration,
             )
             if spell.effect == "buff":
                 # Stored after the old concentration is broken so a recast
@@ -536,6 +548,8 @@ class SpellCastResolver:
             self._auto_damage(game, combat, collector, actor, target, spell, proposal)
         elif spell.effect == "save_condition":
             self._save_condition(game, combat, collector, actor, target, spell)
+        elif spell.effect == "staged_condition":
+            self._staged_condition(game, combat, collector, actor, target, spell)
         elif spell.effect == "buff":
             self._buff(combat, collector, actor, target, spell)
         elif spell.effect == "heal":
@@ -553,7 +567,13 @@ class SpellCastResolver:
             raise ValidationError(f"spell effect {spell.effect!r} has no resolver")
 
     def _start_concentration(
-        self, combat, actor, collector: EventCollector, spell_id: str, targets=()
+        self,
+        game,
+        combat,
+        actor,
+        collector: EventCollector,
+        spell_id: str,
+        targets=(),
     ) -> None:
         """Cast-time concentration (R9 spec §5): a held spell ends first.
 
@@ -565,7 +585,7 @@ class SpellCastResolver:
         concentration spells name none (their target is a victim, not a
         beneficiary).
         """
-        break_concentration(actor, collector, "new_spell", combat)
+        break_concentration(actor, collector, "new_spell", combat, game)
         actor.start_concentration(spell_id, targets)
         collector.record(
             ConcentrationStarted(character_id=actor.id, spell_id=spell_id)
@@ -1034,24 +1054,14 @@ class SpellCastResolver:
             )
         )
 
-    def _save_condition(
-        self, game, combat, collector, actor, target, spell: SpellData
-    ) -> None:
-        """A failed save lands the spell's condition (R9 9b, spec §5).
+    def _target_save(
+        self, game, collector: EventCollector, actor, target, spell: SpellData
+    ):
+        """One target's saving throw against the spell DC; records the event.
 
-        The target saves against the spell DC (``SpellSaveResolved``); on a
-        failure the condition is applied through the shared R4 rule,
-        carrying the spell's save (ability + DC), so R4's end-of-turn
-        recovery machinery rolls the SRD's repeat saves, plus the duration
-        cap from ``duration_rounds``. A successful save applies nothing.
+        Shared by the condition effects: a blessed saver (R9 9b) adds a
+        seeded 1d4 through ``bless_d4_bonus``.
         """
-        try:
-            condition_type = ConditionType(spell.condition)
-        except ValueError as error:
-            raise ValidationError(
-                f"spell {spell.spell_id!r} names unknown condition "
-                f"{spell.condition!r}"
-            ) from error
         ability = _SAVE_ABILITY[spell.save_ability]
         dc = self._dc(actor)
         check = self._checks.saving_throw(
@@ -1072,6 +1082,29 @@ class SpellCastResolver:
                 success=check.success,
             )
         )
+        return check
+
+    def _save_condition(
+        self, game, combat, collector, actor, target, spell: SpellData
+    ) -> None:
+        """A failed save lands the spell's condition (R9 9b, spec §5).
+
+        The target saves against the spell DC (``SpellSaveResolved``); on a
+        failure the condition is applied through the shared R4 rule,
+        carrying the spell's save (ability + DC), so R4's end-of-turn
+        recovery machinery rolls the SRD's repeat saves, plus the duration
+        cap from ``duration_rounds``. A successful save applies nothing.
+        """
+        try:
+            condition_type = ConditionType(spell.condition)
+        except ValueError as error:
+            raise ValidationError(
+                f"spell {spell.spell_id!r} names unknown condition "
+                f"{spell.condition!r}"
+            ) from error
+        ability = _SAVE_ABILITY[spell.save_ability]
+        dc = self._dc(actor)
+        check = self._target_save(game, collector, actor, target, spell)
         if check.success:
             return
         applied = apply_condition(
@@ -1094,6 +1127,61 @@ class SpellCastResolver:
                 f"condition for {spell.spell_id!r} could not be applied: "
                 f"{applied.reason}"
             )
+        collector.record(
+            SpellEffectApplied(
+                character_id=target.id,
+                spell_id=spell.spell_id,
+                kind="condition",
+            )
+        )
+
+    def _staged_condition(
+        self, game, combat, collector, actor, target, spell: SpellData
+    ) -> None:
+        """A failed initial save restrains and tracks (petrified-condition §6).
+
+        The target saves against the spell DC using the shared save machinery
+        (a blessed saver adds its seeded d4). On a success nothing happens;
+        on a failure the spell's ``initial_condition`` is applied (with no
+        save fields or duration cap — the tracker carries those) and a
+        ``StagedCondition`` tracker is stored for the acting character's
+        end-of-turn saves. Concentration starts as usual in ``resolve``.
+        """
+        try:
+            condition_type = ConditionType(spell.condition)
+            initial_type = ConditionType(spell.initial_condition)
+        except ValueError as error:
+            raise ValidationError(
+                f"spell {spell.spell_id!r} names an unknown staged condition "
+                f"({spell.condition!r}, {spell.initial_condition!r})"
+            ) from error
+        ability = _SAVE_ABILITY[spell.save_ability]
+        dc = self._dc(actor)
+        check = self._target_save(game, collector, actor, target, spell)
+        if check.success:
+            return
+        applied = apply_condition(
+            game,
+            combat,
+            collector,
+            target.id,
+            ActiveCondition(type=initial_type, source_id=actor.id),
+        )
+        if not applied.valid:
+            raise ValidationError(
+                f"condition for {spell.spell_id!r} could not be applied: "
+                f"{applied.reason}"
+            )
+        combat.staged_conditions[target.id] = StagedCondition(
+            spell_id=spell.spell_id,
+            caster_id=actor.id,
+            condition=condition_type,
+            initial_condition=initial_type,
+            save_ability=ability,
+            save_dc=dc,
+            failures_to_commit=spell.stage_fail_threshold,
+            successes_to_end=spell.stage_success_threshold,
+        )
         collector.record(
             SpellEffectApplied(
                 character_id=target.id,
