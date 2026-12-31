@@ -55,9 +55,9 @@ tests/domain/... / tests/infrastructure/rules/test_ruleset_loader.py / tests/con
 
 **Interfaces:** Spec §2 (`EffectModifiers`, `ActiveEffect`, `Combat.effects`, helpers, `EFFECT_KINDS`) and §3 consult sites. Retire `ActiveBuff`/`Combat.buffs`/`spell_buff_bonus`/`spell_buff_speed_double`; `longstrider`/`expeditious_retreat`/`shield_of_faith`/`haste` become kinds with the same mechanical outcomes (`haste` kind recognised at the AC/movement consult). `_buff`/`_apply_buff` write `ActiveEffect` entries (same-spell replace; concentration flag; non-concentration duration from `duration_rounds`); concentration cleanup removes the caster's matching effects.
 
-- [ ] **Step 1: failing tests** — `test_same_spell_effect_replaces_and_other_spells_coexist`; `test_combine_modifiers_sums_and_unions`; `test_concentration_break_removes_effects_of_that_spell_only`; `test_non_concentration_effect_expires_on_target_turn_end`; migrated-buff pins (`test_shield_of_faith_adds_two_to_ac_while_concentration_holds`, `test_longstrider_adds_ten_feet_to_the_movement_budget`, `test_haste_doubles_speed_and_adds_two_ac`, `test_buff_expires_after_duration_rounds`, `test_buff_clears_on_concentration_break`) pass on the new store.
-- [ ] **Step 2: FAIL** → **Step 3: implement** → **Step 4: PASS** (focused then full suite)
-- [ ] **Step 5: full suite + commit** — `feat(rules): active effect modifier layer`.
+- [x] **Step 1: failing tests** — `test_same_spell_effect_replaces_and_other_spells_coexist`; `test_combine_modifiers_sums_and_unions`; `test_concentration_break_removes_effects_of_that_spell_only`; `test_non_concentration_effect_expires_on_target_turn_end`; migrated-buff pins (`test_shield_of_faith_adds_two_to_ac_while_concentration_holds`, `test_longstrider_adds_ten_feet_to_the_movement_budget`, `test_haste_doubles_speed_and_adds_two_ac`, `test_buff_expires_after_duration_rounds`, `test_buff_clears_on_concentration_break`) pass on the new store.
+- [x] **Step 2: FAIL** → **Step 3: implement** → **Step 4: PASS** (focused then full suite)
+- [x] **Step 5: full suite + commit** — `feat(rules): active effect modifier layer`.
 
 ### Task 2: Choice plumbing + defensive buff spells (12)
 
