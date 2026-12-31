@@ -33,7 +33,10 @@ DEVIATIONS = (
     "everyone-but-caster",
     "anchors east",
     "magic missile",
-    "petrified",
+    "petrified's narrative clauses",
+    "speed-0 rider",
+    "Magic-action retry",
+    "committed petrification persists",
     "paralyzed",
     "unarmored",
     "Sneak Attack",
@@ -47,8 +50,9 @@ DEVIATIONS = (
     "scale damage dice by slot level",
 )
 
-# Deferred-reason buckets after the spell-vocabulary-growth activations and
-# the Task 4 reason refresh (56 active / 229 deferred of 285).
+# Deferred-reason buckets after the spell-vocabulary-growth activations,
+# the Task 4 reason refresh, and flesh_to_stone's activation in the
+# petrified-condition row (57 active / 228 deferred of 285).
 DEFERRED_BUCKETS = {
     "AC formula override is not in implemented vocabulary": 1,
     "bespoke buff effect is not in implemented vocabulary": 2,
@@ -69,7 +73,7 @@ DEFERRED_BUCKETS = {
     "summoning a creature or object is not in implemented vocabulary": 14,
     "sustained effect is not in implemented vocabulary": 10,
     "sustained illusion is not in implemented vocabulary": 4,
-    "transformation or terrain change is not in implemented vocabulary": 14,
+    "transformation or terrain change is not in implemented vocabulary": 13,
     "travel or planar effect is not in implemented vocabulary": 13,
     "vision or sense effect is not in implemented vocabulary": 13,
     "vision-blocking or light-level effect is not in implemented vocabulary": 4,
@@ -127,11 +131,12 @@ def test_report_conditions_compare_against_srd_list() -> None:
     report = build_coverage_report(_ruleset())
     for condition in SRD_CONDITIONS:
         assert condition in report, condition
-    # The one SRD condition not shipped is named as a gap. `charmed` and
-    # `exhaustion` are implemented (the latter as the `exhausted` track), so
-    # they no longer count as gaps.
-    for gap in ("petrified",):
-        assert gap in report, gap
+    # Every SRD 5.2 condition is shipped (`exhaustion` as the `exhausted`
+    # track); the report names no condition gap and no deviation saying a
+    # condition is missing.
+    assert "Implemented: 15 of the 15 SRD 5.2 conditions" in report
+    assert "Not implemented: none" in report
+    assert "not shipped" not in report.lower()
 
 
 def test_report_spells_section_counts_match_registry() -> None:
@@ -154,7 +159,7 @@ def test_report_spells_section_pins_deferred_reason_buckets() -> None:
     ruleset = _ruleset()
     report = build_coverage_report(ruleset)
     assert "unmapped vocabulary gap" not in report
-    assert sum(DEFERRED_BUCKETS.values()) == 229
+    assert sum(DEFERRED_BUCKETS.values()) == 228
     buckets: dict[str, int] = {}
     for line in report.splitlines():
         if line.startswith("| ") and line.endswith(" |") and " | " in line:

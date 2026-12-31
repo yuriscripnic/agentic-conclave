@@ -362,6 +362,94 @@ def test_petrified_is_shipped_in_the_condition_registry() -> None:
     assert "petrified" in [condition.value for condition in EFFECTS]
 
 
+def test_petrified_halves_typed_damage_rounding_down() -> None:
+    """SRD 5.2, ch. 9 Petrified: "Resistance to all damage." A petrified
+    goblin taking 9 slashing takes 4 (halved, round down); 1 slashing rounds
+    down to 0 and changes no hit points (zero resisted damage never walks
+    the drop path)."""
+    fighter = _fighter()
+    goblin = _goblin(hp=20)
+    seed = _seed_with_rolls([15, 3])
+    game, engine, combat, collector = _scene(seed, fighter, goblin, first=fighter)
+    _apply(
+        engine, game, combat, collector, goblin,
+        ActiveCondition(type=ConditionType.PETRIFIED),
+    )
+
+    apply_damage_and_drop(
+        game, combat, collector, goblin, 9,
+        dice=DiceRoller(seed=0), damage_type="slashing",
+    )
+    hit = _last(collector, "damage_applied")
+    assert hit.payload["amount"] == 4
+    assert hit.payload["damage_type"] == "slashing"
+    assert hit.payload["hp_before"] == 20 and hit.payload["hp_after"] == 16
+    assert goblin.hit_points.current == 16
+
+    apply_damage_and_drop(
+        game, combat, collector, goblin, 1,
+        dice=DiceRoller(seed=0), damage_type="slashing",
+    )
+    zero = _last(collector, "damage_applied")
+    assert zero.payload["amount"] == 0
+    assert goblin.hit_points.current == 16
+
+
+def test_damage_immunity_nulls_typed_damage_before_resistance() -> None:
+    """SRD 5.2: immunity nulls typed damage (zero) and is checked before
+    resistance (halve). No shipped condition grants damage immunity, so the
+    rule is pinned at the rules layer that apply_damage_and_drop calls."""
+    from domain.rules.damage import resisted_amount
+
+    both = frozenset({"fire"})
+    assert resisted_amount(
+        17, "fire", resistances=both, immunities=both
+    ) == 0
+    assert resisted_amount(
+        9, "fire", resistances=both, immunities=frozenset()
+    ) == 4
+
+
+def test_petrified_target_ignores_poisoned() -> None:
+    """SRD 5.2, ch. 9 Petrified: "Immunity to poison." A poisoned condition
+    applied to a petrified goblin is a silent successful no-op: no stored
+    condition and no ConditionApplied event."""
+    fighter = _fighter()
+    goblin = _goblin()
+    seed = _seed_with_rolls([15, 3])
+    game, engine, combat, collector = _scene(seed, fighter, goblin, first=fighter)
+    _apply(
+        engine, game, combat, collector, goblin,
+        ActiveCondition(type=ConditionType.PETRIFIED),
+    )
+    applied_before = [
+        e for e in collector.events if e.event_type == "condition_applied"
+    ]
+
+    result = engine.apply_condition(
+        game,
+        combat,
+        collector,
+        goblin.id,
+        ActiveCondition(
+            type=ConditionType.POISONED,
+            source_id=fighter.id,
+            save_ability=AbilityType.CONSTITUTION,
+            save_dc=13,
+        ),
+    )
+    assert result.valid is True
+    assert not goblin.has_condition(ConditionType.POISONED)
+    assert goblin.has_condition(ConditionType.PETRIFIED)
+    applied_after = [
+        e for e in collector.events if e.event_type == "condition_applied"
+    ]
+    assert applied_after == applied_before
+    assert all(
+        e.payload["condition_type"] != "poisoned" for e in applied_after
+    )
+
+
 # --- poisoned ------------------------------------------------------------------
 
 

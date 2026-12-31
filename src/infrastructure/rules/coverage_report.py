@@ -365,6 +365,14 @@ _DEVIATIONS: tuple[str, ...] = (
     "- magic missile rolls one damage roll for all darts, not one per dart (R9);",
     '- corner-touch exemption in `_cell_blocks` vs the "no corner-peeking"'
     " template docstring (R9 Task 4);",
+    "- petrified's narrative clauses (weight multiplied by 10 and aging"
+    " stops) have no mechanical substrate and are not modeled (row 32);",
+    "- flesh_to_stone's initial-save speed-0 rider and the Magic-action retry"
+    " clause are not modeled: a staged target gets one end-of-turn save per"
+    " turn (row 32);",
+    "- a committed petrification persists until removed: breaking concentration"
+    " frees a staged-but-uncommitted target, not one already petrified"
+    " (row 32);",
     "- even line widths and origin-walled sphere/cube asymmetry are pinned by"
     " the property cases rather than left ambiguous (R9 Task 4);",
     "- paralyzed/stunned STR/DEX save auto-fail is unreachable through public entry points (R4);",

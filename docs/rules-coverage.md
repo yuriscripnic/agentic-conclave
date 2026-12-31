@@ -65,7 +65,7 @@ progression conformance cases).
 
 ## Spells
 
-The registry holds 56 active and 229 deferred spells (285 total); the SRD 5.2 wizard/cleric list is the only spell data shipped. Deferred spells are uncastable; each carries
+The registry holds 57 active and 228 deferred spells (285 total); the SRD 5.2 wizard/cleric list is the only spell data shipped. Deferred spells are uncastable; each carries
 a `deferred_reason` naming the engine vocabulary gap it waits on.
 
 Deferred spells by first deferred reason:
@@ -91,7 +91,7 @@ Deferred spells by first deferred reason:
 | summoning a creature or object is not in implemented vocabulary | 14 | no runtime creature/object summoning |
 | sustained effect is not in implemented vocabulary | 10 | no round-over-round sustained effect (repositioning or re-resolution) |
 | sustained illusion is not in implemented vocabulary | 4 | no sustained, controllable illusion |
-| transformation or terrain change is not in implemented vocabulary | 14 | no polymorph-style transformation or terrain mutation |
+| transformation or terrain change is not in implemented vocabulary | 13 | no polymorph-style transformation or terrain mutation |
 | travel or planar effect is not in implemented vocabulary | 13 | no travel/planar movement mechanics |
 | vision or sense effect is not in implemented vocabulary | 13 | no vision or sense enhancement or detection effects |
 | vision-blocking or light-level effect is not in implemented vocabulary | 4 | no vision-blocking or light-level effect on the map |
@@ -105,6 +105,9 @@ SRD 5.2 deviations the R1-R9 programmes and the Part IV closure plans deliberate
 - thunderwave's cube anchors east by default (R9 Task 4);
 - magic missile rolls one damage roll for all darts, not one per dart (R9);
 - corner-touch exemption in `_cell_blocks` vs the "no corner-peeking" template docstring (R9 Task 4);
+- petrified's narrative clauses (weight multiplied by 10 and aging stops) have no mechanical substrate and are not modeled (row 32);
+- flesh_to_stone's initial-save speed-0 rider and the Magic-action retry clause are not modeled: a staged target gets one end-of-turn save per turn (row 32);
+- a committed petrification persists until removed: breaking concentration frees a staged-but-uncommitted target, not one already petrified (row 32);
 - even line widths and origin-walled sphere/cube asymmetry are pinned by the property cases rather than left ambiguous (R9 Task 4);
 - paralyzed/stunned STR/DEX save auto-fail is unreachable through public entry points (R4);
 - unarmored AC is the authored statblock state, not a computed 10 + Dex (R7); armored AC is data-driven from armor.toml (row 28);

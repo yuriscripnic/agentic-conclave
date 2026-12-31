@@ -36,7 +36,7 @@ from conformance._helpers import (
 from conformance._helpers import (
     types as _types,
 )
-from domain.rules.conditions import ConditionType
+from domain.rules.conditions import ActiveCondition, ConditionType
 from domain.character.abilities import AbilityScores
 from domain.character.character import Character, CharacterClass, CharacterType
 from domain.character.vitals import HitPoints
@@ -422,13 +422,14 @@ def test_one_template_case_per_spell_type() -> None:
 
 
 def test_active_deferred_split_matches_curation() -> None:
-    """The R9 SRD curation plus the spell-vocabulary-growth activations:
-    56 spells active (mechanically shippable under the closed effect
-    vocabulary), 229 deferred with a reason — 285 rows, the SRD 5.2
-    wizard/cleric list. wish is the canonical deferred 9th-level row: its
-    open-ended effect has no engine vocabulary, so it is uncastable."""
+    """The R9 SRD curation plus the spell-vocabulary-growth activations
+    and flesh_to_stone's activation: 57 spells active (mechanically
+    shippable under the closed effect vocabulary), 228 deferred with a
+    reason — 285 rows, the SRD 5.2 wizard/cleric list. wish is the
+    canonical deferred 9th-level row: its open-ended effect has no engine
+    vocabulary, so it is uncastable."""
     ruleset = load_srd_ruleset()
-    assert spell_coverage(ruleset) == (56, 229)
+    assert spell_coverage(ruleset) == (57, 228)
     wish = ruleset.spell("wish")
     assert wish.is_deferred
     assert wish.deferred_reason.strip()
@@ -1386,3 +1387,133 @@ def test_flesh_to_stone_staged_saves_commit_petrified() -> None:
         and e.payload["condition_type"] == "petrified"
     ]
     assert len(applied) == 1 and applied[0].payload["source_id"] == str(wizard.id)
+
+
+def _flesh_to_stone_seed(
+    initial_succeeds: bool, stages: tuple[bool, ...]
+) -> int:
+    """A seed whose stream seats the wizard first (via _scene), gives the
+    initial flesh_to_stone save outcome, then each staged end-of-turn Con
+    save outcome. Wizard DC 15; goblin Con +0, so 15+ succeeds."""
+    for candidate in range(200_000):
+        roller = DiceRoller(seed=candidate)
+        for _ in range(2):
+            roller.roll_d20()  # initiative
+        if (roller.roll_d20().natural >= 15) != initial_succeeds:
+            continue
+        if [
+            roller.roll_d20().natural >= 15 for _ in stages
+        ] == list(stages):
+            return candidate
+    raise AssertionError("no seed matched the flesh_to_stone pattern")
+
+
+def test_flesh_to_stone_frees_target_after_three_successful_saves() -> None:
+    """SRD 5.2 flesh to stone: three successful end-of-turn Con saves end
+    the progression — restrained is removed with reason "recovered", the
+    tracker is dropped, and the target never turns to stone."""
+    ruleset = load_srd_ruleset()
+    wizard = _wizard(level=11)
+    wizard.prepare_spells(["fire_bolt"], ["flesh_to_stone"])
+    goblin = _goblin(hp=60)
+    seed = _flesh_to_stone_seed(False, (True, True, True))
+    game, engine, combat, collector = _scene(
+        seed, wizard, goblin, first=wizard, ruleset=ruleset
+    )
+    proposal = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="flesh_to_stone",
+        slot_level=6,
+        target_id=goblin.id,
+    )
+    assert engine.resolve(game, combat, proposal, collector).valid
+    target = game.characters[goblin.id]
+    assert target.has_condition(ConditionType.RESTRAINED)
+
+    for _ in range(3):
+        engine.advance_turn(game, combat, collector)  # caster's turn ends
+        engine.advance_turn(game, combat, collector)  # target's staged save
+
+    assert not target.has_condition(ConditionType.RESTRAINED)
+    assert not target.has_condition(ConditionType.PETRIFIED)
+    assert goblin.id not in combat.staged_conditions
+    saves = [
+        e for e in collector.events
+        if e.event_type == "recovery_save_resolved"
+    ]
+    assert len(saves) == 3
+    assert all(e.payload["condition_type"] == "petrified" for e in saves)
+    assert all(e.payload["success"] is True for e in saves)
+    removed = [
+        e for e in collector.events if e.event_type == "condition_removed"
+    ]
+    assert len(removed) == 1
+    assert removed[0].payload["condition_type"] == "restrained"
+    assert removed[0].payload["reason"] == "recovered"
+
+
+def test_flesh_to_stone_concentration_break_frees_restrained_not_petrified() -> None:
+    """SRD 5.2 flesh to stone (concentration, up to 1 minute): ending
+    concentration frees a staged target (restrained removed, tracker
+    dropped), but a target already turned to stone stays petrified — the
+    committed condition persists until removed (documented deviation; no
+    restoration removal is shipped yet)."""
+    ruleset = load_srd_ruleset()
+
+    def _play(stages: tuple[bool, ...]):
+        wizard = _wizard(level=11)
+        wizard.prepare_spells(["fire_bolt"], ["flesh_to_stone"])
+        goblin = _goblin(hp=60)
+        seed = _flesh_to_stone_seed(False, stages)
+        game, engine, combat, collector = _scene(
+            seed, wizard, goblin, first=wizard, ruleset=ruleset
+        )
+        proposal = SpellCastProposal(
+            actor_id=wizard.id,
+            spell_id="flesh_to_stone",
+            slot_level=6,
+            target_id=goblin.id,
+        )
+        assert engine.resolve(game, combat, proposal, collector).valid
+        return game, engine, combat, collector, wizard, goblin
+
+    # Staged but uncommitted: one failed save, then the caster is stunned
+    # (incapacitated) — concentration breaks and the restrained target frees.
+    game, engine, combat, collector, wizard, goblin = _play((False,))
+    engine.advance_turn(game, combat, collector)  # caster's turn ends
+    engine.advance_turn(game, combat, collector)  # target fails staged save 1
+    target = game.characters[goblin.id]
+    assert target.has_condition(ConditionType.RESTRAINED)
+    assert wizard.concentrating_on == "flesh_to_stone"
+    assert engine.apply_condition(
+        game,
+        combat,
+        collector,
+        wizard.id,
+        ActiveCondition(type=ConditionType.STUNNED),
+    ).valid
+    assert wizard.concentrating_on is None
+    assert not target.has_condition(ConditionType.RESTRAINED)
+    assert not target.has_condition(ConditionType.PETRIFIED)
+    assert goblin.id not in combat.staged_conditions
+
+    # Committed: three failed saves turn the target to stone; ending
+    # concentration afterwards leaves the petrified condition in place.
+    game, engine, combat, collector, wizard, goblin = _play(
+        (False, False, False)
+    )
+    for _ in range(3):
+        engine.advance_turn(game, combat, collector)
+        engine.advance_turn(game, combat, collector)
+    target = game.characters[goblin.id]
+    assert target.has_condition(ConditionType.PETRIFIED)
+    assert engine.apply_condition(
+        game,
+        combat,
+        collector,
+        wizard.id,
+        ActiveCondition(type=ConditionType.STUNNED),
+    ).valid
+    assert wizard.concentrating_on is None
+    assert target.has_condition(ConditionType.PETRIFIED)
+    assert not target.has_condition(ConditionType.RESTRAINED)
