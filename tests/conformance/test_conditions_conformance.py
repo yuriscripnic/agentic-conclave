@@ -410,6 +410,47 @@ def test_damage_immunity_nulls_typed_damage_before_resistance() -> None:
     ) == 4
 
 
+def test_untyped_damage_is_unaffected_on_a_petrified_target() -> None:
+    """SRD 5.2, ch. 9 Petrified: "Resistance to all damage" matches a
+    typed damage instance; untyped, empty, and unknown-type instances have
+    no matching resistance entry, so the full amount lands and the recorded
+    damage type is the caller's (empty for untyped)."""
+    fighter = _fighter()
+    goblin = _goblin(hp=20)
+    seed = _seed_with_rolls([15, 3])
+    game, engine, combat, collector = _scene(seed, fighter, goblin, first=fighter)
+    _apply(
+        engine, game, combat, collector, goblin,
+        ActiveCondition(type=ConditionType.PETRIFIED),
+    )
+
+    apply_damage_and_drop(
+        game, combat, collector, goblin, 5, dice=DiceRoller(seed=0)
+    )
+    untyped = _last(collector, "damage_applied")
+    assert untyped.payload["amount"] == 5
+    assert untyped.payload["damage_type"] == ""
+    assert goblin.hit_points.current == 15
+
+    apply_damage_and_drop(
+        game, combat, collector, goblin, 5,
+        dice=DiceRoller(seed=0), damage_type="",
+    )
+    empty = _last(collector, "damage_applied")
+    assert empty.payload["amount"] == 5
+    assert empty.payload["damage_type"] == ""
+    assert goblin.hit_points.current == 10
+
+    apply_damage_and_drop(
+        game, combat, collector, goblin, 5,
+        dice=DiceRoller(seed=0), damage_type="sonic",
+    )
+    unknown = _last(collector, "damage_applied")
+    assert unknown.payload["amount"] == 5
+    assert unknown.payload["damage_type"] == "sonic"
+    assert goblin.hit_points.current == 5
+
+
 def test_petrified_target_ignores_poisoned() -> None:
     """SRD 5.2, ch. 9 Petrified: "Immunity to poison." A poisoned condition
     applied to a petrified goblin is a silent successful no-op: no stored
