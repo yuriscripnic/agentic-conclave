@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from domain.character.abilities import AbilityType
+from domain.common.errors import ValidationError
 from domain.rules.conditions import ConditionType
 from domain.rules.dice import DiceRoller, RollMode
 
@@ -125,7 +126,103 @@ EFFECT_KINDS: dict[str, EffectModifiers] = {
     "ac": EffectModifiers(ac_bonus=2),
     "speed": EffectModifiers(),
     "haste": EffectModifiers(ac_bonus=2),
+    # Effect-modifier layer Task 2: defensive buff spells.
+    "mage_armor": EffectModifiers(ac_base=13),
+    "blur": EffectModifiers(attacks_against_disadvantage=True),
+    "foresight": EffectModifiers(
+        attack_roll_advantage=True,
+        check_advantage=True,
+        save_advantage=True,
+        attacks_against_disadvantage=True,
+    ),
+    "mind_blank": EffectModifiers(
+        damage_immunities=frozenset({"psychic"}),
+        condition_immunities=frozenset({ConditionType.CHARMED}),
+    ),
+    "protection_from_poison": EffectModifiers(
+        save_advantage_vs_conditions=frozenset({"poisoned"}),
+        save_advantage_vs_damage_types=frozenset({"poison"}),
+        damage_resistances=frozenset({"poison"}),
+    ),
+    "protection_from_energy": EffectModifiers(),
+    "stoneskin": EffectModifiers(
+        damage_resistances=frozenset({"bludgeoning", "piercing", "slashing"})
+    ),
+    "enhance_ability": EffectModifiers(),
+    "freedom_of_movement": EffectModifiers(
+        condition_immunities=frozenset(
+            {ConditionType.PARALYZED, ConditionType.RESTRAINED}
+        ),
+        ignores_difficult_terrain=True,
+    ),
+    "invisibility": EffectModifiers(),
+    "greater_invisibility": EffectModifiers(),
+    "protection_from_evil": EffectModifiers(),
 }
+
+#: Effect kinds whose modifier row is selected by the cast's closed choice
+#: (design §4). Each maps the closed choice token to its modifier row.
+CHOICE_KINDS: dict[str, dict[str, EffectModifiers]] = {
+    "protection_from_energy": {
+        damage_type: EffectModifiers(damage_resistances=frozenset({damage_type}))
+        for damage_type in ("acid", "cold", "fire", "lightning", "thunder")
+    },
+    "enhance_ability": {
+        short: EffectModifiers(
+            check_advantage_abilities=frozenset({ability})
+        )
+        for short, ability in (
+            ("str", AbilityType.STRENGTH),
+            ("dex", AbilityType.DEXTERITY),
+            ("con", AbilityType.CONSTITUTION),
+            ("int", AbilityType.INTELLIGENCE),
+            ("wis", AbilityType.WISDOM),
+            ("cha", AbilityType.CHARISMA),
+        )
+    },
+}
+
+#: Effect kinds that grant the INVISIBLE condition (stripped with the effect).
+INVISIBILITY_KINDS: frozenset[str] = frozenset(
+    {"invisibility", "greater_invisibility"}
+)
+
+#: SRD 5.2 protection_from_evil protected creature types.
+PROTECTION_FROM_EVIL_TYPES: frozenset[str] = frozenset(
+    {"aberration", "celestial", "elemental", "fey", "fiend", "undead"}
+)
+
+
+def effect_modifiers_for(kind: str, choice: str = "") -> EffectModifiers:
+    """Modifier row for ``kind``, selecting the choice variant when applicable."""
+    if kind in CHOICE_KINDS:
+        try:
+            return CHOICE_KINDS[kind][choice]
+        except KeyError as error:
+            allowed = sorted(CHOICE_KINDS[kind])
+            raise ValidationError(
+                f"effect kind {kind!r} requires a choice in {allowed}, "
+                f"got {choice!r}"
+            ) from error
+    return EFFECT_KINDS.get(kind, EffectModifiers())
+
+
+def protection_from_evil_active(combat: Combat, target_id: CharacterId) -> bool:
+    """True while ``target_id`` carries an active protection_from_evil effect."""
+    return any(
+        effect.kind == "protection_from_evil"
+        for effect in active_effects(combat, target_id)
+    )
+
+
+def protected_from_creature_type(
+    combat: Combat, target_id: CharacterId, creature_type: str
+) -> bool:
+    """True when protection_from_evil wards ``target_id`` against ``creature_type``."""
+    return (
+        creature_type in PROTECTION_FROM_EVIL_TYPES
+        and protection_from_evil_active(combat, target_id)
+    )
 
 
 def active_effects(combat: Combat, character_id: CharacterId) -> list[ActiveEffect]:

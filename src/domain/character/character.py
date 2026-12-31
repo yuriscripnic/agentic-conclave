@@ -107,10 +107,17 @@ class Character:
     # check reads this only while ``concentrating_on`` is set.
     concentration_targets: tuple[CharacterId, ...] = ()
     equipped_shield: Item | None = None
+    # SRD 5.2 creature type (effect-modifier-layer Task 2): drives
+    # protection_from_evil_and_good. Additive; defaults to humanoid.
+    creature_type: str = "humanoid"
 
     def __post_init__(self) -> None:
         if not self.name.strip():
             raise ValidationError("character name must be a non-empty string")
+        if not isinstance(self.creature_type, str) or not self.creature_type.strip():
+            raise ValidationError(
+                "creature_type must be a non-empty string"
+            )
         if not MIN_LEVEL <= self.level <= MAX_LEVEL:
             raise ValidationError(
                 f"level must be between {MIN_LEVEL} and {MAX_LEVEL}, got {self.level}"

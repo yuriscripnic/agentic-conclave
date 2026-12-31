@@ -18,8 +18,10 @@ from domain.common.ids import CampaignId, CharacterId, GameId
 from domain.rules.effects import (
     active_effects,
     modifiers_for,
+    save_roll_mode,
     speed_bonus,
     speed_doubled,
+    target_attack_roll_mode,
 )
 from domain.events.collector import EventCollector
 from domain.rules.actions.base import (
@@ -32,7 +34,7 @@ from domain.rules.actions.base import (
 from domain.rules.classes import ClassData
 from domain.rules.conditions import ActiveCondition, ConditionType, find
 from domain.rules.defense import effective_ac
-from domain.rules.dice import DiceRoller
+from domain.rules.dice import DiceRoller, RollMode
 from domain.rules.spells import (
     SlotTable,
     SpellData,
@@ -2510,3 +2512,599 @@ def test_flesh_to_stone_frees_after_three_successful_saves(ruleset):
     ]
     assert len(restrained_removal) == 1
     assert restrained_removal[0]["reason"] == "recovered"
+
+
+# -- effect-modifier layer Task 2: choice plumbing + defensive buff spells ------
+
+
+def _defense_wizard(level: int = 17, armor_class: int = 12) -> Character:
+    wizard = Character(
+        id=CharacterId.generate(),
+        name="Wex",
+        character_type=CharacterType.PLAYER_CHARACTER,
+        character_class=CharacterClass.WIZARD,
+        level=level,
+        ability_scores=AbilityScores(
+            strength=8,
+            dexterity=13,
+            constitution=12,
+            intelligence=16,
+            wisdom=10,
+            charisma=10,
+        ),
+        armor_class=armor_class,
+        speed_ft=30,
+        hit_points=HitPoints(current=10 * level, maximum=10 * level),
+    )
+    wizard.prepare_spells(
+        cantrips=("fire_bolt",),
+        prepared=(
+            "mage_armor",
+            "blur",
+            "foresight",
+            "mind_blank",
+            "protection_from_energy",
+            "stoneskin",
+            "enhance_ability",
+            "invisibility",
+            "greater_invisibility",
+        ),
+    )
+    return wizard
+
+
+def _defense_cleric(level: int = 17) -> Character:
+    cleric = Character(
+        id=CharacterId.generate(),
+        name="Cael",
+        character_type=CharacterType.PLAYER_CHARACTER,
+        character_class=CharacterClass.CLERIC,
+        level=level,
+        ability_scores=AbilityScores(
+            strength=10,
+            dexterity=12,
+            constitution=12,
+            intelligence=10,
+            wisdom=16,
+            charisma=10,
+        ),
+        armor_class=15,
+        speed_ft=30,
+        hit_points=HitPoints(current=10 * level, maximum=10 * level),
+    )
+    cleric.prepare_spells(
+        cantrips=("sacred_flame",),
+        prepared=(
+            "protection_from_poison",
+            "protection_from_energy",
+            "enhance_ability",
+            "freedom_of_movement",
+            "protection_from_evil_and_good",
+        ),
+    )
+    return cleric
+
+
+def _seed_after(prefix: int, rolls: list[int]) -> int:
+    for seed in range(1_000_000):
+        roller = DiceRoller(seed=seed)
+        for _ in range(prefix):
+            roller.roll_d20()
+        if [roller.roll_d20().natural for _ in rolls] == rolls:
+            return seed
+    raise AssertionError("no seed produced the requested rolls")
+
+
+def test_choice_required_and_closed_on_choice_spells(ruleset):
+    wizard = _defense_wizard(level=5)
+    engine, combat, collector, game, goblin = _buff_scene(ruleset, wizard)
+
+    # Missing choice: rejected before the slot is spent.
+    missing = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="protection_from_energy",
+        slot_level=3,
+        target_id=wizard.id,
+    )
+    assert not engine.resolve(game, combat, missing, collector).valid
+    assert wizard.spell_slots_used == (0, 0, 0, 0, 0, 0, 0, 0, 0)
+
+    # Invalid choice: rejected before the slot is spent.
+    unknown = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="protection_from_energy",
+        slot_level=3,
+        target_id=wizard.id,
+        choice="radiant",
+    )
+    assert not engine.resolve(game, combat, unknown, collector).valid
+    assert wizard.spell_slots_used == (0, 0, 0, 0, 0, 0, 0, 0, 0)
+    assert active_effects(combat, wizard.id) == []
+
+    # A choice on a spell that takes none is rejected too.
+    stray = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="mage_armor",
+        slot_level=1,
+        target_id=wizard.id,
+        choice="cold",
+    )
+    assert not engine.resolve(game, combat, stray, collector).valid
+    assert wizard.spell_slots_used == (0, 0, 0, 0, 0, 0, 0, 0, 0)
+
+    # The closed valid choice is accepted and stored on the effect.
+    valid = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="protection_from_energy",
+        slot_level=3,
+        target_id=wizard.id,
+        choice="cold",
+    )
+    assert engine.resolve(game, combat, valid, collector).valid
+    effect = active_effects(combat, wizard.id)[0]
+    assert effect.choice == "cold"
+    assert wizard.spell_slots_used[2] == 1
+
+
+def test_mage_armor_sets_base_ac_13_plus_dex_without_armor(ruleset):
+    wizard = _defense_wizard(armor_class=10)
+    engine, combat, collector, game, goblin = _buff_scene(ruleset, wizard)
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=wizard.id,
+            spell_id="mage_armor",
+            slot_level=1,
+            target_id=wizard.id,
+        ),
+        collector,
+    )
+
+    assert result.valid
+    effect = active_effects(combat, wizard.id)[0]
+    assert effect.kind == "mage_armor"
+    assert effect.rounds_remaining == 4800  # 8 hours
+    assert effect.concentration is False
+    assert modifiers_for(combat, wizard.id).ac_base == 13
+    # DEX 13 -> +1: base AC becomes 13 + 1 = 14 (authored 10 is overridden).
+    assert effective_ac(
+        wizard, modifiers=modifiers_for(combat, wizard.id)
+    ) == 14
+
+
+def test_blur_gives_attacks_against_disadvantage(ruleset):
+    wizard = _defense_wizard()
+    engine, combat, collector, game, goblin = _buff_scene(ruleset, wizard)
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=wizard.id,
+            spell_id="blur",
+            slot_level=2,
+            target_id=wizard.id,
+        ),
+        collector,
+    )
+
+    assert result.valid
+    assert wizard.concentrating_on == "blur"
+    mods = modifiers_for(combat, wizard.id)
+    assert mods.attacks_against_disadvantage is True
+    assert target_attack_roll_mode(mods) is RollMode.DISADVANTAGE
+    assert active_effects(combat, wizard.id)[0].rounds_remaining is None
+
+
+def test_foresight_grants_advantage_and_disadvantage_against(ruleset):
+    wizard = _defense_wizard()
+    engine, combat, collector, game, goblin = _buff_scene(ruleset, wizard)
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=wizard.id,
+            spell_id="foresight",
+            slot_level=9,
+            target_id=wizard.id,
+        ),
+        collector,
+    )
+
+    assert result.valid
+    assert wizard.concentrating_on is None
+    mods = modifiers_for(combat, wizard.id)
+    assert mods.attack_roll_advantage is True
+    assert mods.check_advantage is True
+    assert mods.save_advantage is True
+    assert mods.attacks_against_disadvantage is True
+    effect = active_effects(combat, wizard.id)[0]
+    assert effect.kind == "foresight" and effect.rounds_remaining == 4800
+
+
+def test_mind_blank_immune_to_psychic_and_charmed(ruleset):
+    wizard = _defense_wizard()
+    engine, combat, collector, game, goblin = _buff_scene(ruleset, wizard)
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=wizard.id,
+            spell_id="mind_blank",
+            slot_level=8,
+            target_id=wizard.id,
+        ),
+        collector,
+    )
+
+    assert result.valid
+    assert active_effects(combat, wizard.id)[0].rounds_remaining == 14400
+    apply_damage_and_drop(
+        game,
+        combat,
+        collector,
+        wizard,
+        20,
+        DiceRoller(seed=1),
+        damage_type="psychic",
+    )
+    assert wizard.hit_points.current == wizard.hit_points.maximum
+    applied = engine.apply_condition(
+        game,
+        combat,
+        collector,
+        wizard.id,
+        ActiveCondition(ConditionType.CHARMED, source_id=goblin.id),
+    )
+    assert applied.valid
+    assert not wizard.has_condition(ConditionType.CHARMED)
+
+
+def test_protection_from_energy_resists_chosen_type(ruleset):
+    wizard = _defense_wizard(level=5)
+    engine, combat, collector, game, goblin = _buff_scene(ruleset, wizard)
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=wizard.id,
+            spell_id="protection_from_energy",
+            slot_level=3,
+            target_id=wizard.id,
+            choice="fire",
+        ),
+        collector,
+    )
+
+    assert result.valid
+    effect = active_effects(combat, wizard.id)[0]
+    assert effect.kind == "protection_from_energy"
+    assert effect.choice == "fire"
+    assert modifiers_for(combat, wizard.id).damage_resistances == frozenset(
+        {"fire"}
+    )
+    apply_damage_and_drop(
+        game, combat, collector, wizard, 10, DiceRoller(seed=1), damage_type="fire"
+    )
+    assert wizard.hit_points.current == wizard.hit_points.maximum - 5
+    apply_damage_and_drop(
+        game, combat, collector, wizard, 10, DiceRoller(seed=1), damage_type="cold"
+    )
+    assert wizard.hit_points.current == wizard.hit_points.maximum - 15
+
+
+def test_stoneskin_resists_physical_types(ruleset):
+    wizard = _defense_wizard(level=7)
+    engine, combat, collector, game, goblin = _buff_scene(ruleset, wizard)
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=wizard.id,
+            spell_id="stoneskin",
+            slot_level=4,
+            target_id=wizard.id,
+        ),
+        collector,
+    )
+
+    assert result.valid
+    assert modifiers_for(combat, wizard.id).damage_resistances == frozenset(
+        {"bludgeoning", "piercing", "slashing"}
+    )
+    start = wizard.hit_points.current
+    # A con save of 20 keeps concentration through each hit.
+    save_dice = DiceRoller(seed=_seed_after(0, [20]))
+    for damage_type in ("bludgeoning", "piercing", "slashing"):
+        apply_damage_and_drop(
+            game,
+            combat,
+            collector,
+            wizard,
+            10,
+            save_dice,
+            damage_type=damage_type,
+        )
+    assert wizard.hit_points.current == start - 15
+    apply_damage_and_drop(
+        game, combat, collector, wizard, 10, save_dice, damage_type="fire"
+    )
+    assert wizard.hit_points.current == start - 25
+
+
+def _armed_ally() -> Character:
+    fighter = _buff_ally()
+    fighter.equipped_weapon = Weapon(
+        weapon_id="longsword",
+        name="Longsword",
+        damage_die_count=1,
+        damage_die_size=8,
+        range_ft=5,
+        damage_type="slashing",
+    )
+    return fighter
+
+
+def test_invisibility_ends_on_attack_and_on_concentration_break(ruleset):
+    wizard = _defense_wizard(level=5)
+    fighter = _armed_ally()
+    engine, combat, collector, game, goblin = _buff_scene(ruleset, wizard, fighter)
+
+    cast = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="invisibility",
+        slot_level=2,
+        target_id=fighter.id,
+    )
+    assert engine.resolve(game, combat, cast, collector).valid
+    assert wizard.concentrating_on == "invisibility"
+    assert fighter.has_condition(ConditionType.INVISIBLE)
+    assert active_effects(combat, fighter.id)[0].kind == "invisibility"
+
+    # The invisible target makes an attack roll: invisibility ends and the
+    # INVISIBLE condition is stripped with it.
+    while combat.active_actor() != fighter.id:
+        engine.advance_turn(game, combat, collector)
+    attack = AttackProposal(actor_id=fighter.id, target_id=goblin.id)
+    assert engine.resolve(game, combat, attack, collector).valid
+    assert not fighter.has_condition(ConditionType.INVISIBLE)
+    assert active_effects(combat, fighter.id) == []
+    assert wizard.concentrating_on is None
+
+    # Recast, then the caster is incapacitated: concentration breaks and its
+    # condition goes with the effect.
+    while combat.active_actor() != wizard.id:
+        engine.advance_turn(game, combat, collector)
+    recast = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="invisibility",
+        slot_level=2,
+        target_id=fighter.id,
+    )
+    assert engine.resolve(game, combat, recast, collector).valid
+    assert fighter.has_condition(ConditionType.INVISIBLE)
+    engine.apply_condition(
+        game,
+        combat,
+        collector,
+        wizard.id,
+        ActiveCondition(type=ConditionType.STUNNED),
+    )
+    assert not fighter.has_condition(ConditionType.INVISIBLE)
+    assert active_effects(combat, fighter.id) == []
+
+
+def test_greater_invisibility_survives_attack_but_not_concentration_break(ruleset):
+    wizard = _defense_wizard(level=7)
+    fighter = _armed_ally()
+    engine, combat, collector, game, goblin = _buff_scene(ruleset, wizard, fighter)
+
+    cast = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="greater_invisibility",
+        slot_level=4,
+        target_id=fighter.id,
+    )
+    assert engine.resolve(game, combat, cast, collector).valid
+    assert fighter.has_condition(ConditionType.INVISIBLE)
+    assert active_effects(combat, fighter.id)[0].kind == "greater_invisibility"
+
+    while combat.active_actor() != fighter.id:
+        engine.advance_turn(game, combat, collector)
+    attack = AttackProposal(actor_id=fighter.id, target_id=goblin.id)
+    assert engine.resolve(game, combat, attack, collector).valid
+    assert fighter.has_condition(ConditionType.INVISIBLE)
+    assert [e.kind for e in active_effects(combat, fighter.id)] == [
+        "greater_invisibility"
+    ]
+
+    engine.apply_condition(
+        game,
+        combat,
+        collector,
+        wizard.id,
+        ActiveCondition(type=ConditionType.STUNNED),
+    )
+    assert not fighter.has_condition(ConditionType.INVISIBLE)
+    assert active_effects(combat, fighter.id) == []
+
+
+def test_protection_from_evil_blocks_fiend_attacks_and_charm(ruleset):
+    cleric = _defense_cleric()
+    fighter = _buff_ally()
+    fiend = Character(
+        id=CharacterId.generate(),
+        name="Fiend",
+        character_type=CharacterType.MONSTER,
+        character_class=None,
+        level=1,
+        creature_type="fiend",
+        ability_scores=AbilityScores(
+            strength=16,
+            dexterity=14,
+            constitution=14,
+            intelligence=10,
+            wisdom=10,
+            charisma=10,
+        ),
+        armor_class=13,
+        speed_ft=30,
+        hit_points=HitPoints(current=20, maximum=20),
+        equipped_weapon=Weapon(
+            weapon_id="scimitar",
+            name="Scimitar",
+            damage_die_count=1,
+            damage_die_size=6,
+            range_ft=5,
+        ),
+    )
+    seed = _seed_after(3, [19, 3])
+    game = _game(cleric, fighter, fiend)
+    engine = CombatEngine(DiceRoller(seed=seed), ruleset=ruleset)
+    collector = EventCollector(game_id=game.game_id)
+    combat = engine.start(game, (*game.party_ids, *game.enemy_ids), collector)
+    _seat_first(combat, cleric)
+    collector.drain()
+
+    cast = SpellCastProposal(
+        actor_id=cleric.id,
+        spell_id="protection_from_evil_and_good",
+        slot_level=1,
+        target_id=fighter.id,
+    )
+    assert engine.resolve(game, combat, cast, collector).valid
+    effect = active_effects(combat, fighter.id)[0]
+    assert effect.kind == "protection_from_evil"
+
+    while combat.active_actor() != fiend.id:
+        engine.advance_turn(game, combat, collector)
+    collector.drain()
+    attack = engine.resolve(
+        game,
+        combat,
+        AttackProposal(actor_id=fiend.id, target_id=fighter.id),
+        collector,
+    )
+    assert attack.valid
+    resolved = _payloads(collector, "attack_resolved")[-1]
+    # Disadvantage keeps the lower d20 (3) over the higher (19).
+    assert resolved["roll"] == 3
+
+    # The fiend cannot charm or frighten the protected target.
+    for condition_type in (ConditionType.CHARMED, ConditionType.FRIGHTENED):
+        result = engine.apply_condition(
+            game,
+            combat,
+            collector,
+            fighter.id,
+            ActiveCondition(condition_type, source_id=fiend.id),
+        )
+        assert result.valid
+        assert not fighter.has_condition(condition_type)
+    # A humanoid source is not blocked.
+    result = engine.apply_condition(
+        game,
+        combat,
+        collector,
+        fighter.id,
+        ActiveCondition(ConditionType.CHARMED, source_id=cleric.id),
+    )
+    assert result.valid
+    assert fighter.has_condition(ConditionType.CHARMED)
+
+
+def test_enhance_ability_choice_grants_ability_check_advantage(ruleset):
+    wizard = _defense_wizard(level=5)
+    engine, combat, collector, game, goblin = _buff_scene(ruleset, wizard)
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=wizard.id,
+            spell_id="enhance_ability",
+            slot_level=2,
+            target_id=wizard.id,
+            choice="dex",
+        ),
+        collector,
+    )
+
+    assert result.valid
+    effect = active_effects(combat, wizard.id)[0]
+    assert effect.choice == "dex"
+    assert modifiers_for(
+        combat, wizard.id
+    ).check_advantage_abilities == frozenset({AbilityType.DEXTERITY})
+
+
+def test_protection_from_poison_grants_poison_save_advantage_and_resistance(ruleset):
+    cleric = _defense_cleric(level=3)
+    engine, combat, collector, game, goblin = _buff_scene(ruleset, cleric)
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="protection_from_poison",
+            slot_level=2,
+            target_id=cleric.id,
+        ),
+        collector,
+    )
+
+    assert result.valid
+    mods = modifiers_for(combat, cleric.id)
+    assert mods.save_advantage_vs_conditions == frozenset({"poisoned"})
+    assert mods.save_advantage_vs_damage_types == frozenset({"poison"})
+    assert mods.damage_resistances == frozenset({"poison"})
+    assert (
+        save_roll_mode(mods, AbilityType.CONSTITUTION, condition="poisoned")
+        is RollMode.ADVANTAGE
+    )
+    assert (
+        save_roll_mode(mods, AbilityType.CONSTITUTION, damage_type="poison")
+        is RollMode.ADVANTAGE
+    )
+    start = cleric.hit_points.current
+    apply_damage_and_drop(
+        game, combat, collector, cleric, 10, DiceRoller(seed=1), damage_type="poison"
+    )
+    assert cleric.hit_points.current == start - 5
+
+
+def test_freedom_of_movement_immune_to_paralyzed_and_restrained(ruleset):
+    cleric = _defense_cleric(level=7)
+    engine, combat, collector, game, goblin = _buff_scene(ruleset, cleric)
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="freedom_of_movement",
+            slot_level=4,
+            target_id=cleric.id,
+        ),
+        collector,
+    )
+
+    assert result.valid
+    assert modifiers_for(combat, cleric.id).ignores_difficult_terrain is True
+    for condition_type in (ConditionType.PARALYZED, ConditionType.RESTRAINED):
+        applied = engine.apply_condition(
+            game,
+            combat,
+            collector,
+            cleric.id,
+            ActiveCondition(condition_type),
+        )
+        assert applied.valid
+        assert not cleric.has_condition(condition_type)

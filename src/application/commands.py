@@ -61,6 +61,8 @@ class AddCharacterCommand:
     # XP the character is worth when defeated (R8); statblock enemies map it
     # from their statblock, everything else defaults to 0.
     xp_value: int = 0
+    # SRD 5.2 creature type (effect-modifier-layer Task 2).
+    creature_type: str = "humanoid"
 
 
 @dataclass(frozen=True)
@@ -88,6 +90,8 @@ class SubmitActionCommand:
     # Spell-vocabulary-growth Task 1: named targets for a multi-target cast
     # (additive; single-target casts keep using target_id).
     target_ids: tuple[CharacterId, ...] = ()
+    # Effect-modifier-layer Task 2: closed per-spell choice value (additive).
+    choice: str = ""
 
 
 @dataclass(frozen=True)

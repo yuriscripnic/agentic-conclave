@@ -49,6 +49,7 @@ def _statblock_command(entry: dict[str, Any], index: int, ruleset: Ruleset) -> A
             damage_type=weapon.damage_type,
         ),
         xp_value=statblock.xp,
+        creature_type=statblock.creature_type,
     )
 
 

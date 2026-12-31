@@ -5,6 +5,7 @@ from __future__ import annotations
 from domain.character.abilities import AbilityType
 from domain.character.character import Character, CharacterClass
 from domain.character.weapon import Weapon
+from domain.combat.concentration import end_invisibility_on_action
 from domain.combat.damage import apply_damage_and_drop
 from domain.combat.state import Combat
 from domain.events.collector import EventCollector
@@ -34,6 +35,7 @@ from domain.rules.dice import DiceRoller, RollMode
 from domain.rules.effects import (
     attack_roll_mode,
     modifiers_for,
+    protected_from_creature_type,
     roll_effect_dice,
     target_attack_roll_mode,
 )
@@ -218,6 +220,10 @@ class AttackResolver:
                 combat, actor.id, target, target_square=target_square
             ),
         )
+        # protection_from_evil: listed creature types attack the warded target
+        # with disadvantage (effect-modifier-layer design §5).
+        if protected_from_creature_type(combat, target.id, actor.creature_type):
+            mode = combine_modes(mode, RollMode.DISADVANTAGE)
         # Guiding bolt's illumination (deviation closure C3c): a target
         # illuminated by someone other than the attacker grants this attack
         # roll advantage, and the grant is consumed — only the next attack
@@ -414,6 +420,8 @@ class AttackResolver:
                 critical=is_critical,
             )
         )
+        # invisibility ends for its target after the attack roll (design §5).
+        end_invisibility_on_action(game, combat, collector, actor)
         if consume_action:
             if reaction:
                 combat.spend_reaction(actor.id)

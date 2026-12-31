@@ -39,7 +39,10 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from domain.character.abilities import AbilityType
-from domain.combat.concentration import break_concentration
+from domain.combat.concentration import (
+    break_concentration,
+    end_invisibility_on_action,
+)
 from domain.combat.conditions import apply_condition
 from domain.combat.damage import apply_damage_and_drop
 from domain.combat.healing import heal_and_wake
@@ -76,11 +79,12 @@ from domain.rules.conditions_sight import fear_source_in_sight
 from domain.rules.defense import effective_ac
 from domain.rules.dice import DiceRoller, RollMode
 from domain.rules.effects import (
-    EFFECT_KINDS,
-    EffectModifiers,
+    INVISIBILITY_KINDS,
     add_effect,
     attack_roll_mode,
+    effect_modifiers_for,
     modifiers_for,
+    protected_from_creature_type,
     remove_effect_holding,
     roll_effect_dice,
     save_roll_mode,
@@ -194,6 +198,9 @@ class SpellCastResolver:
             return ValidationResult.reject(
                 "the spell is not prepared", "invalid_action"
             )
+        choice = self._choice_check(spell, proposal)
+        if choice is not None:
+            return choice
         slots = self._slot_check(actor, spell, proposal)
         if slots is not None:
             return slots
@@ -228,6 +235,30 @@ class SpellCastResolver:
         class_data = self._ruleset.character_class(actor.character_class.value)
         if class_data.caster_type != "full" or not class_data.spellcasting_ability:
             return ValidationResult.reject("the actor is not a caster", "invalid_action")
+        return None
+
+    def _choice_check(
+        self, spell: SpellData, proposal: SpellCastProposal
+    ) -> ValidationResult | None:
+        """Closed per-spell choice validation (design §4), before slot spend."""
+        if spell.choices:
+            if not proposal.choice:
+                return ValidationResult.reject(
+                    f"spell {spell.spell_id!r} requires a choice in "
+                    f"{list(spell.choices)}",
+                    "invalid_action",
+                )
+            if proposal.choice not in spell.choices:
+                return ValidationResult.reject(
+                    f"choice {proposal.choice!r} is not valid for spell "
+                    f"{spell.spell_id!r}",
+                    "invalid_action",
+                )
+            return None
+        if proposal.choice:
+            return ValidationResult.reject(
+                f"spell {spell.spell_id!r} takes no choice", "invalid_action"
+            )
         return None
 
     def _slot_check(
@@ -469,6 +500,8 @@ class SpellCastResolver:
                 target_ids=tuple(str(target_id) for target_id in targets),
             )
         )
+        # An invisible caster's invisibility ends when they cast a spell.
+        end_invisibility_on_action(game, combat, collector, actor)
         # A bonus-action cast spends the bonus pool (9c); everything else
         # spends the main action through the category table.
         if spell.casting_time == "bonus_action":
@@ -534,7 +567,13 @@ class SpellCastResolver:
                 # of the same spell never clears its own fresh buff.
                 for target_id in targets:
                     self._apply_buff(
-                        combat, actor, game.characters[target_id], spell
+                        game,
+                        combat,
+                        collector,
+                        actor,
+                        game.characters[target_id],
+                        spell,
+                        proposal,
                     )
         return result
 
@@ -561,7 +600,7 @@ class SpellCastResolver:
         elif spell.effect == "staged_condition":
             self._staged_condition(game, combat, collector, actor, target, spell)
         elif spell.effect == "buff":
-            self._buff(combat, collector, actor, target, spell)
+            self._buff(game, combat, collector, actor, target, spell, proposal)
         elif spell.effect == "heal":
             self._heal(game, combat, collector, actor, target, spell, proposal)
         elif spell.effect == "utility":
@@ -602,7 +641,14 @@ class SpellCastResolver:
         )
 
     def _buff(
-        self, combat, collector: EventCollector, actor, target, spell: SpellData
+        self,
+        game,
+        combat,
+        collector: EventCollector,
+        actor,
+        target,
+        spell: SpellData,
+        proposal: SpellCastProposal,
     ) -> None:
         """Record the buff marker and store an active effect (R9 9b).
 
@@ -618,7 +664,9 @@ class SpellCastResolver:
                 f"spell {spell.spell_id!r} effect 'buff' needs a target"
             )
         if not spell.concentration:
-            self._apply_buff(combat, actor, target, spell)
+            self._apply_buff(
+                game, combat, collector, actor, target, spell, proposal
+            )
         collector.record(
             SpellEffectApplied(
                 character_id=target.id,
@@ -627,7 +675,16 @@ class SpellCastResolver:
             )
         )
 
-    def _apply_buff(self, combat, actor, target, spell: SpellData) -> None:
+    def _apply_buff(
+        self,
+        game,
+        combat,
+        collector: EventCollector,
+        actor,
+        target,
+        spell: SpellData,
+        proposal: SpellCastProposal,
+    ) -> None:
         """Write one ActiveEffect into the combat store (bless carries none)."""
         if not spell.buff_kind:
             return  # bless keeps its dedicated d4 path (R9 9b)
@@ -638,10 +695,11 @@ class SpellCastResolver:
                 caster_id=actor.id,
                 target_id=target.id,
                 kind=spell.buff_kind,
-                modifiers=EFFECT_KINDS.get(
-                    spell.buff_kind, EffectModifiers()
+                modifiers=effect_modifiers_for(
+                    spell.buff_kind, proposal.choice
                 ),
                 value=spell.buff_value,
+                choice=proposal.choice,
                 rounds_remaining=(
                     None
                     if spell.concentration
@@ -650,6 +708,22 @@ class SpellCastResolver:
                 concentration=spell.concentration,
             ),
         )
+        if spell.buff_kind in INVISIBILITY_KINDS:
+            applied = apply_condition(
+                game,
+                combat,
+                collector,
+                target.id,
+                ActiveCondition(
+                    type=ConditionType.INVISIBLE,
+                    source_id=actor.id,
+                ),
+            )
+            if not applied.valid:
+                raise ValidationError(
+                    f"condition for {spell.spell_id!r} could not be applied: "
+                    f"{applied.reason}"
+                )
 
     def _heal(
         self, game, combat, collector, actor, target, spell: SpellData, proposal
@@ -755,6 +829,8 @@ class SpellCastResolver:
         mode = combine_modes(
             mode, target_attack_roll_mode(modifiers_for(combat, target.id))
         )
+        if protected_from_creature_type(combat, target.id, actor.creature_type):
+            mode = combine_modes(mode, RollMode.DISADVANTAGE)
         adjacent = False
         board = combat.board
         if (

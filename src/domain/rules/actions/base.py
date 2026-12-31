@@ -132,6 +132,9 @@ class SpellCastProposal:
     origin: Square | None = None
     direction: str | None = None
     target_ids: tuple[CharacterId, ...] = ()
+    # Closed per-spell choice value (effect-modifier-layer design §4); empty
+    # when the spell row declares no choices.
+    choice: str = ""
 
     @property
     def action_type(self) -> ActionType:

@@ -19,7 +19,7 @@ from domain.rules.armor import ArmorCategory, ArmorData
 from domain.rules.classes import ClassData
 from domain.rules.conditions import ConditionType
 from domain.rules.dice import DIE_SIZES
-from domain.rules.effects import EFFECT_KINDS
+from domain.rules.effects import CHOICE_KINDS, EFFECT_KINDS
 from domain.rules.errors import RulesetError, UnknownRuleEntry
 from domain.rules.spells import (
     CASTER_TYPES,
@@ -301,9 +301,18 @@ def _statblocks(directory: Path, weapons: dict[str, Weapon]) -> dict[str, Statbl
             raise RulesetError(
                 f"{where} names weapon {weapon_id!r}, which weapons.toml does not define"
             )
+        if "creature_type" in row:
+            creature_type = _optional_string(row, "creature_type", where)
+            if not creature_type.strip():
+                raise RulesetError(
+                    f"{where} creature_type must be a non-empty string"
+                )
+        else:
+            creature_type = "humanoid"
         statblocks[statblock_id] = Statblock(
             statblock_id=statblock_id,
             name=_string(row, "name", where),
+            creature_type=creature_type,
             level=_positive(row, "level", where),
             strength=_positive(row, "strength", where),
             dexterity=_positive(row, "dexterity", where),
@@ -591,6 +600,7 @@ def _spell(row: dict[str, Any], where: str, spell_id: str) -> SpellData:
     duration_rounds = _non_negative(row, "duration_rounds", where, default=0)
     buff_kind = _buff_kind(row, where, spell_id, effect)
     buff_value = _buff_value(row, where, effect, buff_kind)
+    choices = _choices(row, where, effect, buff_kind)
     _buff_duration(where, effect, concentration, duration_rounds)
     (
         initial_condition,
@@ -621,6 +631,7 @@ def _spell(row: dict[str, Any], where: str, spell_id: str) -> SpellData:
         targets_count=_targets_count(row, where, effect, aoe),
         buff_kind=buff_kind,
         buff_value=buff_value,
+        choices=choices,
         initial_condition=initial_condition,
         stage_fail_threshold=stage_fail_threshold,
         stage_success_threshold=stage_success_threshold,
@@ -675,6 +686,46 @@ def _buff_value(
             f"got {value}"
         )
     return value
+
+
+def _choices(
+    row: dict[str, Any], where: str, effect: str, buff_kind: str
+) -> tuple[str, ...]:
+    """Closed per-spell choice values (effect-modifier-layer design §4).
+
+    A choice-bearing buff kind (``CHOICE_KINDS``) requires a non-empty,
+    duplicate-free list of values drawn from its closed set; every other row
+    leaves ``choices`` empty.
+    """
+    raw = row.get("choices", [])
+    if not isinstance(raw, list) or not all(
+        isinstance(choice, str) and choice.strip() for choice in raw
+    ):
+        raise RulesetError(
+            f"{where} choices must be an array of non-empty strings"
+        )
+    if len(set(raw)) != len(raw):
+        raise RulesetError(f"{where} choices must not repeat")
+    choices = tuple(raw)
+    if effect == "buff" and buff_kind in CHOICE_KINDS:
+        if not choices:
+            raise RulesetError(
+                f"{where} buff_kind {buff_kind!r} requires a non-empty choices list"
+            )
+        allowed = set(CHOICE_KINDS[buff_kind])
+        invalid = [choice for choice in choices if choice not in allowed]
+        if invalid:
+            raise RulesetError(
+                f"{where} choices must be drawn from {sorted(allowed)} for "
+                f"buff_kind {buff_kind!r}, got {invalid!r}"
+            )
+        return choices
+    if choices:
+        raise RulesetError(
+            f"{where} choices are only valid on a choice-bearing buff_kind, "
+            f"got effect {effect!r} buff_kind {buff_kind!r}"
+        )
+    return ()
 
 
 def _buff_duration(

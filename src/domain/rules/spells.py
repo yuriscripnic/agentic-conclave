@@ -103,6 +103,9 @@ class SpellData:
     # points for ac, 0 for haste — its riders are fixed).
     buff_kind: str = ""
     buff_value: int = 0
+    # Closed per-spell choice values (effect-modifier-layer design §4): empty
+    # for rows without a choice; a choice-bearing buff_kind requires them.
+    choices: tuple[str, ...] = ()
     # Staged-save condition progression (petrified-condition spec §6):
     # ``initial_condition`` is the intermediate condition, the two thresholds
     # bound the repeated end-of-turn saves that end or commit it.
@@ -156,6 +159,17 @@ class SpellData:
             raise ValidationError(
                 f"spell {self.spell_id!r} buff_value must be non-negative, "
                 f"got {self.buff_value}"
+            )
+        if any(
+            not isinstance(choice, str) or not choice.strip()
+            for choice in self.choices
+        ):
+            raise ValidationError(
+                f"spell {self.spell_id!r} choices must be non-empty strings"
+            )
+        if len(set(self.choices)) != len(self.choices):
+            raise ValidationError(
+                f"spell {self.spell_id!r} choices must not repeat"
             )
         if self.status not in {"active", "deferred"}:
             raise ValidationError(

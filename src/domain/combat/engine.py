@@ -6,6 +6,7 @@ from collections.abc import Sequence
 
 from domain.character.character import Character
 from domain.combat.conditions import apply_condition
+from domain.combat.concentration import remove_effect_conditions
 from domain.combat.death import confirm_death
 from domain.combat.healing import heal_and_wake
 from domain.combat.state import (
@@ -527,7 +528,8 @@ class CombatEngine:
                             reason="removed",
                         )
                     )
-        tick_duration_effects(combat, actor_id)
+        expired = tick_duration_effects(combat, actor_id)
+        remove_effect_conditions(game, collector, expired)
 
     def _roll_staged_save(
         self,

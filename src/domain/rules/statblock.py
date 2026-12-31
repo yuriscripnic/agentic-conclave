@@ -26,6 +26,9 @@ class Statblock:
     # XP the statblock is worth when defeated (SRD 5.2; R8 Task 3). Zero is
     # a legal value: a data file may declare a worthless or unknown creature.
     xp: int = 0
+    # SRD 5.2 creature type (effect-modifier-layer Task 2); drives
+    # protection_from_evil_and_good. Defaults to humanoid.
+    creature_type: str = "humanoid"
 
     def __post_init__(self) -> None:
         if not self.statblock_id.strip():
@@ -58,4 +61,8 @@ class Statblock:
         if self.xp < 0:
             raise ValidationError(
                 f"statblock xp must be non-negative, got {self.xp}"
+            )
+        if not self.creature_type.strip():
+            raise ValidationError(
+                "statblock creature_type must be a non-empty string"
             )

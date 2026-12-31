@@ -15,6 +15,7 @@ speed_ft = 30
 max_hp = 7
 weapon_id = "scimitar"
 xp = 50
+creature_type = "humanoid"
 
 [[statblock]]
 statblock_id = "goblin_skulker"
@@ -31,6 +32,7 @@ speed_ft = 30
 max_hp = 7
 weapon_id = "scimitar"
 xp = 50
+creature_type = "humanoid"
 
 [[statblock]]
 statblock_id = "orc_brute"
@@ -47,3 +49,4 @@ speed_ft = 30
 max_hp = 15
 weapon_id = "greataxe"
 xp = 100
+creature_type = "humanoid"

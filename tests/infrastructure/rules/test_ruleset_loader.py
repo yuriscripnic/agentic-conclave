@@ -700,3 +700,147 @@ def test_staged_fields_rejected_on_other_effects(tmp_path: Path) -> None:
                     directory, {"spells.toml": _spell_row(fields)}
                 )
             )
+
+
+# --- effect-modifier layer Task 2: choices and creature_type --------------------
+
+
+def test_choice_spells_require_non_empty_closed_choices(tmp_path: Path) -> None:
+    base: dict[str, object] = {
+        "spell_id": '"test_choice"',
+        "name": '"Test Choice"',
+        "level": 1,
+        "classes": '["fighter"]',
+        "casting_time": '"action"',
+        "range_ft": 5,
+        "aoe": '""',
+        "concentration": "true",
+        "ritual": "false",
+        "effect": '"buff"',
+        "damage_die_count": 0,
+        "damage_die_size": 0,
+        "damage_type": '""',
+        "scaling": '"none"',
+        "save_ability": '""',
+        "save_success": '""',
+        "condition": '""',
+        "duration_rounds": 600,
+        "buff_kind": '"protection_from_energy"',
+        "buff_value": 0,
+        "choices": '["acid", "fire"]',
+        "status": '"active"',
+    }
+    ok_dir = tmp_path / "ok"
+    ok_dir.mkdir()
+    ruleset = load_ruleset(
+        _minimal_ruleset(ok_dir, {"spells.toml": _spell_row(base)})
+    )
+    spell = ruleset.spell("test_choice")
+    assert spell.choices == ("acid", "fire")
+
+    cases = {
+        "missing": {k: v for k, v in base.items() if k != "choices"},
+        "empty": {**base, "choices": "[]"},
+        "unknown": {**base, "choices": '["radiant"]'},
+        "duplicate": {**base, "choices": '["acid", "acid"]'},
+        "non-choice-kind": {
+            **base,
+            "buff_kind": '"mage_armor"',
+            "choices": '["fire"]',
+        },
+        "non-buff": {
+            **base,
+            "effect": '"utility"',
+            "damage_die_count": 0,
+            "damage_die_size": 0,
+            "damage_type": '""',
+            "save_ability": '""',
+            "save_success": '""',
+            "condition": '""',
+            "choices": '["fire"]',
+        },
+    }
+    for name, fields in cases.items():
+        directory = tmp_path / name
+        directory.mkdir()
+        with pytest.raises(RulesetError, match="choice"):
+            load_ruleset(
+                _minimal_ruleset(directory, {"spells.toml": _spell_row(fields)})
+            )
+
+
+def test_shipped_defensive_buff_rows_are_active() -> None:
+    ruleset = load_ruleset(SHIPPED)
+    expected = {
+        "mage_armor": (1, 4800, False, "mage_armor", ()),
+        "blur": (2, 10, True, "blur", ()),
+        "foresight": (9, 4800, False, "foresight", ()),
+        "mind_blank": (8, 14400, False, "mind_blank", ()),
+        "protection_from_poison": (2, 600, False, "protection_from_poison", ()),
+        "protection_from_energy": (
+            3,
+            600,
+            True,
+            "protection_from_energy",
+            ("acid", "cold", "fire", "lightning", "thunder"),
+        ),
+        "stoneskin": (4, 600, True, "stoneskin", ()),
+        "enhance_ability": (
+            2,
+            600,
+            True,
+            "enhance_ability",
+            ("str", "dex", "con", "int", "wis", "cha"),
+        ),
+        "freedom_of_movement": (4, 600, False, "freedom_of_movement", ()),
+        "invisibility": (2, 600, True, "invisibility", ()),
+        "greater_invisibility": (4, 10, True, "greater_invisibility", ()),
+        "protection_from_evil_and_good": (
+            1,
+            100,
+            True,
+            "protection_from_evil",
+            (),
+        ),
+    }
+    for spell_id, (level, duration, concentration, kind, choices) in expected.items():
+        spell = ruleset.spell(spell_id)
+        assert not spell.is_deferred, spell_id
+        assert spell.effect == "buff"
+        assert spell.level == level
+        assert spell.duration_rounds == duration
+        assert spell.concentration is concentration
+        assert spell.buff_kind == kind
+        assert spell.choices == choices
+
+
+def test_statblock_creature_type_parses_and_defaults_to_humanoid(tmp_path: Path) -> None:
+    ruleset = load_ruleset(SHIPPED)
+    assert ruleset.statblock("goblin_scout").creature_type == "humanoid"
+    assert ruleset.statblock("orc_brute").creature_type == "humanoid"
+
+    def block(creature_type: str = "") -> str:
+        extra = f'creature_type = "{creature_type}"\n' if creature_type else ""
+        return (
+            '[[statblock]]\nstatblock_id = "dummy"\nname = "Dummy"\nlevel = 1\n'
+            "strength = 10\ndexterity = 10\nconstitution = 10\nintelligence = 10\n"
+            "wisdom = 10\ncharisma = 10\narmor_class = 10\nspeed_ft = 30\n"
+            f'max_hp = 4\n{extra}weapon_id = "club"\n'
+        )
+
+    default_dir = tmp_path / "default"
+    default_dir.mkdir()
+    assert load_ruleset(
+        _minimal_ruleset(default_dir, {"statblocks.toml": block()})
+    ).statblock("dummy").creature_type == "humanoid"
+
+    fiend_dir = tmp_path / "fiend"
+    fiend_dir.mkdir()
+    assert load_ruleset(
+        _minimal_ruleset(fiend_dir, {"statblocks.toml": block("fiend")})
+    ).statblock("dummy").creature_type == "fiend"
+
+    bad_dir = tmp_path / "bad"
+    bad_dir.mkdir()
+    with pytest.raises(RulesetError, match="creature_type"):
+        load_ruleset(_minimal_ruleset(bad_dir, {"statblocks.toml": block(" ")}))

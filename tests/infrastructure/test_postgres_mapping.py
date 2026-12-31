@@ -623,3 +623,21 @@ def test_legacy_documents_load_without_armor_fields() -> None:
             item.armor_category is None
             for item in character.inventory.items.values()
         )
+
+
+def test_character_creature_type_roundtrips_and_legacy_defaults_to_humanoid() -> None:
+    game = _full_game()
+    fiend_id = game.enemy_ids[0]
+    game.get_character(fiend_id).creature_type = "fiend"
+    clone = game_from_row(game_to_row(game))
+    assert clone.get_character(fiend_id).creature_type == "fiend"
+    assert clone.get_character(game.party_ids[0]).creature_type == "humanoid"
+
+    row = game_to_row(game)
+    for character_document in row["state"]["characters"]:
+        character_document.pop("creature_type", None)
+    legacy = game_from_row(row)
+    assert all(
+        character.creature_type == "humanoid"
+        for character in legacy.characters.values()
+    )

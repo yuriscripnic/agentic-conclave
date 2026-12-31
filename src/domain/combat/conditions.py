@@ -23,6 +23,7 @@ from domain.rules.conditions import (
     ConditionType,
     effects_for,
 )
+from domain.rules.effects import modifiers_for, protected_from_creature_type
 from domain.world.game import Game
 
 
@@ -48,6 +49,20 @@ def apply_condition(
     # row, no ConditionApplied event.
     if condition.type in effects_for(target).condition_immunities:
         return ValidationResult.ok()
+    # Active-effect condition immunities (mind_blank's charmed,
+    # freedom_of_movement's paralyzed/restrained) and protection_from_evil's
+    # creature-type-gated charm/frighten immunity.
+    if condition.type in modifiers_for(combat, target_id).condition_immunities:
+        return ValidationResult.ok()
+    if (
+        condition.type in {ConditionType.CHARMED, ConditionType.FRIGHTENED}
+        and condition.source_id is not None
+    ):
+        source = game.characters.get(condition.source_id)
+        if source is not None and protected_from_creature_type(
+            combat, target_id, source.creature_type
+        ):
+            return ValidationResult.ok()
     # Exhaustion carries its SRD 5.2 track level (1-6); anything else is not
     # a well-formed exhaustion application.
     if condition.type is ConditionType.EXHAUSTED:

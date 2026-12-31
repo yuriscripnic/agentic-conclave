@@ -171,6 +171,7 @@ def _character_document(character: Character) -> dict[str, object]:
             None if character.equipped_shield is None
             else _item_document(character.equipped_shield)
         ),
+        "creature_type": character.creature_type,
     }
 
 
@@ -552,6 +553,11 @@ def _character_from(document: Mapping[str, object]) -> Character:
                 _require_dict(shield_value, "character.equipped_shield"),
                 "character.equipped_shield",
             )
+        ),
+        creature_type=(
+            _as_str(document["creature_type"], "character.creature_type")
+            if "creature_type" in document
+            else "humanoid"
         ),
     )
     if dead_value:

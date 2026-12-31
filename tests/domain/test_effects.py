@@ -15,15 +15,17 @@ from domain.combat.state import ActiveEffect, Combat, DeathSaveTracker
 from domain.common.ids import CampaignId, CharacterId, GameId
 from domain.events.collector import EventCollector
 from domain.rules.actions import ActionEconomy, AttackProposal, SpellCastProposal
-from domain.rules.conditions import ConditionType
+from domain.rules.conditions import ActiveCondition, ConditionType
 from domain.rules.defense import effective_ac
 from domain.rules.dice import DiceRoller
 from domain.rules.effects import (
+    CHOICE_KINDS,
     EFFECT_KINDS,
     EffectModifiers,
     active_effects,
     add_effect,
     combine_modifiers,
+    effect_modifiers_for,
     modifiers_for,
     remove_effect,
     remove_effects_of_caster,
@@ -772,3 +774,88 @@ def test_death_save_rolls_with_advantage_when_the_modifier_is_active(ruleset) ->
     resolved = _payloads(collector, "death_save_resolved")[-1]
     assert resolved["roll"] == 15
     assert resolved["success"] is True
+
+
+# -- effect-modifier layer Task 2: defensive effect kinds ------------------------
+
+
+def test_effect_kinds_and_choice_kinds_cover_defensive_rows() -> None:
+    assert EFFECT_KINDS["mage_armor"].ac_base == 13
+    assert EFFECT_KINDS["blur"].attacks_against_disadvantage is True
+    assert EFFECT_KINDS["foresight"].attack_roll_advantage is True
+    assert EFFECT_KINDS["foresight"].check_advantage is True
+    assert EFFECT_KINDS["foresight"].save_advantage is True
+    assert EFFECT_KINDS["foresight"].attacks_against_disadvantage is True
+    assert EFFECT_KINDS["mind_blank"].damage_immunities == frozenset({"psychic"})
+    assert EFFECT_KINDS["mind_blank"].condition_immunities == frozenset(
+        {ConditionType.CHARMED}
+    )
+    poison = EFFECT_KINDS["protection_from_poison"]
+    assert poison.save_advantage_vs_conditions == frozenset({"poisoned"})
+    assert poison.save_advantage_vs_damage_types == frozenset({"poison"})
+    assert poison.damage_resistances == frozenset({"poison"})
+    assert EFFECT_KINDS["stoneskin"].damage_resistances == frozenset(
+        {"bludgeoning", "piercing", "slashing"}
+    )
+    freedom = EFFECT_KINDS["freedom_of_movement"]
+    assert freedom.condition_immunities == frozenset(
+        {ConditionType.PARALYZED, ConditionType.RESTRAINED}
+    )
+    assert freedom.ignores_difficult_terrain is True
+    assert "invisibility" in EFFECT_KINDS
+    assert "greater_invisibility" in EFFECT_KINDS
+    assert "protection_from_evil" in EFFECT_KINDS
+
+    assert set(CHOICE_KINDS["protection_from_energy"]) == {
+        "acid",
+        "cold",
+        "fire",
+        "lightning",
+        "thunder",
+    }
+    assert effect_modifiers_for(
+        "protection_from_energy", "fire"
+    ).damage_resistances == frozenset({"fire"})
+    assert set(CHOICE_KINDS["enhance_ability"]) == {
+        "str",
+        "dex",
+        "con",
+        "int",
+        "wis",
+        "cha",
+    }
+    assert effect_modifiers_for(
+        "enhance_ability", "wis"
+    ).check_advantage_abilities == frozenset({AbilityType.WISDOM})
+
+
+def test_invisibility_condition_is_removed_when_the_effect_expires(ruleset) -> None:
+    hero = _character("Hero")
+    goblin = _character(
+        "Goblin",
+        character_class=None,
+        character_type=CharacterType.MONSTER,
+    )
+    game, engine, combat, collector = _scene(ruleset, 1, hero, goblin)
+    assert engine.apply_condition(
+        game,
+        combat,
+        collector,
+        hero.id,
+        ActiveCondition(ConditionType.INVISIBLE),
+    ).valid
+    add_effect(
+        combat,
+        ActiveEffect(
+            spell_id="invisibility",
+            caster_id=hero.id,
+            target_id=hero.id,
+            kind="invisibility",
+            rounds_remaining=1,
+        ),
+    )
+
+    engine.advance_turn(game, combat, collector)  # hero's turn ends: expires
+
+    assert active_effects(combat, hero.id) == []
+    assert not hero.has_condition(ConditionType.INVISIBLE)

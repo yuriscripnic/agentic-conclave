@@ -255,6 +255,7 @@ class GameService:
             hit_points=HitPoints(current=command.max_hp, maximum=command.max_hp),
             equipped_weapon=weapon,
             xp_value=command.xp_value,
+            creature_type=command.creature_type,
             # SRD: a character starts with one hit die per level (R8 ruling;
             # the domain default stays 0 for legacy/persistence documents).
             hit_dice_total=command.level,
@@ -559,6 +560,7 @@ class GameService:
                 origin=origin,
                 direction=command.direction,
                 target_ids=tuple(command.target_ids),
+                choice=command.choice,
             )
         if command.action_type not in self._GENERIC_ACTION_TYPES:
             raise InvalidActionError(f"unsupported action type: {command.action_type}")

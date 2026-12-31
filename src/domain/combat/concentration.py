@@ -25,9 +25,12 @@ from domain.events.events import (
     SavingThrowResolved,
 )
 from domain.rules.checks import CheckResolver
+from domain.rules.conditions import ConditionType
 from domain.rules.dice import DiceRoller, RollMode
 from domain.rules.effects import (
+    INVISIBILITY_KINDS,
     modifiers_for,
+    remove_effect,
     remove_effect_holding,
     remove_effects_of_caster,
     roll_effect_dice,
@@ -37,18 +40,82 @@ from domain.rules.spells import bless_d4_bonus
 from domain.world.game import Game
 
 if TYPE_CHECKING:
-    from domain.combat.state import Combat
-    from domain.world.game import Game
+    from domain.combat.state import ActiveEffect, Combat
 
-#: The closed reason set (R9 spec §6).
-BREAK_REASONS: frozenset[str] = frozenset({"damage", "new_spell", "incapacitated"})
+#: The closed reason set (R9 spec §6; effect-modifier-layer Task 2 adds
+#: ``spell_ended`` for invisibility ending on the target's action).
+BREAK_REASONS: frozenset[str] = frozenset(
+    {"damage", "new_spell", "incapacitated", "spell_ended"}
+)
 
 
-def _clear_effects_of(caster_id, spell_id, combat: Combat | None) -> None:
+def remove_effect_conditions(
+    game: Game | None,
+    collector: EventCollector | None,
+    effects: list[ActiveEffect],
+) -> None:
+    """Strip the INVISIBLE condition granted by removed invisibility effects."""
+    if game is None or collector is None:
+        return
+    for effect in effects:
+        if effect.kind not in INVISIBILITY_KINDS:
+            continue
+        target = game.characters.get(effect.target_id)
+        if target is None or not target.has_condition(ConditionType.INVISIBLE):
+            continue
+        target.remove_condition(ConditionType.INVISIBLE)
+        collector.record(
+            ConditionRemoved(
+                character_id=target.id,
+                condition_type=ConditionType.INVISIBLE.value,
+                reason="removed",
+            )
+        )
+
+
+def end_invisibility_on_action(
+    game: Game,
+    combat: Combat,
+    collector: EventCollector,
+    target: Character,
+) -> bool:
+    """End the target's ``invisibility`` effect and its INVISIBLE condition.
+
+    ``greater_invisibility`` is a different kind and does not end on the
+    target attacking or casting (design §5).
+    """
+    current = combat.effects.get(target.id, ())
+    effect = next(
+        (item for item in current if item.kind == "invisibility"), None
+    )
+    if effect is None:
+        return False
+    caster = game.characters.get(effect.caster_id)
+    if (
+        effect.concentration
+        and caster is not None
+        and caster.concentrating_on == effect.spell_id
+    ):
+        break_concentration(caster, collector, "spell_ended", combat, game)
+        return True
+    removed = remove_effect(combat, target.id, "invisibility")
+    if removed is not None:
+        remove_effect_conditions(game, collector, [removed])
+    return True
+
+
+def _clear_effects_of(
+    caster_id,
+    spell_id,
+    combat: Combat | None,
+    collector: EventCollector | None = None,
+    game: Game | None = None,
+) -> None:
     """Drop effects the broken concentration held on every target."""
     if combat is None:
         return
-    remove_effects_of_caster(combat, caster_id, spell_id)
+    removed = remove_effects_of_caster(combat, caster_id, spell_id)
+    remove_effect_conditions(game, collector, removed)
 
 
 def _clear_staged_conditions_of(
@@ -105,7 +172,7 @@ def break_concentration(
     if spell_id is None:
         return None
     caster.end_concentration()
-    _clear_effects_of(caster.id, spell_id, combat)
+    _clear_effects_of(caster.id, spell_id, combat, collector, game)
     collector.record(ConcentrationBroken(character_id=caster.id, spell_id=spell_id, reason=reason))
     _clear_staged_conditions_of(caster.id, collector, combat, game)
     return spell_id
