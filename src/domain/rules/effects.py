@@ -15,7 +15,9 @@ from typing import TYPE_CHECKING
 from domain.character.abilities import AbilityType
 from domain.common.errors import ValidationError
 from domain.rules.conditions import ConditionType
+from domain.rules.damage import DAMAGE_TYPES
 from domain.rules.dice import DiceRoller, RollMode
+from domain.space.geometry import distance_ft
 
 if TYPE_CHECKING:
     from domain.combat.state import ActiveEffect, Combat
@@ -40,6 +42,7 @@ class EffectModifiers:
     save_advantage: bool = False
     save_advantage_abilities: frozenset[AbilityType] = frozenset()
     save_disadvantage_abilities: frozenset[AbilityType] = frozenset()
+    save_bonus: int = 0
     save_penalty_die: tuple[int, int] = (0, 0)
     attack_roll_penalty_die: tuple[int, int] = (0, 0)
     check_bonus_die: tuple[int, int] = (0, 0)
@@ -101,6 +104,7 @@ def combine_modifiers(rows: Iterable[EffectModifiers]) -> EffectModifiers:
         save_advantage=any_of("save_advantage"),
         save_advantage_abilities=union("save_advantage_abilities"),
         save_disadvantage_abilities=union("save_disadvantage_abilities"),
+        save_bonus=sum(item.save_bonus for item in items),
         save_penalty_die=_combine_dice(item.save_penalty_die for item in items),
         attack_roll_penalty_die=_combine_dice(
             item.attack_roll_penalty_die for item in items
@@ -158,6 +162,26 @@ EFFECT_KINDS: dict[str, EffectModifiers] = {
     "invisibility": EffectModifiers(),
     "greater_invisibility": EffectModifiers(),
     "protection_from_evil": EffectModifiers(),
+    # Effect-modifier layer Task 3: roll-modifier spells.
+    "guidance": EffectModifiers(check_bonus_die=(1, 4)),
+    "resistance": EffectModifiers(save_bonus_die=(1, 4)),
+    "bane": EffectModifiers(
+        save_penalty_die=(1, 4),
+        attack_roll_penalty_die=(1, 4),
+    ),
+    "ray_of_enfeeblement": EffectModifiers(strength_attack_disadvantage=True),
+    "enlarge_reduce": EffectModifiers(),  # choice-selected via CHOICE_KINDS
+    "magic_weapon": EffectModifiers(attack_bonus=1, damage_bonus=1),
+    "warding_bond": EffectModifiers(
+        ac_bonus=1,
+        save_bonus=1,
+        damage_resistances=DAMAGE_TYPES,
+    ),
+    "beacon_of_hope": EffectModifiers(
+        save_advantage_abilities=frozenset({AbilityType.WISDOM}),
+        death_save_advantage=True,
+        healing_maximized=True,
+    ),
 }
 
 #: Effect kinds whose modifier row is selected by the cast's closed choice
@@ -180,6 +204,31 @@ CHOICE_KINDS: dict[str, dict[str, EffectModifiers]] = {
             ("cha", AbilityType.CHARISMA),
         )
     },
+    "enlarge_reduce": {
+        "enlarge": EffectModifiers(
+            check_advantage_abilities=frozenset({AbilityType.STRENGTH}),
+            save_advantage_abilities=frozenset({AbilityType.STRENGTH}),
+            damage_dice_bonus=(1, 4),
+        ),
+        "reduce": EffectModifiers(
+            check_disadvantage_abilities=frozenset({AbilityType.STRENGTH}),
+            save_disadvantage_abilities=frozenset({AbilityType.STRENGTH}),
+            damage_dice_bonus=(-1, 4),
+        ),
+    },
+}
+
+#: Proximity effects (design §5): kind -> range in feet from the caster.
+#: ``modifiers_for`` filters them at consult time using ``combat.positions``
+#: when a board is present; ``warding_bond`` is also checked at damage time.
+WARDING_BOND_RANGE_FT = 60
+BEACON_OF_HOPE_RANGE_FT = 30
+AURA_KINDS: dict[str, int] = {
+    "beacon_of_hope": BEACON_OF_HOPE_RANGE_FT,
+}
+RANGE_CHECKED_KINDS: dict[str, int] = {
+    "warding_bond": WARDING_BOND_RANGE_FT,
+    **AURA_KINDS,
 }
 
 #: Effect kinds that grant the INVISIBLE condition (stripped with the effect).
@@ -230,11 +279,78 @@ def active_effects(combat: Combat, character_id: CharacterId) -> list[ActiveEffe
     return list(combat.effects.get(character_id, ()))
 
 
+def effect_within_range(combat: Combat, effect: ActiveEffect) -> bool:
+    """True when a proximity effect's target is within its range of the caster.
+
+    Without a board (no positions) range cannot be measured, so the effect
+    stays active — the same deterministic fallback the geometry checks use.
+    """
+    limit = RANGE_CHECKED_KINDS.get(effect.kind)
+    if limit is None:
+        return True
+    if combat.board is None:
+        return True
+    caster_square = combat.positions.get(effect.caster_id)
+    target_square = combat.positions.get(effect.target_id)
+    if caster_square is None or target_square is None:
+        return True
+    return distance_ft(caster_square, target_square) <= limit
+
+
 def modifiers_for(combat: Combat, character_id: CharacterId) -> EffectModifiers:
     """Combined modifiers of every active effect on ``character_id``."""
     return combine_modifiers(
-        effect.modifiers for effect in combat.effects.get(character_id, ())
+        effect.modifiers
+        for effect in combat.effects.get(character_id, ())
+        if effect_within_range(combat, effect)
     )
+
+
+def effects_of_kind(
+    combat: Combat, character_id: CharacterId, kind: str
+) -> list[ActiveEffect]:
+    """Every active effect of ``kind`` on ``character_id``."""
+    return [
+        effect
+        for effect in combat.effects.get(character_id, ())
+        if effect.kind == kind
+    ]
+
+
+def remove_effect_entry(
+    combat: Combat, character_id: CharacterId, effect: ActiveEffect
+) -> bool:
+    """Remove one exact stored effect object from ``character_id``."""
+    current = combat.effects.get(character_id)
+    if not current:
+        return False
+    for index, existing in enumerate(current):
+        if existing is effect:
+            current.pop(index)
+            if not current:
+                del combat.effects[character_id]
+            return True
+    return False
+
+
+def remove_effects_of_caster_kind(
+    combat: Combat, caster_id: CharacterId, kind: str
+) -> list[ActiveEffect]:
+    """Drop every effect of ``kind`` cast by ``caster_id`` on any target."""
+    removed: list[ActiveEffect] = []
+    for target_id in list(combat.effects):
+        current = combat.effects[target_id]
+        kept = []
+        for effect in current:
+            if effect.caster_id == caster_id and effect.kind == kind:
+                removed.append(effect)
+            else:
+                kept.append(effect)
+        if kept:
+            combat.effects[target_id] = kept
+        else:
+            del combat.effects[target_id]
+    return removed
 
 
 def add_effect(combat: Combat, effect: ActiveEffect) -> None:
@@ -378,6 +494,16 @@ def target_attack_roll_mode(modifiers: EffectModifiers) -> RollMode:
         if modifiers.attacks_against_disadvantage
         else RollMode.NORMAL
     )
+
+
+def check_roll_mode(modifiers: EffectModifiers, ability: AbilityType) -> RollMode:
+    """The ability-check roll mode from effect modifiers for one ability."""
+    advantage = (
+        modifiers.check_advantage
+        or ability in modifiers.check_advantage_abilities
+    )
+    disadvantage = ability in modifiers.check_disadvantage_abilities
+    return _mode(advantage, disadvantage)
 
 
 def save_roll_mode(

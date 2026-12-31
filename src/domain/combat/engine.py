@@ -73,6 +73,7 @@ from domain.rules.conditions import (
 from domain.rules.dice import DiceRoller, RollMode
 from domain.rules.effects import (
     modifiers_for,
+    remove_effect_entry,
     speed_bonus,
     speed_doubled,
     tick_duration_effects,
@@ -481,6 +482,7 @@ class CombatEngine:
         """
         self._roll_staged_save(game, combat, collector, actor_id)
         actor = game.characters[actor_id]
+        self._roll_effect_saves(game, combat, collector, actor_id)
         for condition in list(actor.conditions):
             has_save = condition.save_ability is not None and condition.save_dc is not None
             if has_save:
@@ -530,6 +532,50 @@ class CombatEngine:
                     )
         expired = tick_duration_effects(combat, actor_id)
         remove_effect_conditions(game, collector, expired)
+
+    def _roll_effect_saves(
+        self,
+        game: Game,
+        combat: Combat,
+        collector: EventCollector,
+        actor_id: CharacterId,
+    ) -> None:
+        """End-of-turn repeat saves for active effects (design §3).
+
+        An effect carrying ``save_ability``/``save_dc`` (ray_of_enfeeblement)
+        rolls a fresh ability check at the target's turn end; a success
+        removes that effect. Fresh-roll semantics mirror the condition
+        recovery loop (no carry-over roll-mode modifiers).
+        """
+        actor = game.characters[actor_id]
+        for effect in list(combat.effects.get(actor_id, ())):
+            if effect.save_ability is None or effect.save_dc <= 0:
+                continue
+            collector.record(
+                RecoverySaveRequested(
+                    character_id=actor_id,
+                    condition_type=effect.kind,
+                    ability=effect.save_ability.value,
+                    dc=effect.save_dc,
+                )
+            )
+            modifier = actor.ability_scores.modifier(effect.save_ability)
+            check = self._checks.ability_check(modifier, dc=effect.save_dc)
+            collector.record(
+                RecoverySaveResolved(
+                    character_id=actor_id,
+                    condition_type=effect.kind,
+                    roll=check.roll,
+                    modifier=check.modifier,
+                    total=check.total,
+                    dc=effect.save_dc,
+                    success=check.success,
+                )
+            )
+            if check.success:
+                removed = remove_effect_entry(combat, actor_id, effect)
+                if removed:
+                    remove_effect_conditions(game, collector, [effect])
 
     def _roll_staged_save(
         self,

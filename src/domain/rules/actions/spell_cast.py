@@ -79,6 +79,7 @@ from domain.rules.conditions_sight import fear_source_in_sight
 from domain.rules.defense import effective_ac
 from domain.rules.dice import DiceRoller, RollMode
 from domain.rules.effects import (
+    AURA_KINDS,
     INVISIBILITY_KINDS,
     add_effect,
     attack_roll_mode,
@@ -97,6 +98,7 @@ from domain.rules.spells import (
     MIN_SLOT_LEVEL,
     SpellData,
     bless_d4_bonus,
+    magic_weapon_bonus,
     slot_totals,
     spell_attack_bonus,
     spell_damage_dice,
@@ -148,6 +150,7 @@ _TARGETED_EFFECTS: frozenset[str] = frozenset(
         "save_condition",
         "heal",
         "buff",
+        "save_buff",
         "staged_condition",
     }
 )
@@ -518,11 +521,15 @@ class SpellCastResolver:
                 )
             )
 
-        if spell.concentration and spell.effect == "staged_condition":
-            # A staged tracker is stored during effect dispatch; break any
-            # concentration held before that so the new_spell cleanup frees
-            # the OLD cast's staged target, never this cast's fresh tracker
-            # (the same ordering concern the concentration buffs handle).
+        if spell.concentration and spell.effect in {
+            "staged_condition",
+            "save_buff",
+        }:
+            # A staged tracker or save_buff effect is stored during effect
+            # dispatch; break any concentration held before that so the
+            # new_spell cleanup frees the OLD cast's target effects, never
+            # this cast's fresh ones (the same ordering concern the
+            # concentration buffs handle).
             break_concentration(actor, collector, "new_spell", combat, game)
         if spell.targets_count > 1:
             # Multi-target cast: the effect resolves per named target in
@@ -551,8 +558,13 @@ class SpellCastResolver:
                 game, combat, collector, actor, target, spell, proposal, squares
             )
         if spell.concentration:
+            buff_target_ids = (
+                self._buff_target_ids(game, combat, actor, spell, targets)
+                if spell.effect == "buff"
+                else []
+            )
             targets_for_concentration = (
-                tuple(targets) if spell.effect == "buff" else ()
+                tuple(buff_target_ids) if spell.effect == "buff" else ()
             )
             self._start_concentration(
                 game,
@@ -565,7 +577,8 @@ class SpellCastResolver:
             if spell.effect == "buff":
                 # Stored after the old concentration is broken so a recast
                 # of the same spell never clears its own fresh buff.
-                for target_id in targets:
+                named = set(targets)
+                for target_id in buff_target_ids:
                     self._apply_buff(
                         game,
                         combat,
@@ -575,6 +588,14 @@ class SpellCastResolver:
                         spell,
                         proposal,
                     )
+                    if target_id not in named:
+                        collector.record(
+                            SpellEffectApplied(
+                                character_id=target_id,
+                                spell_id=spell.spell_id,
+                                kind="buff",
+                            )
+                        )
         return result
 
     def _dispatch_effect(
@@ -601,6 +622,8 @@ class SpellCastResolver:
             self._staged_condition(game, combat, collector, actor, target, spell)
         elif spell.effect == "buff":
             self._buff(game, combat, collector, actor, target, spell, proposal)
+        elif spell.effect == "save_buff":
+            self._save_buff(game, combat, collector, actor, target, spell, proposal)
         elif spell.effect == "heal":
             self._heal(game, combat, collector, actor, target, spell, proposal)
         elif spell.effect == "utility":
@@ -688,6 +711,12 @@ class SpellCastResolver:
         """Write one ActiveEffect into the combat store (bless carries none)."""
         if not spell.buff_kind:
             return  # bless keeps its dedicated d4 path (R9 9b)
+        modifiers = effect_modifiers_for(spell.buff_kind, proposal.choice)
+        if spell.buff_kind == "magic_weapon":
+            bonus = magic_weapon_bonus(proposal.slot_level)
+            modifiers = replace(
+                modifiers, attack_bonus=bonus, damage_bonus=bonus
+            )
         add_effect(
             combat,
             ActiveEffect(
@@ -695,9 +724,7 @@ class SpellCastResolver:
                 caster_id=actor.id,
                 target_id=target.id,
                 kind=spell.buff_kind,
-                modifiers=effect_modifiers_for(
-                    spell.buff_kind, proposal.choice
-                ),
+                modifiers=modifiers,
                 value=spell.buff_value,
                 choice=proposal.choice,
                 rounds_remaining=(
@@ -724,6 +751,79 @@ class SpellCastResolver:
                     f"condition for {spell.spell_id!r} could not be applied: "
                     f"{applied.reason}"
                 )
+
+    def _buff_target_ids(
+        self, game, combat, actor, spell: SpellData, targets
+    ) -> list[CharacterId]:
+        """Targets that receive the buff's ActiveEffect.
+
+        Ordinary buffs land on the named target(s); proximity auras
+        (beacon_of_hope) are stored on every living ally and range-filtered
+        at consult time by ``modifiers_for`` (design §5).
+        """
+        if spell.buff_kind not in AURA_KINDS:
+            return list(targets)
+        return [
+            character_id
+            for character_id in (*game.party_ids, *game.enemy_ids)
+            if game.side_of(character_id) == game.side_of(actor.id)
+            and not game.characters[character_id].is_dead()
+        ]
+
+    def _save_buff(
+        self,
+        game,
+        combat,
+        collector,
+        actor,
+        target,
+        spell: SpellData,
+        proposal,
+    ) -> None:
+        """Save-or-suffer a debuff effect (design §4: bane, ray of enfeeblement).
+
+        A successful save applies nothing; a failure stores the spell's
+        ``buff_kind`` ``ActiveEffect`` on the target (concentration and
+        duration as the row says). A ``repeat_save`` row stores the spell's
+        save ability and DC on the effect so the engine's end-of-turn
+        machinery rolls the repeat save.
+        """
+        check = self._target_save(game, combat, collector, actor, target, spell)
+        if check.success:
+            return
+        modifiers = effect_modifiers_for(spell.buff_kind, proposal.choice)
+        dc = self._dc(actor)
+        add_effect(
+            combat,
+            ActiveEffect(
+                spell_id=spell.spell_id,
+                caster_id=actor.id,
+                target_id=target.id,
+                kind=spell.buff_kind,
+                modifiers=modifiers,
+                value=spell.buff_value,
+                choice=proposal.choice,
+                rounds_remaining=(
+                    None
+                    if spell.concentration
+                    else (spell.duration_rounds or None)
+                ),
+                save_ability=(
+                    _SAVE_ABILITY[spell.save_ability]
+                    if spell.repeat_save
+                    else None
+                ),
+                save_dc=dc if spell.repeat_save else 0,
+                concentration=spell.concentration,
+            ),
+        )
+        collector.record(
+            SpellEffectApplied(
+                character_id=target.id,
+                spell_id=spell.spell_id,
+                kind="buff",
+            )
+        )
 
     def _heal(
         self, game, combat, collector, actor, target, spell: SpellData, proposal
@@ -1197,6 +1297,7 @@ class SpellCastResolver:
             damage_type=damage_type,
             condition=condition,
         )
+        modifier += modifiers.save_bonus
         modifier -= roll_effect_dice(self._dice, modifiers.save_penalty_die)
         if modifiers.save_bonus_die[0]:
             modifier += roll_effect_dice(self._dice, modifiers.save_bonus_die)

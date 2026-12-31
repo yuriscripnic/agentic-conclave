@@ -17,7 +17,7 @@ from domain.events.collector import EventCollector
 from domain.rules.actions import ActionEconomy, AttackProposal, SpellCastProposal
 from domain.rules.conditions import ActiveCondition, ConditionType
 from domain.rules.defense import effective_ac
-from domain.rules.dice import DiceRoller
+from domain.rules.dice import DiceRoller, RollMode
 from domain.rules.effects import (
     CHOICE_KINDS,
     EFFECT_KINDS,
@@ -859,3 +859,143 @@ def test_invisibility_condition_is_removed_when_the_effect_expires(ruleset) -> N
 
     assert active_effects(combat, hero.id) == []
     assert not hero.has_condition(ConditionType.INVISIBLE)
+
+
+# -- effect-modifier layer Task 3: roll-modifier kinds --------------------------
+
+
+def test_roll_modifier_kinds_and_enlarge_choice_rows() -> None:
+    from domain.rules.damage import DAMAGE_TYPES
+
+    assert EFFECT_KINDS["guidance"].check_bonus_die == (1, 4)
+    assert EFFECT_KINDS["resistance"].save_bonus_die == (1, 4)
+    bane = EFFECT_KINDS["bane"]
+    assert bane.attack_roll_penalty_die == (1, 4)
+    assert bane.save_penalty_die == (1, 4)
+    assert EFFECT_KINDS["ray_of_enfeeblement"].strength_attack_disadvantage is True
+    assert EFFECT_KINDS["magic_weapon"].attack_bonus == 1
+    assert EFFECT_KINDS["magic_weapon"].damage_bonus == 1
+    bond = EFFECT_KINDS["warding_bond"]
+    assert bond.ac_bonus == 1
+    assert bond.save_bonus == 1
+    assert bond.damage_resistances == DAMAGE_TYPES
+    beacon = EFFECT_KINDS["beacon_of_hope"]
+    assert beacon.save_advantage_abilities == frozenset({AbilityType.WISDOM})
+    assert beacon.death_save_advantage is True
+    assert beacon.healing_maximized is True
+
+    assert set(CHOICE_KINDS["enlarge_reduce"]) == {"enlarge", "reduce"}
+    enlarge = effect_modifiers_for("enlarge_reduce", "enlarge")
+    assert enlarge.check_advantage_abilities == frozenset({AbilityType.STRENGTH})
+    assert enlarge.save_advantage_abilities == frozenset({AbilityType.STRENGTH})
+    assert enlarge.damage_dice_bonus == (1, 4)
+    reduce = effect_modifiers_for("enlarge_reduce", "reduce")
+    assert reduce.check_disadvantage_abilities == frozenset(
+        {AbilityType.STRENGTH}
+    )
+    assert reduce.save_disadvantage_abilities == frozenset(
+        {AbilityType.STRENGTH}
+    )
+    assert reduce.damage_dice_bonus == (-1, 4)
+
+
+def test_combine_modifiers_sums_save_bonus() -> None:
+    combined = combine_modifiers(
+        [EffectModifiers(save_bonus=1), EffectModifiers(save_bonus=2)]
+    )
+    assert combined.save_bonus == 3
+    assert combine_modifiers([]).save_bonus == 0
+
+
+def test_check_roll_mode_reads_ability_sets() -> None:
+    from domain.rules.effects import check_roll_mode
+
+    assert (
+        check_roll_mode(
+            EffectModifiers(
+                check_advantage_abilities=frozenset({AbilityType.STRENGTH})
+            ),
+            AbilityType.STRENGTH,
+        )
+        is RollMode.ADVANTAGE
+    )
+    assert (
+        check_roll_mode(
+            EffectModifiers(
+                check_disadvantage_abilities=frozenset({AbilityType.STRENGTH})
+            ),
+            AbilityType.STRENGTH,
+        )
+        is RollMode.DISADVANTAGE
+    )
+    assert (
+        check_roll_mode(
+            EffectModifiers(
+                check_advantage_abilities=frozenset({AbilityType.STRENGTH})
+            ),
+            AbilityType.DEXTERITY,
+        )
+        is RollMode.NORMAL
+    )
+    assert (
+        check_roll_mode(
+            EffectModifiers(
+                check_advantage=True,
+                check_disadvantage_abilities=frozenset({AbilityType.STRENGTH}),
+            ),
+            AbilityType.STRENGTH,
+        )
+        is RollMode.NORMAL
+    )
+
+
+def test_modifiers_for_filters_range_checked_effects() -> None:
+    from domain.space.board import Board
+    from domain.space.square import Square
+
+    combat = _combat()
+    combat.board = Board(width=20, height=2)
+    caster = CharacterId.generate()
+    ally = CharacterId.generate()
+    combat.positions = {caster: Square(0, 0), ally: Square(2, 0)}
+    add_effect(
+        combat,
+        ActiveEffect(
+            spell_id="beacon_of_hope",
+            caster_id=caster,
+            target_id=ally,
+            kind="beacon_of_hope",
+            modifiers=EFFECT_KINDS["beacon_of_hope"],
+        ),
+    )
+    add_effect(
+        combat,
+        ActiveEffect(
+            spell_id="warding_bond",
+            caster_id=caster,
+            target_id=ally,
+            kind="warding_bond",
+            modifiers=EFFECT_KINDS["warding_bond"],
+        ),
+    )
+
+    mods = modifiers_for(combat, ally)
+    assert mods.save_advantage_abilities == frozenset({AbilityType.WISDOM})
+    assert mods.ac_bonus == 1
+
+    combat.positions[ally] = Square(7, 0)  # 35 ft: beacon is out of range
+    mods = modifiers_for(combat, ally)
+    assert mods.save_advantage_abilities == frozenset()
+    assert mods.ac_bonus == 1
+
+    combat.positions[ally] = Square(6, 0)  # 30 ft: beacon back in range
+    assert modifiers_for(combat, ally).save_advantage_abilities == frozenset(
+        {AbilityType.WISDOM}
+    )
+
+    combat.positions[ally] = Square(12, 0)  # 60 ft: bond still in range
+    mods = modifiers_for(combat, ally)
+    assert mods.ac_bonus == 1 and mods.save_bonus == 1
+    combat.positions[ally] = Square(13, 0)  # 65 ft: bond out of range
+    mods = modifiers_for(combat, ally)
+    assert mods.ac_bonus == 0 and mods.save_bonus == 0

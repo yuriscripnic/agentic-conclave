@@ -139,13 +139,12 @@ class AttackResolver:
             return ValidationResult.reject("target has total cover", "total_cover")
         return ValidationResult.ok()
 
-    def _attacker_mode(self, game, combat, actor, weapon=None) -> RollMode:
+    def _attacker_mode(self, game, combat, actor, weapon) -> RollMode:
         """The attacker's conditions and effect modifiers on their attack rolls."""
         modifiers = modifiers_for(combat, actor.id)
         mode = attack_roll_mode(modifiers)
         if (
-            weapon is not None
-            and weapon.ability is AbilityType.STRENGTH
+            weapon.ability is AbilityType.STRENGTH
             and modifiers.strength_attack_disadvantage
         ):
             mode = combine_modes(mode, RollMode.DISADVANTAGE)

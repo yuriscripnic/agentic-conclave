@@ -49,7 +49,13 @@ _DAMAGE_EFFECTS = frozenset(
 # the damage effects (no damage_bonus).
 _DICE_EFFECTS = _DAMAGE_EFFECTS | {"heal"}
 _SAVE_EFFECTS = frozenset(
-    {"save_damage", "aoe_save_damage", "save_condition", "staged_condition"}
+    {
+        "save_damage",
+        "aoe_save_damage",
+        "save_condition",
+        "staged_condition",
+        "save_buff",
+    }
 )
 _CONDITION_EFFECTS = frozenset(
     {
@@ -62,7 +68,9 @@ _CONDITION_EFFECTS = frozenset(
 )
 # Spell-vocabulary-growth Task 1: multi-target rows are limited to the
 # three per-target resolvers.
-_MULTI_TARGET_EFFECTS = frozenset({"heal", "spell_attack_damage", "save_damage"})
+_MULTI_TARGET_EFFECTS = frozenset(
+    {"heal", "spell_attack_damage", "save_damage", "save_buff"}
+)
 
 
 def _condition_only_aoe(row: dict[str, Any]) -> bool:
@@ -602,6 +610,7 @@ def _spell(row: dict[str, Any], where: str, spell_id: str) -> SpellData:
     buff_value = _buff_value(row, where, effect, buff_kind)
     choices = _choices(row, where, effect, buff_kind)
     _buff_duration(where, effect, concentration, duration_rounds)
+    repeat_save = _repeat_save(row, where, effect)
     (
         initial_condition,
         stage_fail_threshold,
@@ -635,6 +644,7 @@ def _spell(row: dict[str, Any], where: str, spell_id: str) -> SpellData:
         initial_condition=initial_condition,
         stage_fail_threshold=stage_fail_threshold,
         stage_success_threshold=stage_success_threshold,
+        repeat_save=repeat_save,
         status=status,
     )
 
@@ -649,7 +659,7 @@ def _buff_kind(
     must leave it empty.
     """
     value = _optional_string(row, "buff_kind", where)
-    if effect != "buff":
+    if effect not in {"buff", "save_buff"}:
         if value:
             raise RulesetError(
                 f"{where} buff_kind is only valid on buff rows, "
@@ -657,10 +667,10 @@ def _buff_kind(
             )
         return ""
     if not value:
-        if spell_id == "bless":
+        if spell_id == "bless" and effect == "buff":
             # Bless keeps its dedicated 1d4 path (R9 9b), not a numeric buff.
             return ""
-        raise RulesetError(f"{where} buff row requires a buff_kind")
+        raise RulesetError(f"{where} {effect} row requires a buff_kind")
     if value not in EFFECT_KINDS:
         raise RulesetError(
             f"{where} buff_kind must be one of {sorted(EFFECT_KINDS)}, "
@@ -673,7 +683,7 @@ def _buff_value(
     row: dict[str, Any], where: str, effect: str, buff_kind: str
 ) -> int:
     value = _non_negative(row, "buff_value", where, default=0)
-    if effect != "buff":
+    if effect not in {"buff", "save_buff"}:
         if value != 0:
             raise RulesetError(
                 f"{where} buff_value is only valid on buff rows, "
@@ -707,7 +717,7 @@ def _choices(
     if len(set(raw)) != len(raw):
         raise RulesetError(f"{where} choices must not repeat")
     choices = tuple(raw)
-    if effect == "buff" and buff_kind in CHOICE_KINDS:
+    if effect in {"buff", "save_buff"} and buff_kind in CHOICE_KINDS:
         if not choices:
             raise RulesetError(
                 f"{where} buff_kind {buff_kind!r} requires a non-empty choices list"
@@ -731,11 +741,31 @@ def _choices(
 def _buff_duration(
     where: str, effect: str, concentration: bool, duration_rounds: int
 ) -> None:
-    if effect == "buff" and not concentration and duration_rounds == 0:
+    if (
+        effect in {"buff", "save_buff"}
+        and not concentration
+        and duration_rounds == 0
+    ):
         raise RulesetError(
             f"{where} buff row requires duration_rounds > 0 or "
             f"concentration = true"
         )
+
+
+def _repeat_save(row: dict[str, Any], where: str, effect: str) -> bool:
+    """End-of-turn repeat save flag (effect-modifier-layer design §4).
+
+    Only ``save_buff`` rows may carry ``repeat_save = true`` (the engine
+    stores the save ability/DC on the applied effect and rolls a fresh save
+    at the target's turn end).
+    """
+    value = _bool(row, "repeat_save", where)
+    if value and effect != "save_buff":
+        raise RulesetError(
+            f"{where} repeat_save is only valid on save_buff rows, "
+            f"got effect {effect!r}"
+        )
+    return value
 
 
 def _staged_fields(
@@ -961,7 +991,12 @@ def _save_ability(row: dict[str, Any], where: str, spell_id: str) -> str:
 def _save_success(row: dict[str, Any], where: str, spell_id: str) -> str:
     value = _optional_string(row, "save_success", where)
     effect = _row_effect(row)
-    if effect in _SAVE_EFFECTS:
+    if effect == "save_buff":
+        if value:
+            raise RulesetError(
+                f"{where} save_success must be empty for effect {effect!r}"
+            )
+    elif effect in _SAVE_EFFECTS:
         if value and value not in SAVE_SUCCESSES:
             raise RulesetError(
                 f"{where} save_success must be one of {sorted(SAVE_SUCCESSES)}, "

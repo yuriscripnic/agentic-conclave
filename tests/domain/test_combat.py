@@ -2291,3 +2291,43 @@ def test_concentration_break_frees_restrained_not_petrified() -> None:
     assert fighter.concentrating_on is None
     assert goblin.has_condition(ConditionType.PETRIFIED)
     assert not goblin.has_condition(ConditionType.RESTRAINED)
+
+
+# -- effect-modifier layer Task 3: effect repeat saves --------------------------
+
+
+def test_effect_repeat_save_ends_effect_on_success_and_keeps_on_failure() -> None:
+    fighter = _fighter()
+    goblin = _goblin()
+    seed = _seed_with_rolls([16, 10, 2, 18])  # init, repeat fail (2+2), repeat save (18+2)
+    game = _game(fighter, goblin)
+    engine, combat, collector = _start(DiceRoller(seed=seed), game)
+    assert combat.active_actor() == fighter.id
+    combat.effects[fighter.id] = [
+        ActiveEffect(
+            spell_id="ray_of_enfeeblement",
+            caster_id=goblin.id,
+            target_id=fighter.id,
+            kind="ray_of_enfeeblement",
+            modifiers=EFFECT_KINDS["ray_of_enfeeblement"],
+            save_ability=AbilityType.CONSTITUTION,
+            save_dc=13,
+            concentration=True,
+        )
+    ]
+
+    engine._roll_recovery_saves(game, combat, collector, fighter.id)
+    requested = _payloads(collector, "recovery_save_requested")
+    assert requested[-1]["condition_type"] == "ray_of_enfeeblement"
+    assert requested[-1]["ability"] == "constitution"
+    assert requested[-1]["dc"] == 13
+    recoveries = _payloads(collector, "recovery_save_resolved")
+    assert recoveries[-1]["condition_type"] == "ray_of_enfeeblement"
+    assert recoveries[-1]["dc"] == 13
+    assert recoveries[-1]["success"] is False
+    assert active_effects(combat, fighter.id)[0].kind == "ray_of_enfeeblement"
+
+    engine._roll_recovery_saves(game, combat, collector, fighter.id)
+    recoveries = _payloads(collector, "recovery_save_resolved")
+    assert recoveries[-1]["success"] is True
+    assert active_effects(combat, fighter.id) == []

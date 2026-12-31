@@ -200,6 +200,7 @@ def concentration_damage_save(
     if combat is not None:
         modifiers = modifiers_for(combat, caster.id)
         mode = save_roll_mode(modifiers, AbilityType.CONSTITUTION)
+        modifier += modifiers.save_bonus
         modifier -= roll_effect_dice(dice, modifiers.save_penalty_die)
         if modifiers.save_bonus_die[0]:
             modifier += roll_effect_dice(dice, modifiers.save_bonus_die)

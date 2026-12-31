@@ -38,6 +38,7 @@ SPELL_EFFECTS: frozenset[str] = frozenset(
         "buff",
         "utility",
         "staged_condition",
+        "save_buff",
     }
 )
 
@@ -112,6 +113,10 @@ class SpellData:
     initial_condition: str = ""
     stage_fail_threshold: int = 0
     stage_success_threshold: int = 0
+    # End-of-turn repeat save for save_buff rows (ray_of_enfeeblement):
+    # ActiveEffect stores the save ability/DC and the engine rolls a fresh
+    # save at each of the target's turn ends, ending the effect on success.
+    repeat_save: bool = False
 
     @property
     def is_deferred(self) -> bool:
@@ -240,6 +245,23 @@ def bless_d4_bonus(
     if not active_blessed(game, character_id):
         return 0
     return dice.roll(1, 4).total
+
+
+def magic_weapon_bonus(slot_level: int) -> int:
+    """SRD 5.2 magic weapon attack/damage bonus for the slot level used.
+
+    Base (level 2) is +1; slots 3-5 give +2; slot 6 or higher gives +3.
+    """
+    if not MIN_SLOT_LEVEL <= slot_level <= MAX_SPELL_LEVEL:
+        raise ValidationError(
+            f"slot level must be between {MIN_SLOT_LEVEL} and "
+            f"{MAX_SPELL_LEVEL}, got {slot_level}"
+        )
+    if slot_level >= 6:
+        return 3
+    if slot_level >= 3:
+        return 2
+    return 1
 
 
 def spell_save_dc(ability_mod: int, proficiency: int) -> int:

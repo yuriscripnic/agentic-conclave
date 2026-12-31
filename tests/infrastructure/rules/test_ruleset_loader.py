@@ -844,3 +844,150 @@ def test_statblock_creature_type_parses_and_defaults_to_humanoid(tmp_path: Path)
     bad_dir.mkdir()
     with pytest.raises(RulesetError, match="creature_type"):
         load_ruleset(_minimal_ruleset(bad_dir, {"statblocks.toml": block(" ")}))
+
+
+# --- effect-modifier layer Task 3: save_buff rows and roll-modifier spells ----
+
+
+def _save_buff_fields(**overrides: object) -> dict[str, object]:
+    fields: dict[str, object] = {
+        "spell_id": '"test_curse"',
+        "name": '"Test Curse"',
+        "level": 1,
+        "classes": '["fighter"]',
+        "casting_time": '"action"',
+        "range_ft": 30,
+        "aoe": '""',
+        "concentration": "true",
+        "ritual": "false",
+        "effect": '"save_buff"',
+        "damage_die_count": 0,
+        "damage_die_size": 0,
+        "damage_type": '""',
+        "scaling": '"none"',
+        "save_ability": '"cha"',
+        "save_success": '""',
+        "condition": '""',
+        "duration_rounds": 10,
+        "targets_count": 3,
+        "buff_kind": '"bane"',
+        "buff_value": 0,
+        "status": '"active"',
+    }
+    fields.update(overrides)
+    return fields
+
+
+def test_save_buff_rows_require_closed_kind_save_and_targets(tmp_path: Path) -> None:
+    valid_dir = tmp_path / "valid"
+    valid_dir.mkdir()
+    ruleset = load_ruleset(
+        _minimal_ruleset(valid_dir, {"spells.toml": _spell_row(_save_buff_fields())})
+    )
+    spell = ruleset.spell("test_curse")
+    assert spell.effect == "save_buff"
+    assert spell.buff_kind == "bane"
+    assert spell.save_ability == "cha"
+    assert spell.save_success == ""
+    assert spell.targets_count == 3
+    assert spell.repeat_save is False
+
+    repeat_dir = tmp_path / "repeat"
+    repeat_dir.mkdir()
+    repeated = load_ruleset(
+        _minimal_ruleset(
+            repeat_dir,
+            {
+                "spells.toml": _spell_row(
+                    _save_buff_fields(
+                        spell_id='"test_ray"',
+                        save_ability='"con"',
+                        targets_count=1,
+                        buff_kind='"ray_of_enfeeblement"',
+                        repeat_save="true",
+                    )
+                )
+            },
+        )
+    )
+    assert repeated.spell("test_ray").repeat_save is True
+
+    cases = {
+        "missing-kind": {"buff_kind": None},
+        "unknown-kind": {"buff_kind": '"not_a_kind"'},
+        "missing-save": {"save_ability": '""'},
+        "bad-save": {"save_ability": '"luck"'},
+        "bad-targets": {"targets_count": 0},
+        "aoe-with-targets": {"targets_count": 2, "aoe": '"sphere(10)"'},
+        "save-success": {"save_success": '"half"'},
+        "repeat-on-buff": {
+            "effect": '"buff"',
+            "targets_count": 1,
+            "buff_kind": '"guidance"',
+            "repeat_save": "true",
+        },
+        "no-duration": {"concentration": "false", "duration_rounds": 0},
+    }
+    for name, overrides in cases.items():
+        directory = tmp_path / name
+        directory.mkdir()
+        with pytest.raises(RulesetError):
+            load_ruleset(
+                _minimal_ruleset(
+                    directory,
+                    {"spells.toml": _spell_row(_save_buff_fields(**overrides))},
+                )
+            )
+
+
+def test_shipped_roll_modifier_spell_rows_are_active() -> None:
+    ruleset = load_ruleset(SHIPPED)
+    expected = {
+        # spell_id: (level, effect, kind, concentration, rounds, choices, save)
+        "guidance": (0, "buff", "guidance", True, 10, (), ""),
+        "resistance": (0, "buff", "resistance", True, 10, (), ""),
+        "bane": (1, "save_buff", "bane", True, 10, (), "cha"),
+        "ray_of_enfeeblement": (
+            2,
+            "save_buff",
+            "ray_of_enfeeblement",
+            True,
+            10,
+            (),
+            "con",
+        ),
+        "enlarge_reduce": (
+            2,
+            "buff",
+            "enlarge_reduce",
+            True,
+            10,
+            ("enlarge", "reduce"),
+            "",
+        ),
+        "magic_weapon": (2, "buff", "magic_weapon", False, 600, (), ""),
+        "warding_bond": (2, "buff", "warding_bond", False, 600, (), ""),
+        "beacon_of_hope": (3, "buff", "beacon_of_hope", True, 10, (), ""),
+    }
+    for spell_id, values in expected.items():
+        spell = ruleset.spell(spell_id)
+        assert not spell.is_deferred, spell_id
+        assert spell.status == "active", spell_id
+        assert (
+            spell.level,
+            spell.effect,
+            spell.buff_kind,
+            spell.concentration,
+            spell.duration_rounds,
+            spell.choices,
+            spell.save_ability,
+        ) == values, spell_id
+        assert spell.casting_time in {"action", "bonus_action"}, spell_id
+        assert spell.damage_die_count == 0 and spell.damage_die_size == 0, spell_id
+        assert spell.targets_count == (3 if spell_id == "bane" else 1), spell_id
+        assert spell.classes[0] in {"cleric", "wizard"}, spell_id
+    assert ruleset.spell("ray_of_enfeeblement").repeat_save is True
+    assert ruleset.spell("bane").repeat_save is False
+    assert ruleset.spell("magic_weapon").casting_time == "bonus_action"
+    assert set(ruleset.spell("enlarge_reduce").classes) == {"wizard"}
+    assert set(ruleset.spell("warding_bond").classes) == {"cleric"}

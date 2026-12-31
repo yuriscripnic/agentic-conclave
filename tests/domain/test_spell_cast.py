@@ -38,6 +38,7 @@ from domain.rules.dice import DiceRoller, RollMode
 from domain.rules.spells import (
     SlotTable,
     SpellData,
+    magic_weapon_bonus,
     slot_totals,
 )
 from domain.space.board import Board, CoverLevel, Spawns
@@ -3108,3 +3109,816 @@ def test_freedom_of_movement_immune_to_paralyzed_and_restrained(ruleset):
         )
         assert applied.valid
         assert not cleric.has_condition(condition_type)
+
+
+# -- effect-modifier layer Task 3: roll-modifier spells -------------------------
+
+
+def _task3_cleric(level: int = 9) -> Character:
+    cleric = Character(
+        id=CharacterId.generate(),
+        name="Cael",
+        character_type=CharacterType.PLAYER_CHARACTER,
+        character_class=CharacterClass.CLERIC,
+        level=level,
+        ability_scores=AbilityScores(
+            strength=14,
+            dexterity=12,
+            constitution=14,
+            intelligence=10,
+            wisdom=16,
+            charisma=10,
+        ),
+        armor_class=15,
+        speed_ft=30,
+        hit_points=HitPoints(current=100, maximum=100),
+        equipped_weapon=Weapon(
+            weapon_id="mace",
+            name="Mace",
+            damage_die_count=1,
+            damage_die_size=6,
+            ability=AbilityType.STRENGTH,
+        ),
+    )
+    cleric.prepare_spells(
+        cantrips=("guidance", "resistance", "sacred_flame"),
+        prepared=("bane", "warding_bond", "beacon_of_hope", "cure_wounds"),
+    )
+    return cleric
+
+
+def _task3_wizard(level: int = 5) -> Character:
+    wizard = Character(
+        id=CharacterId.generate(),
+        name="Wex",
+        character_type=CharacterType.PLAYER_CHARACTER,
+        character_class=CharacterClass.WIZARD,
+        level=level,
+        ability_scores=AbilityScores(
+            strength=10,
+            dexterity=14,
+            constitution=12,
+            intelligence=16,
+            wisdom=10,
+            charisma=10,
+        ),
+        armor_class=12,
+        speed_ft=30,
+        hit_points=HitPoints(current=100, maximum=100),
+        equipped_weapon=Weapon(
+            weapon_id="longsword",
+            name="Longsword",
+            damage_die_count=1,
+            damage_die_size=8,
+            ability=AbilityType.STRENGTH,
+            damage_type="slashing",
+        ),
+    )
+    wizard.prepare_spells(
+        cantrips=("fire_bolt",),
+        prepared=("enlarge_reduce", "magic_weapon", "ray_of_enfeeblement"),
+    )
+    return wizard
+
+
+def _task3_fighter(level: int = 4) -> Character:
+    return Character(
+        id=CharacterId.generate(),
+        name="Brom",
+        character_type=CharacterType.PLAYER_CHARACTER,
+        character_class=CharacterClass.FIGHTER,
+        level=level,
+        ability_scores=AbilityScores(
+            strength=16,
+            dexterity=14,
+            constitution=14,
+            intelligence=10,
+            wisdom=10,
+            charisma=9,
+        ),
+        armor_class=16,
+        speed_ft=30,
+        hit_points=HitPoints(current=60, maximum=60),
+        equipped_weapon=Weapon(
+            weapon_id="longsword",
+            name="Longsword",
+            damage_die_count=1,
+            damage_die_size=8,
+            ability=AbilityType.STRENGTH,
+            damage_type="slashing",
+        ),
+    )
+
+
+def _task3_scene(ruleset, *party, enemies=(), seed=1, board=None, spawns=None):
+    game = _game(*party, *enemies)
+    engine = CombatEngine(DiceRoller(seed=seed), ruleset=ruleset)
+    collector = EventCollector(game_id=game.game_id)
+    combat = engine.start(
+        game,
+        (*game.party_ids, *game.enemy_ids),
+        collector,
+        board=board,
+        spawns=spawns,
+    )
+    _seat_first(combat, party[0])
+    collector.drain()
+    return engine, combat, collector, game
+
+
+def test_guidance_d4_applies_to_next_ability_check_once(ruleset):
+    cleric = _task3_cleric()
+    ally = _task3_fighter()
+    goblin = _goblin()
+    seed = _seed_after(3, [20, 10])
+    engine, combat, collector, game = _task3_scene(
+        ruleset, cleric, ally, enemies=(goblin,), seed=seed
+    )
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="guidance",
+            target_id=ally.id,
+        ),
+        collector,
+    )
+
+    assert result.valid
+    effect = active_effects(combat, ally.id)[0]
+    assert effect.kind == "guidance"
+    assert effect.concentration is True
+    assert modifiers_for(combat, ally.id).check_bonus_die == (1, 4)
+
+    _seat_first(combat, ally)
+    assert combat.active_actor() == ally.id
+    mirror = DiceRoller(seed=seed)
+    for _ in range(3):
+        mirror.roll_d20()  # initiative
+    bonus = mirror.roll(1, 4).total
+    natural = mirror.roll_d20().natural
+    collector.drain()
+    check = engine.resolve(
+        game,
+        combat,
+        GenericActionProposal(
+            actor_id=ally.id,
+            action_type=ActionType.ABILITY_CHECK,
+            ability=AbilityType.STRENGTH,
+            dc=10,
+        ),
+        collector,
+    )
+
+    assert check.valid
+    resolved = _payloads(collector, "ability_check_resolved")[-1]
+    assert resolved["total"] == natural + 3 + bonus
+    assert active_effects(combat, ally.id) == []
+    assert modifiers_for(combat, ally.id).check_bonus_die == (0, 0)
+
+    # The die is gone: a second check rolls without it.
+    _seat_first(combat, ally)
+    natural2 = mirror.roll_d20().natural
+    collector.drain()
+    assert engine.resolve(
+        game,
+        combat,
+        GenericActionProposal(
+            actor_id=ally.id,
+            action_type=ActionType.ABILITY_CHECK,
+            ability=AbilityType.STRENGTH,
+            dc=10,
+        ),
+        collector,
+    ).valid
+    resolved2 = _payloads(collector, "ability_check_resolved")[-1]
+    assert resolved2["total"] == natural2 + 3
+
+
+def test_resistance_d4_applies_to_next_saving_throw_once(ruleset):
+    cleric = _task3_cleric()
+    ally = _task3_fighter()
+    goblin = _goblin()
+    seed = 7
+    engine, combat, collector, game = _task3_scene(
+        ruleset, cleric, ally, enemies=(goblin,), seed=seed
+    )
+
+    assert engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="resistance",
+            target_id=ally.id,
+        ),
+        collector,
+    ).valid
+    effect = active_effects(combat, ally.id)[0]
+    assert effect.kind == "resistance"
+    assert modifiers_for(combat, ally.id).save_bonus_die == (1, 4)
+
+    _seat_first(combat, ally)
+    assert combat.active_actor() == ally.id
+    mirror = DiceRoller(seed=seed)
+    for _ in range(3):
+        mirror.roll_d20()  # initiative
+    bonus = mirror.roll(1, 4).total
+    natural = mirror.roll_d20().natural
+    collector.drain()
+    save = GenericActionProposal(
+        actor_id=ally.id,
+        action_type=ActionType.SAVING_THROW,
+        ability=AbilityType.CONSTITUTION,
+        dc=12,
+    )
+    assert engine.resolve(game, combat, save, collector).valid
+    resolved = _payloads(collector, "saving_throw_resolved")[-1]
+    assert resolved["total"] == natural + 2 + bonus
+    assert active_effects(combat, ally.id) == []
+
+    natural2 = mirror.roll_d20().natural
+    collector.drain()
+    assert engine.resolve(game, combat, save, collector).valid
+    resolved2 = _payloads(collector, "saving_throw_resolved")[-1]
+    assert resolved2["total"] == natural2 + 2
+
+
+def test_bane_subtracts_d4_from_attacks_and_saves_up_to_three_targets(ruleset):
+    cleric = _task3_cleric(level=5)  # WIS +3, prof +3 -> DC 14
+    goblins = [_goblin("Goblin A"), _goblin("Goblin B"), _goblin("Goblin C")]
+    # init x4; CHA saves [5, 20, 4] -> fail, save, fail.
+    seed = _seed_after(4, [5, 20, 4])
+    engine, combat, collector, game = _task3_scene(
+        ruleset, cleric, enemies=tuple(goblins), seed=seed
+    )
+
+    too_few = SpellCastProposal(
+        actor_id=cleric.id,
+        spell_id="bane",
+        slot_level=1,
+        target_ids=(goblins[0].id, goblins[1].id),
+    )
+    assert not engine.resolve(game, combat, too_few, collector).valid
+    assert cleric.spell_slots_used == (0, 0, 0, 0, 0, 0, 0, 0, 0)
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="bane",
+            slot_level=1,
+            target_ids=tuple(goblin.id for goblin in goblins),
+        ),
+        collector,
+    )
+
+    assert result.valid
+    saves = _payloads(collector, "spell_save_resolved")
+    assert [save["success"] for save in saves] == [False, True, False]
+    assert all(save["dc"] == 14 for save in saves)
+    for target in (goblins[0], goblins[2]):
+        effect = active_effects(combat, target.id)[0]
+        assert effect.kind == "bane"
+        assert effect.concentration is True
+        mods = modifiers_for(combat, target.id)
+        assert mods.attack_roll_penalty_die == (1, 4)
+        assert mods.save_penalty_die == (1, 4)
+    assert active_effects(combat, goblins[1].id) == []
+
+    mirror = DiceRoller(seed=seed)
+    for _ in range(4 + 3):
+        mirror.roll_d20()  # initiative + three CHA saves
+
+    # The cursed goblin's saving throws subtract a d4 (not consumed).
+    _seat_first(combat, goblins[2])
+    collector.drain()
+    penalty2 = mirror.roll(1, 4).total
+    natural2 = mirror.roll_d20().natural
+    assert engine.resolve(
+        game,
+        combat,
+        GenericActionProposal(
+            actor_id=goblins[2].id,
+            action_type=ActionType.SAVING_THROW,
+            ability=AbilityType.DEXTERITY,
+            dc=13,
+        ),
+        collector,
+    ).valid
+    saved = _payloads(collector, "saving_throw_resolved")[-1]
+    assert saved["total"] == natural2 + 2 - penalty2
+    assert modifiers_for(combat, goblins[2].id).save_penalty_die == (1, 4)
+
+    # ... and its attack rolls subtract a d4.
+    _seat_first(combat, goblins[0])
+    collector.drain()
+    penalty = mirror.roll(1, 4).total
+    natural = mirror.roll_d20().natural
+    result = engine.resolve(
+        game,
+        combat,
+        AttackProposal(actor_id=goblins[0].id, target_id=cleric.id),
+        collector,
+    )
+    assert result.valid
+    resolved = _payloads(collector, "attack_resolved")[-1]
+    assert resolved["attack_bonus"] == 1 - penalty  # STR -1, prof +2
+    assert resolved["roll"] == natural
+    assert resolved["total"] == natural + 1 - penalty
+
+
+def test_ray_of_enfeeblement_disadvantages_strength_attacks_and_repeat_save_ends_it(
+    ruleset,
+):
+    for repeat_roll, expected_success in ((18, True), (3, False)):
+        wizard = _task3_wizard(level=5)  # INT +3, prof +3 -> DC 14
+        goblin = _goblin()
+        seed = _seed_after(2, [5, 18, 4, repeat_roll])
+        engine, combat, collector, game = _task3_scene(
+            ruleset, wizard, enemies=(goblin,), seed=seed
+        )
+
+        result = engine.resolve(
+            game,
+            combat,
+            SpellCastProposal(
+                actor_id=wizard.id,
+                spell_id="ray_of_enfeeblement",
+                slot_level=2,
+                target_id=goblin.id,
+            ),
+            collector,
+        )
+
+        assert result.valid
+        assert _payloads(collector, "spell_save_resolved")[-1]["success"] is False
+        effect = active_effects(combat, goblin.id)[0]
+        assert effect.kind == "ray_of_enfeeblement"
+        assert effect.concentration is True
+        assert effect.save_ability is AbilityType.CONSTITUTION
+        assert effect.save_dc == 14
+        assert modifiers_for(combat, goblin.id).strength_attack_disadvantage is True
+
+        engine.advance_turn(game, combat, collector)  # wizard -> goblin
+        assert combat.active_actor() == goblin.id
+        collector.drain()
+        result = engine.resolve(
+            game,
+            combat,
+            AttackProposal(actor_id=goblin.id, target_id=wizard.id),
+            collector,
+        )
+        assert result.valid
+        attack = _payloads(collector, "attack_resolved")[-1]
+        assert attack["roll"] == 4  # the lower of 18 and 4: STR attack disadvantaged
+
+        collector.drain()
+        engine.advance_turn(game, combat, collector)  # goblin's end-of-turn save
+        requested = _payloads(collector, "recovery_save_requested")[-1]
+        assert requested["condition_type"] == "ray_of_enfeeblement"
+        assert requested["ability"] == "constitution"
+        assert requested["dc"] == 14
+        recoveries = _payloads(collector, "recovery_save_resolved")
+        assert recoveries[-1]["condition_type"] == "ray_of_enfeeblement"
+        assert recoveries[-1]["dc"] == 14
+        assert recoveries[-1]["success"] is expected_success
+        if expected_success:
+            assert active_effects(combat, goblin.id) == []
+        else:
+            assert active_effects(combat, goblin.id)[0].kind == "ray_of_enfeeblement"
+
+
+def test_enlarge_reduce_changes_damage_by_d4_and_strength_modes(ruleset):
+    wizard = _task3_wizard(level=5)
+    fighter = _task3_fighter()
+    goblin = _goblin(hp=50)
+    seed = _seed_after(7, [15])  # the attack roll (7 d20s later) hits
+    engine, combat, collector, game = _task3_scene(
+        ruleset, wizard, fighter, enemies=(goblin,), seed=seed
+    )
+    mirror = DiceRoller(seed=seed)
+    for _ in range(3):
+        mirror.roll_d20()  # initiative
+    check_pair = (mirror.roll_d20().natural, mirror.roll_d20().natural)
+    save_pair = (mirror.roll_d20().natural, mirror.roll_d20().natural)
+    mirror.roll_d20()  # attack roll (15)
+    weapon_total = mirror.roll(1, 8, modifier=3).total
+    bonus_die = mirror.roll(1, 4).total
+
+    missing = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="enlarge_reduce",
+        slot_level=2,
+        target_id=fighter.id,
+    )
+    assert not engine.resolve(game, combat, missing, collector).valid
+    unknown = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="enlarge_reduce",
+        slot_level=2,
+        target_id=fighter.id,
+        choice="grow",
+    )
+    assert not engine.resolve(game, combat, unknown, collector).valid
+    assert wizard.spell_slots_used == (0, 0, 0, 0, 0, 0, 0, 0, 0)
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=wizard.id,
+            spell_id="enlarge_reduce",
+            slot_level=2,
+            target_id=fighter.id,
+            choice="enlarge",
+        ),
+        collector,
+    )
+
+    assert result.valid
+    effect = active_effects(combat, fighter.id)[0]
+    assert effect.kind == "enlarge_reduce"
+    assert effect.choice == "enlarge"
+    mods = modifiers_for(combat, fighter.id)
+    assert mods.check_advantage_abilities == frozenset({AbilityType.STRENGTH})
+    assert mods.save_advantage_abilities == frozenset({AbilityType.STRENGTH})
+    assert mods.damage_dice_bonus == (1, 4)
+
+    # STR check: advantage rolls two d20 (18, 4) and keeps the higher.
+    _seat_first(combat, fighter)
+    collector.drain()
+    assert engine.resolve(
+        game,
+        combat,
+        GenericActionProposal(
+            actor_id=fighter.id,
+            action_type=ActionType.ABILITY_CHECK,
+            ability=AbilityType.STRENGTH,
+            dc=10,
+        ),
+        collector,
+    ).valid
+    checked = _payloads(collector, "ability_check_resolved")[-1]
+    assert checked["roll"] == max(check_pair)
+    assert checked["total"] == max(check_pair) + 3
+
+    # STR save: advantage rolls two d20 (16, 2) and keeps the higher.
+    collector.drain()
+    assert engine.resolve(
+        game,
+        combat,
+        GenericActionProposal(
+            actor_id=fighter.id,
+            action_type=ActionType.SAVING_THROW,
+            ability=AbilityType.STRENGTH,
+            dc=10,
+        ),
+        collector,
+    ).valid
+    saved = _payloads(collector, "saving_throw_resolved")[-1]
+    assert saved["total"] == max(save_pair) + 3
+
+    # Weapon damage adds 1d4.
+    _seat_first(combat, fighter)
+    collector.drain()
+    assert engine.resolve(
+        game,
+        combat,
+        AttackProposal(actor_id=fighter.id, target_id=goblin.id),
+        collector,
+    ).valid
+    damage = _payloads(collector, "damage_applied")[-1]
+    assert damage["amount"] == weapon_total + bonus_die
+
+    # Reduce: disadvantage on STR checks/saves and -1d4 weapon damage.
+    wizard2 = _task3_wizard(level=5)
+    fighter2 = _task3_fighter()
+    goblin2 = _goblin(hp=50)
+    seed2 = _seed_after(3, [15])
+    engine2, combat2, collector2, game2 = _task3_scene(
+        ruleset, wizard2, fighter2, enemies=(goblin2,), seed=seed2
+    )
+    assert engine2.resolve(
+        game2,
+        combat2,
+        SpellCastProposal(
+            actor_id=wizard2.id,
+            spell_id="enlarge_reduce",
+            slot_level=2,
+            target_id=fighter2.id,
+            choice="reduce",
+        ),
+        collector2,
+    ).valid
+    mods2 = modifiers_for(combat2, fighter2.id)
+    assert mods2.check_disadvantage_abilities == frozenset({AbilityType.STRENGTH})
+    assert mods2.save_disadvantage_abilities == frozenset({AbilityType.STRENGTH})
+    assert mods2.damage_dice_bonus == (-1, 4)
+    _seat_first(combat2, fighter2)
+    mirror2 = DiceRoller(seed=seed2)
+    for _ in range(3):
+        mirror2.roll_d20()
+    mirror2.roll_d20()  # attack roll
+    weapon_total2 = mirror2.roll(1, 8, modifier=3).total
+    penalty_die = mirror2.roll(1, 4).total
+    collector2.drain()
+    assert engine2.resolve(
+        game2,
+        combat2,
+        AttackProposal(actor_id=fighter2.id, target_id=goblin2.id),
+        collector2,
+    ).valid
+    damage2 = _payloads(collector2, "damage_applied")[-1]
+    assert damage2["amount"] == max(0, weapon_total2 - penalty_die)
+
+
+def test_magic_weapon_bonus_applies_to_attack_and_damage(ruleset):
+    assert [
+        magic_weapon_bonus(slot) for slot in (2, 3, 4, 5, 6, 7)
+    ] == [1, 2, 2, 2, 3, 3]
+    wizard = _task3_wizard(level=5)
+    fighter = _task3_fighter()
+    goblin = _goblin(hp=50)
+    seed = _seed_after(3, [12])
+    engine, combat, collector, game = _task3_scene(
+        ruleset, wizard, fighter, enemies=(goblin,), seed=seed
+    )
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=wizard.id,
+            spell_id="magic_weapon",
+            slot_level=2,
+            target_id=fighter.id,
+        ),
+        collector,
+    )
+
+    assert result.valid
+    assert combat.economy.bonus_action_taken is True
+    assert combat.economy.action_taken is False
+    effect = active_effects(combat, fighter.id)[0]
+    assert effect.kind == "magic_weapon"
+    assert effect.rounds_remaining == 600
+    assert effect.concentration is False
+    mods = modifiers_for(combat, fighter.id)
+    assert mods.attack_bonus == 1
+    assert mods.damage_bonus == 1
+
+    _seat_first(combat, fighter)
+    mirror = DiceRoller(seed=seed)
+    for _ in range(3):
+        mirror.roll_d20()
+    mirror.roll_d20()  # attack roll
+    weapon_total = mirror.roll(1, 8, modifier=3).total
+    collector.drain()
+    assert engine.resolve(
+        game,
+        combat,
+        AttackProposal(actor_id=fighter.id, target_id=goblin.id),
+        collector,
+    ).valid
+    attack = _payloads(collector, "attack_resolved")[-1]
+    assert attack["attack_bonus"] == 3 + 2 + 1  # STR + prof + magic weapon
+    damage = _payloads(collector, "damage_applied")[-1]
+    assert damage["amount"] == weapon_total + 1
+
+    # A higher slot raises the bonus (+2 at slot 3 per SRD 5.2).
+    wizard2 = _task3_wizard(level=5)
+    fighter2 = _task3_fighter()
+    goblin2 = _goblin()
+    engine2, combat2, collector2, game2 = _task3_scene(
+        ruleset, wizard2, fighter2, enemies=(goblin2,), seed=1
+    )
+    assert engine2.resolve(
+        game2,
+        combat2,
+        SpellCastProposal(
+            actor_id=wizard2.id,
+            spell_id="magic_weapon",
+            slot_level=3,
+            target_id=fighter2.id,
+        ),
+        collector2,
+    ).valid
+    assert modifiers_for(combat2, fighter2.id).attack_bonus == 2
+    assert modifiers_for(combat2, fighter2.id).damage_bonus == 2
+
+
+def test_warding_bond_bonuses_and_damage_transfer(ruleset):
+    from domain.rules.damage import DAMAGE_TYPES
+
+    cleric = _task3_cleric()
+    ally = _task3_fighter()
+    goblin = _goblin()
+    board = Board(width=20, height=2)
+    spawns = Spawns(
+        party=(Square(0, 0), Square(1, 0)),
+        enemies=(Square(5, 0),),
+    )
+    seed = _seed_after(3, [11])
+    engine, combat, collector, game = _task3_scene(
+        ruleset,
+        cleric,
+        ally,
+        enemies=(goblin,),
+        seed=seed,
+        board=board,
+        spawns=spawns,
+    )
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="warding_bond",
+            slot_level=2,
+            target_id=ally.id,
+        ),
+        collector,
+    )
+
+    assert result.valid
+    effect = active_effects(combat, ally.id)[0]
+    assert effect.kind == "warding_bond"
+    assert effect.rounds_remaining == 600
+    assert effect.concentration is False
+    mods = modifiers_for(combat, ally.id)
+    assert mods.ac_bonus == 1
+    assert mods.save_bonus == 1
+    assert mods.damage_resistances == DAMAGE_TYPES
+    assert effective_ac(ally, modifiers=mods) == ally.armor_class + 1
+
+    # +1 to saving throws.
+    _seat_first(combat, ally)
+    mirror = DiceRoller(seed=seed)
+    for _ in range(3):
+        mirror.roll_d20()
+    natural = mirror.roll_d20().natural
+    collector.drain()
+    assert engine.resolve(
+        game,
+        combat,
+        GenericActionProposal(
+            actor_id=ally.id,
+            action_type=ActionType.SAVING_THROW,
+            ability=AbilityType.CONSTITUTION,
+            dc=12,
+        ),
+        collector,
+    ).valid
+    saved = _payloads(collector, "saving_throw_resolved")[-1]
+    assert saved["total"] == natural + 2 + 1
+
+    # Resistance halves the damage; the caster takes the same amount.
+    collector.drain()
+    apply_damage_and_drop(
+        game, combat, collector, ally, 10, DiceRoller(seed=1), damage_type="slashing"
+    )
+    assert ally.hit_points.current == 55
+    assert cleric.hit_points.current == 95
+    damage = _payloads(collector, "damage_applied")
+    assert [event["amount"] for event in damage] == [5, 5]
+    assert damage[0]["damage_type"] == "slashing"
+    assert damage[1]["damage_type"] == ""
+
+    # Past 60 ft at damage time the bond ends and does not transfer.
+    combat.positions[ally.id] = Square(14, 0)  # 70 ft from the caster
+    collector.drain()
+    apply_damage_and_drop(
+        game, combat, collector, ally, 10, DiceRoller(seed=1), damage_type="slashing"
+    )
+    assert ally.hit_points.current == 45
+    assert cleric.hit_points.current == 95
+    assert active_effects(combat, ally.id) == []
+
+    # Dropping the caster to 0 hit points ends the bond.
+    cleric2 = _task3_cleric()
+    ally2 = _task3_fighter()
+    goblin2 = _goblin()
+    engine2, combat2, collector2, game2 = _task3_scene(
+        ruleset, cleric2, ally2, enemies=(goblin2,), seed=1
+    )
+    assert engine2.resolve(
+        game2,
+        combat2,
+        SpellCastProposal(
+            actor_id=cleric2.id,
+            spell_id="warding_bond",
+            slot_level=2,
+            target_id=ally2.id,
+        ),
+        collector2,
+    ).valid
+    apply_damage_and_drop(
+        game2,
+        combat2,
+        collector2,
+        cleric2,
+        200,
+        DiceRoller(seed=1),
+        damage_type="force",
+    )
+    assert cleric2.hit_points.current == 0
+    assert active_effects(combat2, ally2.id) == []
+
+
+def test_beacon_of_hope_advantage_and_maximized_healing(ruleset):
+    cleric = _task3_cleric()
+    ally = _task3_fighter()
+    goblin = _goblin()
+    board = Board(width=20, height=2)
+    spawns = Spawns(
+        party=(Square(0, 0), Square(1, 0)),
+        enemies=(Square(3, 0),),
+    )
+    seed = _seed_after(3, [4, 18, 2, 15])
+    engine, combat, collector, game = _task3_scene(
+        ruleset,
+        cleric,
+        ally,
+        enemies=(goblin,),
+        seed=seed,
+        board=board,
+        spawns=spawns,
+    )
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="beacon_of_hope",
+            slot_level=3,
+            target_id=cleric.id,
+        ),
+        collector,
+    )
+
+    assert result.valid
+    effect = active_effects(combat, ally.id)[0]
+    assert effect.kind == "beacon_of_hope"
+    assert effect.concentration is True
+    assert active_effects(combat, goblin.id) == []
+    mods = modifiers_for(combat, ally.id)
+    assert mods.save_advantage_abilities == frozenset({AbilityType.WISDOM})
+    assert mods.death_save_advantage is True
+    assert mods.healing_maximized is True
+    assert modifiers_for(combat, goblin.id).save_advantage_abilities == frozenset()
+
+    # Wisdom saving throws have advantage (4, 18 keeps 18).
+    _seat_first(combat, ally)
+    collector.drain()
+    assert engine.resolve(
+        game,
+        combat,
+        GenericActionProposal(
+            actor_id=ally.id,
+            action_type=ActionType.SAVING_THROW,
+            ability=AbilityType.WISDOM,
+            dc=10,
+        ),
+        collector,
+    ).valid
+    saved = _payloads(collector, "saving_throw_resolved")[-1]
+    assert saved["total"] == 18
+
+    # Death saving throws have advantage (2, 15 keeps 15).
+    ally.apply_damage(ally.hit_points.maximum)
+    combat.dying[ally.id] = DeathSaveTracker()
+    collector.drain()
+    engine._roll_death_save(game, combat, collector, ally.id)
+    death = _payloads(collector, "death_save_resolved")[-1]
+    assert death["roll"] == 15
+    assert death["success"] is True
+
+    # Healing dice are maximized: cure wounds restores 8 + WIS 3, no roll.
+    _seat_first(combat, cleric)
+    collector.drain()
+    assert engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="cure_wounds",
+            slot_level=1,
+            target_id=ally.id,
+        ),
+        collector,
+    ).valid
+    assert _payloads(collector, "healing_applied")[-1]["amount"] == 8 + 3
+    assert ally.hit_points.current == 11
+
+    # Past 30 ft the aura grants nothing at consult time.
+    combat.positions[ally.id] = Square(8, 0)  # 40 ft from the caster
+    mods_far = modifiers_for(combat, ally.id)
+    assert mods_far.save_advantage_abilities == frozenset()
+    assert mods_far.death_save_advantage is False
+    assert mods_far.healing_maximized is False

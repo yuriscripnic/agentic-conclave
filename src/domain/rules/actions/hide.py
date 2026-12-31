@@ -17,6 +17,12 @@ from domain.rules.actions.protocol import validate_turn
 from domain.rules.checks import CheckResolver
 from domain.rules.conditions import effects_for
 from domain.rules.dice import DiceRoller
+from domain.rules.effects import (
+    check_roll_mode,
+    modifiers_for,
+    remove_effect_holding,
+    roll_effect_dice,
+)
 from domain.rules.progression import proficiency_bonus
 from domain.rules.skills import SKILL_ABILITY, SkillType
 from domain.space.geometry import line_of_sight
@@ -40,6 +46,7 @@ class HideResolver:
 
     def __init__(self, dice: DiceRoller) -> None:
         self._checks = CheckResolver(dice)
+        self._dice = dice
 
     def _reject(
         self,
@@ -118,7 +125,14 @@ class HideResolver:
         if SkillType.STEALTH in actor.skill_proficiencies:
             modifier += proficiency_bonus(actor.level)
         collector.record(HideAttempted(character_id=actor.id))
-        check = self._checks.ability_check(modifier, dc=dc)
+        active_modifiers = modifiers_for(combat, actor.id)
+        if active_modifiers.check_bonus_die[0]:
+            modifier += roll_effect_dice(
+                self._dice, active_modifiers.check_bonus_die
+            )
+            remove_effect_holding(combat, actor.id, "check_bonus_die")
+        mode = check_roll_mode(active_modifiers, AbilityType.DEXTERITY)
+        check = self._checks.ability_check(modifier, dc=dc, mode=mode)
         combat.economy.use(self.action_type)
         collector.record(HideResolved(character_id=actor.id, hidden=check.success))
         if check.success:

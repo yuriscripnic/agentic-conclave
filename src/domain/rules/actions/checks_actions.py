@@ -25,6 +25,13 @@ from domain.rules.conditions import (
 )
 from domain.rules.conditions_sight import fear_source_in_sight
 from domain.rules.dice import DiceRoller, RollMode
+from domain.rules.effects import (
+    check_roll_mode,
+    modifiers_for,
+    remove_effect_holding,
+    roll_effect_dice,
+    save_roll_mode,
+)
 from domain.rules.progression import proficiency_bonus
 from domain.rules.skills import SKILL_ABILITY, SKILL_TAGS, SkillType
 from domain.rules.spells import bless_d4_bonus
@@ -146,8 +153,17 @@ class AbilityCheckResolver(_CheckResolverBase):
         auto_fail = ("sight" in tags and effects.auto_fail_checks_sight) or (
             "hearing" in tags and effects.auto_fail_checks_hearing
         )
+        active_modifiers = modifiers_for(combat, actor.id)
+        if active_modifiers.check_bonus_die[0]:
+            modifier += roll_effect_dice(
+                self._dice, active_modifiers.check_bonus_die
+            )
+            remove_effect_holding(combat, actor.id, "check_bonus_die")
         mode = combine_modes(
             self._check_mode(game, combat, actor), self._claim_helped(combat, actor)
+        )
+        mode = combine_modes(
+            mode, check_roll_mode(active_modifiers, ability)
         )
         check = self._checks.ability_check(modifier, dc=proposal.dc, mode=mode)
         success: bool | None = None if check.dc is None else check.success
@@ -199,14 +215,25 @@ class SavingThrowResolver(_CheckResolverBase):
         collector.record(
             SavingThrowRequested(character_id=actor.id, ability=ability, dc=dc)
         )
+        active_modifiers = modifiers_for(combat, actor.id)
+        mode = save_roll_mode(active_modifiers, ability)
         modifier = actor.ability_scores.modifier(ability)
+        modifier += active_modifiers.save_bonus
+        modifier -= roll_effect_dice(
+            self._dice, active_modifiers.save_penalty_die
+        )
+        if active_modifiers.save_bonus_die[0]:
+            modifier += roll_effect_dice(
+                self._dice, active_modifiers.save_bonus_die
+            )
+            remove_effect_holding(combat, actor.id, "save_bonus_die")
         # Bless (R9 9b): a blessed saver adds a seeded 1d4 to the roll.
         modifier += bless_d4_bonus(game, actor.id, self._dice)
         # Auto-fail saves (e.g. paralyzed dex/str) still roll: the event
         # keeps its int fields, but success is forced False regardless of
         # the total (R4 spec Review Focus 2).
         auto_fail = ability in effects_for(actor).auto_fail_saves
-        check = self._checks.saving_throw(modifier, dc=dc)
+        check = self._checks.saving_throw(modifier, dc=dc, mode=mode)
         success = False if auto_fail else check.success
         combat.economy.use(self.action_type)
         collector.record(
@@ -243,8 +270,17 @@ class SearchResolver(_CheckResolverBase):
         actor = game.characters[proposal.actor_id]
         modifier = actor.ability_scores.modifier(AbilityType.WISDOM)
         collector.record(SearchRequested(character_id=actor.id))
+        active_modifiers = modifiers_for(combat, actor.id)
+        if active_modifiers.check_bonus_die[0]:
+            modifier += roll_effect_dice(
+                self._dice, active_modifiers.check_bonus_die
+            )
+            remove_effect_holding(combat, actor.id, "check_bonus_die")
         mode = combine_modes(
             self._check_mode(game, combat, actor), self._claim_helped(combat, actor)
+        )
+        mode = combine_modes(
+            mode, check_roll_mode(active_modifiers, AbilityType.WISDOM)
         )
         check = self._checks.ability_check(modifier, dc=None, mode=mode)
         combat.economy.use(self.action_type)
