@@ -24,6 +24,7 @@ from domain.events.events import (
 from domain.rules.conditions import ActiveCondition, ConditionType, effects_for
 from domain.rules.damage import resisted_amount
 from domain.rules.dice import DiceRoller
+from domain.rules.effects import modifiers_for
 from domain.world.game import Game
 
 
@@ -49,11 +50,12 @@ def apply_damage_and_drop(
     break is a no-op (one event per break).
     """
     effects = effects_for(target)
+    active = modifiers_for(combat, target.id)
     applied = resisted_amount(
         damage,
         damage_type,
-        resistances=effects.damage_resistances,
-        immunities=effects.damage_immunities,
+        resistances=effects.damage_resistances | active.damage_resistances,
+        immunities=effects.damage_immunities | active.damage_immunities,
     )
     hp_before = target.hit_points.current
     target.apply_damage(applied)

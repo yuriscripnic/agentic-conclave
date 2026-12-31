@@ -19,6 +19,7 @@ from domain.rules.armor import ArmorCategory, ArmorData
 from domain.rules.classes import ClassData
 from domain.rules.conditions import ConditionType
 from domain.rules.dice import DIE_SIZES
+from domain.rules.effects import EFFECT_KINDS
 from domain.rules.errors import RulesetError, UnknownRuleEntry
 from domain.rules.spells import (
     CASTER_TYPES,
@@ -26,7 +27,6 @@ from domain.rules.spells import (
     MAX_SPELL_LEVEL,
     PREPARATION_MODES,
     SAVE_SUCCESSES,
-    SPELL_BUFF_KINDS,
     SPELL_EFFECTS,
     SPELL_SAVE_ABILITIES,
     SPELL_SCALING,
@@ -631,11 +631,11 @@ def _spell(row: dict[str, Any], where: str, spell_id: str) -> SpellData:
 def _buff_kind(
     row: dict[str, Any], where: str, spell_id: str, effect: str
 ) -> str:
-    """Closed numeric-buff kind (spell-vocabulary-growth Task 2).
+    """Closed effect kind (effect-modifier-layer design §2).
 
-    ``buff_kind`` is one of ac/speed/haste on numeric buff rows; every buff
-    row except the legacy d4 bless row must declare one. Non-buff rows must
-    leave it empty.
+    ``buff_kind`` must name a key of ``EFFECT_KINDS`` on buff rows; every
+    buff row except the legacy d4 bless row must declare one. Non-buff rows
+    must leave it empty.
     """
     value = _optional_string(row, "buff_kind", where)
     if effect != "buff":
@@ -650,9 +650,9 @@ def _buff_kind(
             # Bless keeps its dedicated 1d4 path (R9 9b), not a numeric buff.
             return ""
         raise RulesetError(f"{where} buff row requires a buff_kind")
-    if value not in SPELL_BUFF_KINDS:
+    if value not in EFFECT_KINDS:
         raise RulesetError(
-            f"{where} buff_kind must be one of {sorted(SPELL_BUFF_KINDS)}, "
+            f"{where} buff_kind must be one of {sorted(EFFECT_KINDS)}, "
             f"got {value!r}"
         )
     return value

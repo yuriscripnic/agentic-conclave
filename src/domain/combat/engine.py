@@ -69,13 +69,15 @@ from domain.rules.conditions import (
     effects_for,
     find,
 )
-from domain.rules.dice import DiceRoller
-from domain.rules.ruleset import Ruleset
-from domain.rules.spells import (
-    bless_d4_bonus,
-    spell_buff_bonus,
-    spell_buff_speed_double,
+from domain.rules.dice import DiceRoller, RollMode
+from domain.rules.effects import (
+    modifiers_for,
+    speed_bonus,
+    speed_doubled,
+    tick_duration_effects,
 )
+from domain.rules.ruleset import Ruleset
+from domain.rules.spells import bless_d4_bonus
 from domain.space.board import Board, Spawns
 from domain.space.square import Square
 from domain.world.game import Game
@@ -339,9 +341,9 @@ class CombatEngine:
                 speed = 0
             else:
                 speed = economy.speed_ft
-                if spell_buff_speed_double(combat, candidate):
+                if speed_doubled(combat, candidate):
                     speed *= 2
-                speed += spell_buff_bonus(combat, candidate, "speed")
+                speed += speed_bonus(combat, candidate)
             combat.economy = ActionEconomy(movement_budget_ft=speed)
             combat.clear_turn_effects(candidate)
             # A combatant's reaction returns at the start of their own turn.
@@ -411,7 +413,12 @@ class CombatEngine:
             # the death without spending a roll.
             confirm_death(game, combat, collector, actor_id)
             return
-        natural = self._dice.roll_d20().natural
+        mode = (
+            RollMode.ADVANTAGE
+            if modifiers_for(combat, actor_id).death_save_advantage
+            else RollMode.NORMAL
+        )
+        natural = self._dice.roll_d20(mode=mode).natural
         assert natural is not None  # a single-die d20 always yields a natural
         # Bless (R9 9b, deviation C5): a blessed dying character adds a
         # seeded 1d4 to the save like any other saving throw.
@@ -463,9 +470,9 @@ class CombatEngine:
         has no save machinery, on its own — and expires at zero with reason
         ``"removed"``: the duration cap ends the effect where the SRD's
         "up to N rounds" wording does. Conditions with neither save machinery
-        nor a duration persist silently. A non-concentration numeric buff
+        nor a duration persist silently. A non-concentration active effect
         ticks down at this same end-of-turn site and expires at zero
-        (spell-vocabulary-growth Task 2).
+        (effect-modifier-layer design §3).
 
         A staged-save condition tracker (petrified-condition spec §5) rolls
         first, before the ordinary recovery loop: one fresh check against its
@@ -520,11 +527,7 @@ class CombatEngine:
                             reason="removed",
                         )
                     )
-        buff = combat.buffs.get(actor_id)
-        if buff is not None and buff.rounds_remaining is not None:
-            buff.rounds_remaining -= 1
-            if buff.rounds_remaining <= 0:
-                del combat.buffs[actor_id]
+        tick_duration_effects(combat, actor_id)
 
     def _roll_staged_save(
         self,

@@ -1103,10 +1103,10 @@ def test_buff_spell_rows_match_srd() -> None:
 
 def test_shield_of_faith_raises_weapon_attack_ac_by_two() -> None:
     """SRD 5.2 shield of faith: +2 AC while concentration holds — the
-    attack path reads the buff through effective_ac's buff_bonus."""
+    attack path reads the effect through effective_ac's modifiers."""
     from domain.rules.actions import AttackProposal
     from domain.rules.defense import effective_ac
-    from domain.rules.spells import spell_buff_bonus
+    from domain.rules.effects import modifiers_for
 
     ruleset = load_srd_ruleset()
     cleric = _cleric(level=3)
@@ -1124,7 +1124,7 @@ def test_shield_of_faith_raises_weapon_attack_ac_by_two() -> None:
         slot_level=1,
     )
     assert engine.resolve(game, combat, cast, collector).valid
-    assert spell_buff_bonus(combat, ally.id, "ac") == 2
+    assert modifiers_for(combat, ally.id).ac_bonus == 2
 
     while combat.active_actor() != goblin.id:
         engine.advance_turn(game, combat, collector)
@@ -1133,14 +1133,16 @@ def test_shield_of_faith_raises_weapon_attack_ac_by_two() -> None:
     assert engine.resolve(game, combat, attack, collector).valid
 
     resolved = _last(collector, "attack_resolved").payload
-    assert resolved["target_ac"] == effective_ac(ally, buff_bonus=2)
+    assert resolved["target_ac"] == effective_ac(
+        ally, modifiers=modifiers_for(combat, ally.id)
+    )
     assert resolved["target_ac"] == ally.armor_class + 2
 
 
 def test_expeditious_retreat_adds_thirty_feet_speed() -> None:
     """SRD 5.2 expeditious retreat: a bonus-action self concentration buff
     adding 30 feet to the movement budget on the caster's next turn."""
-    from domain.rules.spells import spell_buff_bonus, spell_buff_speed_double
+    from domain.rules.effects import speed_bonus, speed_doubled
 
     ruleset = load_srd_ruleset()
     wizard = _wizard(level=3)
@@ -1158,8 +1160,8 @@ def test_expeditious_retreat_adds_thirty_feet_speed() -> None:
     assert engine.resolve(game, combat, cast, collector).valid
     assert combat.economy.bonus_action_taken is True
     assert combat.economy.action_taken is False
-    assert spell_buff_bonus(combat, wizard.id, "speed") == 30
-    assert spell_buff_speed_double(combat, wizard.id) is False
+    assert speed_bonus(combat, wizard.id) == 30
+    assert speed_doubled(combat, wizard.id) is False
 
     engine.advance_turn(game, combat, collector)  # wizard's turn ends
     engine.advance_turn(game, combat, collector)  # goblin's turn ends

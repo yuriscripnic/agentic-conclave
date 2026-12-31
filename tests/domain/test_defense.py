@@ -15,6 +15,7 @@ from domain.events.collector import EventCollector
 from domain.rules.actions import ActionEconomy, AttackProposal
 from domain.rules.dice import DiceRoller
 from domain.rules.defense import effective_ac
+from domain.rules.effects import EffectModifiers
 from domain.world.game import Game
 
 
@@ -230,13 +231,36 @@ def test_attack_against_an_armored_target_uses_effective_ac() -> None:
         pytest.fail("no attack_resolved event")
 
 
-# --- Task 2: effective_ac carries an optional buff bonus ----------------------
+# --- Task 2 / effect-modifier layer: modifiers contribute to AC --------------
 
 
-def test_effective_ac_adds_the_optional_buff_bonus() -> None:
+def test_effective_ac_adds_the_modifier_ac_bonus() -> None:
     # shield_of_faith / haste add +2 AC on top of armor + shield (R9 buff).
     character = _character(armor_class=13)
     character.equipped_shield = _shield()
     assert effective_ac(character) == 15
-    assert effective_ac(character, buff_bonus=0) == 15
-    assert effective_ac(character, buff_bonus=2) == 17
+    assert effective_ac(character, modifiers=EffectModifiers()) == 15
+    assert effective_ac(
+        character, modifiers=EffectModifiers(ac_bonus=2)
+    ) == 17
+
+
+def test_effective_ac_ac_base_overrides_unarmored_authored_ac() -> None:
+    # mage armor: AC 13 + DEX modifier while unarmored (DEX 13 -> +1 -> 14).
+    character = _character(dexterity=13, armor_class=10)
+    assert effective_ac(
+        character, modifiers=EffectModifiers(ac_base=13)
+    ) == 14
+    # An equipped shield stays additive over ac_base.
+    character.equipped_shield = _shield()
+    assert effective_ac(
+        character, modifiers=EffectModifiers(ac_base=13, ac_bonus=1)
+    ) == 17
+
+
+def test_effective_ac_armor_equipped_wins_over_ac_base() -> None:
+    character = _character(dexterity=13, armor_class=10)
+    character.equipped_armor = _armor(armor_class=15, dex_cap=2)
+    assert effective_ac(
+        character, modifiers=EffectModifiers(ac_base=13, ac_bonus=2)
+    ) == 18

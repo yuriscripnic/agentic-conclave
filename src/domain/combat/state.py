@@ -13,6 +13,7 @@ from domain.common.ids import CharacterId
 from domain.rules.actions.base import ActionEconomy
 from domain.rules.conditions import ConditionType
 from domain.rules.dice import DiceRoller
+from domain.rules.effects import EffectModifiers
 from domain.space.board import Board
 from domain.space.square import Square
 
@@ -103,19 +104,27 @@ class StagedCondition:
 
 
 @dataclass
-class ActiveBuff:
-    """One duration-tracked numeric buff held by a combatant (Task 2).
+class ActiveEffect:
+    """One active spell effect on a combatant (effect-modifier design §2).
 
-    ``rounds_remaining`` is None only while concentration holds (the
-    concentration lifecycle ends the buff); a non-concentration buff ticks
-    down at the end of the buffed combatant's turn and expires at zero.
+    ``kind`` is a closed effect kind (``EFFECT_KINDS``); ``modifiers`` is the
+    effect's frozen modifier row. A non-concentration effect ticks
+    ``rounds_remaining`` at the end of the target's turn and expires at zero;
+    concentration effects carry ``rounds_remaining=None`` and are removed by
+    the concentration lifecycle.
     """
 
     spell_id: str
     caster_id: CharacterId
+    target_id: CharacterId
     kind: str
-    value: int
-    rounds_remaining: int | None
+    modifiers: EffectModifiers = field(default_factory=EffectModifiers)
+    value: int = 0
+    choice: str = ""
+    rounds_remaining: int | None = None
+    save_ability: AbilityType | None = None
+    save_dc: int = 0
+    concentration: bool = False
 
 
 @dataclass
@@ -146,10 +155,9 @@ class Combat:
     # per combatant, restored at the start of that combatant's own turn.
     reaction_used: set[CharacterId] = field(default_factory=set)
     pending_reactions: list[OpportunityAttackTrigger] = field(default_factory=list)
-    # Duration-tracked numeric buffs (spell-vocabulary-growth Task 2): one
-    # active buff per character; a second buff cast on the same character
-    # replaces the first. Concentration buffs clear on every break path.
-    buffs: dict[CharacterId, ActiveBuff] = field(default_factory=dict)
+    # Active effects keyed by target (effect-modifier design §2): multiple
+    # effects coexist; the same (target, spell) replaces the old one.
+    effects: dict[CharacterId, list[ActiveEffect]] = field(default_factory=dict)
     # Staged-save conditions (petrified-condition spec §5): one tracker per
     # affected character, keyed by target id.
     staged_conditions: dict[CharacterId, StagedCondition] = field(

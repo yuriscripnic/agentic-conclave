@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from domain.character.abilities import AbilityType
 from domain.character.character import Character, CharacterClass
 from domain.character.weapon import Weapon
 from domain.combat.damage import apply_damage_and_drop
@@ -30,8 +31,14 @@ from domain.rules.conditions import (
 from domain.rules.conditions_sight import fear_source_in_sight
 from domain.rules.defense import effective_ac
 from domain.rules.dice import DiceRoller, RollMode
+from domain.rules.effects import (
+    attack_roll_mode,
+    modifiers_for,
+    roll_effect_dice,
+    target_attack_roll_mode,
+)
 from domain.rules.progression import proficiency_bonus
-from domain.rules.spells import bless_d4_bonus, spell_buff_bonus
+from domain.rules.spells import bless_d4_bonus
 from domain.space.board import CoverLevel
 from domain.space.geometry import cover_between, distance_ft, line_of_sight
 from domain.space.square import Square
@@ -130,9 +137,16 @@ class AttackResolver:
             return ValidationResult.reject("target has total cover", "total_cover")
         return ValidationResult.ok()
 
-    def _attacker_mode(self, game, combat, actor) -> RollMode:
-        """The attacker's conditions' effect on their own attack rolls."""
-        mode = RollMode.NORMAL
+    def _attacker_mode(self, game, combat, actor, weapon=None) -> RollMode:
+        """The attacker's conditions and effect modifiers on their attack rolls."""
+        modifiers = modifiers_for(combat, actor.id)
+        mode = attack_roll_mode(modifiers)
+        if (
+            weapon is not None
+            and weapon.ability is AbilityType.STRENGTH
+            and modifiers.strength_attack_disadvantage
+        ):
+            mode = combine_modes(mode, RollMode.DISADVANTAGE)
         for condition in actor.conditions:
             row = row_for(condition)
             candidate = row.your_attack_rolls
@@ -172,7 +186,7 @@ class AttackResolver:
                 )
                 <= 5
             )
-        mode = RollMode.NORMAL
+        mode = target_attack_roll_mode(modifiers_for(combat, target.id))
         for condition in target.conditions:
             row = row_for(condition)
             if adjacent and row.attacks_within_5ft_advantage:
@@ -192,7 +206,12 @@ class AttackResolver:
         )
         actor = game.characters[proposal.actor_id]
         target = game.characters[proposal.target_id]
-        mode = combine_modes(mode, self._attacker_mode(game, combat, actor))
+        mode = combine_modes(
+            mode,
+            self._attacker_mode(
+                game, combat, actor, weapon=actor.equipped_weapon
+            ),
+        )
         mode = combine_modes(
             mode,
             self._target_mode(
@@ -259,12 +278,14 @@ class AttackResolver:
             )
         )
         attack_bonus = (
-            actor.ability_scores.modifier(weapon.ability) + proficiency_bonus(actor.level)
+            actor.ability_scores.modifier(weapon.ability)
+            + proficiency_bonus(actor.level)
+            + modifiers_for(combat, actor.id).attack_bonus
         )
         # Cover bumps add to the effective AC (the armor-adjusted base).
         target_ac = effective_ac(
             target,
-            buff_bonus=spell_buff_bonus(combat, target.id, "ac"),
+            modifiers=modifiers_for(combat, target.id),
         )
         target_square = self._target_square(combat, proposal)
         if combat.board is not None and target_square is not None:
@@ -360,6 +381,7 @@ class AttackResolver:
         reaction: bool = False,
     ) -> None:
         """One attack roll plus its damage and drop/death paths."""
+        modifiers = modifiers_for(combat, actor.id)
         recorded_bonus = attack_bonus
         if self._auto_crit(
             combat, actor, target, weapon, target_square=target_square
@@ -369,8 +391,12 @@ class AttackResolver:
         else:
             # Bless (R9 9b): a blessed attacker adds a seeded 1d4 to the
             # attack roll — never to the damage below. The die is consumed
-            # before the d20 and rides the recorded attack bonus.
+            # before the d20 and rides the recorded attack bonus. An effect
+            # penalty die (bane) is subtracted on the same roll.
             recorded_bonus = attack_bonus + bless_d4_bonus(game, actor.id, self._dice)
+            recorded_bonus -= roll_effect_dice(
+                self._dice, modifiers.attack_roll_penalty_die
+            )
             roll = self._checks.attack_roll(recorded_bonus, target_ac, mode=mode)
             natural = roll.roll
             total = roll.total
@@ -407,7 +433,9 @@ class AttackResolver:
                 weapon.damage_die_size,
                 modifier=actor.ability_scores.modifier(weapon.ability),
             ).total
-            + sneak,
+            + sneak
+            + modifiers.damage_bonus
+            + roll_effect_dice(self._dice, modifiers.damage_dice_bonus),
         )
         # The R5 drop/death paths live in one shared helper that spell
         # damage (R9) also uses, so both sources walk the same branches;

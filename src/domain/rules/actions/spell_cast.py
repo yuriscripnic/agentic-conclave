@@ -43,7 +43,7 @@ from domain.combat.concentration import break_concentration
 from domain.combat.conditions import apply_condition
 from domain.combat.damage import apply_damage_and_drop
 from domain.combat.healing import heal_and_wake
-from domain.combat.state import ActiveBuff, StagedCondition
+from domain.combat.state import ActiveEffect, StagedCondition
 from domain.common.errors import ValidationError
 from domain.common.ids import CharacterId
 from domain.events.collector import EventCollector
@@ -75,6 +75,17 @@ from domain.rules.conditions import (
 from domain.rules.conditions_sight import fear_source_in_sight
 from domain.rules.defense import effective_ac
 from domain.rules.dice import DiceRoller, RollMode
+from domain.rules.effects import (
+    EFFECT_KINDS,
+    EffectModifiers,
+    add_effect,
+    attack_roll_mode,
+    modifiers_for,
+    remove_effect_holding,
+    roll_effect_dice,
+    save_roll_mode,
+    target_attack_roll_mode,
+)
 from domain.rules.errors import UnknownRuleEntry
 from domain.rules.progression import proficiency_bonus
 from domain.rules.spells import (
@@ -84,7 +95,6 @@ from domain.rules.spells import (
     bless_d4_bonus,
     slot_totals,
     spell_attack_bonus,
-    spell_buff_bonus,
     spell_damage_dice,
     spell_save_dc,
 )
@@ -594,14 +604,13 @@ class SpellCastResolver:
     def _buff(
         self, combat, collector: EventCollector, actor, target, spell: SpellData
     ) -> None:
-        """Record the buff marker and store a numeric buff (R9 9b; Task 2).
+        """Record the buff marker and store an active effect (R9 9b).
 
-        Bless keeps its dedicated d4 path (``spell_buff_bonus`` is not
-        consulted for it): while the concentration holds, its allies add a
-        seeded 1d4 via ``spells.bless_d4_bonus``. A numeric buff
-        (``spell.buff_kind`` set) is stored on ``combat.buffs`` — one per
-        target, a second buff replacing the first. Concentration buffs are
-        stored by resolve after the old concentration is broken; a
+        Bless keeps its dedicated d4 path (``spells.bless_d4_bonus``): while
+        the concentration holds, its allies add a seeded 1d4. A buff with a
+        ``spell.buff_kind`` is stored as one ``ActiveEffect`` on the target:
+        same-spell effects replace, other spells coexist. Concentration buffs
+        are stored by resolve after the old concentration is broken; a
         non-concentration buff is stored here and ticks down at end of turn.
         """
         if target is None:
@@ -619,18 +628,26 @@ class SpellCastResolver:
         )
 
     def _apply_buff(self, combat, actor, target, spell: SpellData) -> None:
-        """Write one ActiveBuff into the combat store (bless carries none)."""
+        """Write one ActiveEffect into the combat store (bless carries none)."""
         if not spell.buff_kind:
             return  # bless keeps its dedicated d4 path (R9 9b)
-        combat.buffs[target.id] = ActiveBuff(
-            spell_id=spell.spell_id,
-            caster_id=actor.id,
-            kind=spell.buff_kind,
-            value=spell.buff_value,
-            rounds_remaining=(
-                None
-                if spell.concentration
-                else (spell.duration_rounds or None)
+        add_effect(
+            combat,
+            ActiveEffect(
+                spell_id=spell.spell_id,
+                caster_id=actor.id,
+                target_id=target.id,
+                kind=spell.buff_kind,
+                modifiers=EFFECT_KINDS.get(
+                    spell.buff_kind, EffectModifiers()
+                ),
+                value=spell.buff_value,
+                rounds_remaining=(
+                    None
+                    if spell.concentration
+                    else (spell.duration_rounds or None)
+                ),
+                concentration=spell.concentration,
             ),
         )
 
@@ -647,7 +664,11 @@ class SpellCastResolver:
         """
         count, size = self._damage_dice(spell, proposal.slot_level, actor)
         modifier = actor.ability_scores.modifier(self._caster_ability(actor))
-        amount = max(1, self._dice.roll(count, size).total + modifier)
+        if modifiers_for(combat, target.id).healing_maximized:
+            # beacon_of_hope: dice-only healing takes count * size, no roll.
+            amount = max(1, count * size + modifier)
+        else:
+            amount = max(1, self._dice.roll(count, size).total + modifier)
         heal_and_wake(target, combat, collector, amount)
 
     def _utility(self, collector: EventCollector, actor, spell: SpellData) -> None:
@@ -706,12 +727,12 @@ class SpellCastResolver:
             proficiency_bonus(actor.level),
         )
 
-    def _attack_bonus(self, actor) -> int:
+    def _attack_bonus(self, combat, actor) -> int:
         ability = self._caster_ability(actor)
         return spell_attack_bonus(
             actor.ability_scores.modifier(ability),
             proficiency_bonus(actor.level),
-        )
+        ) + modifiers_for(combat, actor.id).attack_bonus
 
     def _attack_mode(
         self,
@@ -728,6 +749,12 @@ class SpellCastResolver:
         )
         actor = game.characters[proposal.actor_id]
         target = game.characters[target_id]
+        mode = combine_modes(
+            mode, attack_roll_mode(modifiers_for(combat, actor.id))
+        )
+        mode = combine_modes(
+            mode, target_attack_roll_mode(modifiers_for(combat, target.id))
+        )
         adjacent = False
         board = combat.board
         if (
@@ -776,7 +803,7 @@ class SpellCastResolver:
         """Attack roll vs AC with the spell attack bonus; crit doubles dice."""
         target_ac = effective_ac(
             target,
-            buff_bonus=spell_buff_bonus(combat, target.id, "ac"),
+            modifiers=modifiers_for(combat, target.id),
         )
         if combat.board is not None:
             # Cover bumps add to the effective AC (attack.py's rule).
@@ -789,8 +816,12 @@ class SpellCastResolver:
                 target_ac += 2
             elif cover is CoverLevel.THREE_QUARTERS:
                 target_ac += 5
+        attack_bonus = self._attack_bonus(combat, actor)
+        attack_bonus -= roll_effect_dice(
+            self._dice, modifiers_for(combat, actor.id).attack_roll_penalty_die
+        )
         roll = self._checks.attack_roll(
-            self._attack_bonus(actor),
+            attack_bonus,
             target_ac,
             mode=self._attack_mode(game, combat, proposal, target.id),
         )
@@ -810,8 +841,15 @@ class SpellCastResolver:
             return
         count, size = self._damage_dice(spell, proposal.slot_level, actor)
         count = count * 2 if roll.is_critical else count
+        attack_modifiers = modifiers_for(combat, actor.id)
         damage = max(
-            0, self._dice.roll(count, size).total + spell.damage_bonus
+            0,
+            self._dice.roll(count, size).total
+            + spell.damage_bonus
+            + attack_modifiers.damage_bonus
+            + roll_effect_dice(
+                self._dice, attack_modifiers.damage_dice_bonus
+            ),
         )
         apply_damage_and_drop(
             game,
@@ -844,13 +882,15 @@ class SpellCastResolver:
         if spell.condition:
             ability = _SAVE_ABILITY[spell.save_ability]
             dc = self._dc(actor)
-            check = self._checks.saving_throw(
-                modifier=(
-                    target.ability_scores.modifier(ability)
-                    # Bless (R9 9b): a blessed saver adds a seeded 1d4.
-                    + bless_d4_bonus(game, target.id, self._dice)
-                ),
-                dc=dc,
+            check = self._saving_throw(
+                game,
+                combat,
+                target,
+                ability,
+                dc,
+                target.ability_scores.modifier(ability),
+                damage_type=spell.damage_type,
+                condition=spell.condition,
             )
             collector.record(
                 SpellSaveResolved(
@@ -901,13 +941,15 @@ class SpellCastResolver:
                 modifier += 2
             elif cover is CoverLevel.THREE_QUARTERS:
                 modifier += 5
-        check = self._checks.saving_throw(
-            modifier=(
-                modifier
-                # Bless (R9 9b): a blessed saver adds a seeded 1d4.
-                + bless_d4_bonus(game, target.id, self._dice)
-            ),
-            dc=self._dc(actor),
+        check = self._saving_throw(
+            game,
+            combat,
+            target,
+            ability,
+            self._dc(actor),
+            modifier,
+            damage_type=spell.damage_type,
+            condition=spell.condition,
         )
         collector.record(
             SpellSaveResolved(
@@ -1054,23 +1096,58 @@ class SpellCastResolver:
             )
         )
 
+    def _saving_throw(
+        self,
+        game,
+        combat,
+        target,
+        ability: AbilityType,
+        dc: int,
+        modifier: int,
+        *,
+        damage_type: str = "",
+        condition: str = "",
+    ):
+        """One save with effect modifiers plus bless (R9 9b) and the d20.
+
+        Effect modifiers contribute roll mode, the rolled save penalty die,
+        and a consumed save bonus die (rolled before the d20; the granting
+        effect is removed). Bless's seeded 1d4 rides the same modifier.
+        """
+        modifiers = modifiers_for(combat, target.id)
+        mode = save_roll_mode(
+            modifiers,
+            ability,
+            damage_type=damage_type,
+            condition=condition,
+        )
+        modifier -= roll_effect_dice(self._dice, modifiers.save_penalty_die)
+        if modifiers.save_bonus_die[0]:
+            modifier += roll_effect_dice(self._dice, modifiers.save_bonus_die)
+            remove_effect_holding(combat, target.id, "save_bonus_die")
+        # Bless (R9 9b): a blessed saver adds a seeded 1d4 to the roll.
+        modifier += bless_d4_bonus(game, target.id, self._dice)
+        return self._checks.saving_throw(modifier=modifier, dc=dc, mode=mode)
+
     def _target_save(
-        self, game, collector: EventCollector, actor, target, spell: SpellData
+        self, game, combat, collector: EventCollector, actor, target, spell: SpellData
     ):
         """One target's saving throw against the spell DC; records the event.
 
-        Shared by the condition effects: a blessed saver (R9 9b) adds a
-        seeded 1d4 through ``bless_d4_bonus``.
+        Shared by the condition effects: effect save modifiers apply and a
+        blessed saver (R9 9b) adds a seeded 1d4 through ``bless_d4_bonus``.
         """
         ability = _SAVE_ABILITY[spell.save_ability]
         dc = self._dc(actor)
-        check = self._checks.saving_throw(
-            modifier=(
-                target.ability_scores.modifier(ability)
-                # Bless (R9 9b): a blessed saver adds a seeded 1d4.
-                + bless_d4_bonus(game, target.id, self._dice)
-            ),
-            dc=dc,
+        check = self._saving_throw(
+            game,
+            combat,
+            target,
+            ability,
+            dc,
+            target.ability_scores.modifier(ability),
+            damage_type=spell.damage_type,
+            condition=spell.condition,
         )
         collector.record(
             SpellSaveResolved(
@@ -1104,7 +1181,7 @@ class SpellCastResolver:
             ) from error
         ability = _SAVE_ABILITY[spell.save_ability]
         dc = self._dc(actor)
-        check = self._target_save(game, collector, actor, target, spell)
+        check = self._target_save(game, combat, collector, actor, target, spell)
         if check.success:
             return
         applied = apply_condition(
@@ -1157,7 +1234,7 @@ class SpellCastResolver:
             ) from error
         ability = _SAVE_ABILITY[spell.save_ability]
         dc = self._dc(actor)
-        check = self._target_save(game, collector, actor, target, spell)
+        check = self._target_save(game, combat, collector, actor, target, spell)
         if check.success:
             return
         applied = apply_condition(

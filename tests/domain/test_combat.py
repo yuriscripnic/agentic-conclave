@@ -11,7 +11,7 @@ from domain.combat.death import confirm_death
 from domain.combat.engine import CombatEngine
 from domain.combat.policy import SimpleMeleeEnemyPolicy
 from domain.combat.state import (
-    ActiveBuff,
+    ActiveEffect,
     Combat,
     CombatStatus,
     DeathSaveTracker,
@@ -25,6 +25,7 @@ from domain.events.collector import EventCollector
 from domain.rules.actions import ActionEconomy, AttackProposal
 from domain.rules.conditions import ActiveCondition, ConditionType
 from domain.rules.dice import DiceRoller
+from domain.rules.effects import EFFECT_KINDS, active_effects
 from domain.space.board import Board, CoverLevel, Spawns
 from domain.space.square import Square
 from domain.world.game import Game
@@ -2021,13 +2022,17 @@ def _buff_setup_fighter_first() -> tuple[Game, CombatEngine, Combat, EventCollec
 
 def test_speed_buff_raises_the_round_start_movement_budget() -> None:
     game, engine, combat, collector, fighter = _buff_setup_fighter_first()
-    combat.buffs[fighter.id] = ActiveBuff(
-        spell_id="longstrider",
-        caster_id=fighter.id,
-        kind="speed",
-        value=10,
-        rounds_remaining=None,
-    )
+    combat.effects[fighter.id] = [
+        ActiveEffect(
+            spell_id="longstrider",
+            caster_id=fighter.id,
+            target_id=fighter.id,
+            kind="speed",
+            modifiers=EFFECT_KINDS["speed"],
+            value=10,
+            rounds_remaining=None,
+        )
+    ]
 
     engine.advance_turn(game, combat, collector)  # goblin's turn starts
     engine.advance_turn(game, combat, collector)  # fighter's turn starts
@@ -2038,13 +2043,17 @@ def test_speed_buff_raises_the_round_start_movement_budget() -> None:
 
 def test_haste_double_speed_raises_the_round_start_movement_budget() -> None:
     game, engine, combat, collector, fighter = _buff_setup_fighter_first()
-    combat.buffs[fighter.id] = ActiveBuff(
-        spell_id="haste",
-        caster_id=fighter.id,
-        kind="haste",
-        value=0,
-        rounds_remaining=None,
-    )
+    combat.effects[fighter.id] = [
+        ActiveEffect(
+            spell_id="haste",
+            caster_id=fighter.id,
+            target_id=fighter.id,
+            kind="haste",
+            modifiers=EFFECT_KINDS["haste"],
+            value=0,
+            rounds_remaining=None,
+        )
+    ]
 
     engine.advance_turn(game, combat, collector)
     engine.advance_turn(game, combat, collector)
@@ -2056,13 +2065,17 @@ def test_haste_double_speed_raises_the_round_start_movement_budget() -> None:
 def test_speed_buff_does_not_override_speed_zero() -> None:
     game, engine, combat, collector, fighter = _buff_setup_fighter_first()
     fighter.add_condition(ActiveCondition(type=ConditionType.RESTRAINED))
-    combat.buffs[fighter.id] = ActiveBuff(
-        spell_id="haste",
-        caster_id=fighter.id,
-        kind="haste",
-        value=0,
-        rounds_remaining=None,
-    )
+    combat.effects[fighter.id] = [
+        ActiveEffect(
+            spell_id="haste",
+            caster_id=fighter.id,
+            target_id=fighter.id,
+            kind="haste",
+            modifiers=EFFECT_KINDS["haste"],
+            value=0,
+            rounds_remaining=None,
+        )
+    ]
 
     engine.advance_turn(game, combat, collector)
     engine.advance_turn(game, combat, collector)
@@ -2072,22 +2085,26 @@ def test_speed_buff_does_not_override_speed_zero() -> None:
 
 def test_duration_buff_ticks_down_at_end_of_turn_and_expires() -> None:
     game, engine, combat, collector, fighter = _buff_setup_fighter_first()
-    combat.buffs[fighter.id] = ActiveBuff(
-        spell_id="longstrider",
-        caster_id=fighter.id,
-        kind="speed",
-        value=10,
-        rounds_remaining=2,
-    )
+    combat.effects[fighter.id] = [
+        ActiveEffect(
+            spell_id="longstrider",
+            caster_id=fighter.id,
+            target_id=fighter.id,
+            kind="speed",
+            modifiers=EFFECT_KINDS["speed"],
+            value=10,
+            rounds_remaining=2,
+        )
+    ]
 
     engine.advance_turn(game, combat, collector)  # ends the fighter's turn
-    assert combat.buffs[fighter.id].rounds_remaining == 1
+    assert active_effects(combat, fighter.id)[0].rounds_remaining == 1
 
     engine.advance_turn(game, combat, collector)  # goblin's turn
     engine.advance_turn(game, combat, collector)  # fighter's turn starts
     engine.advance_turn(game, combat, collector)  # and ends -> expiry
 
-    assert fighter.id not in combat.buffs
+    assert active_effects(combat, fighter.id) == []
 
 
 # --- damage-type recording (petrified-condition Task 1) -------------------------

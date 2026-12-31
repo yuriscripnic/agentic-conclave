@@ -16,7 +16,6 @@ from domain.rules.dice import DiceRoller
 from domain.rules.progression import MAX_LEVEL, MIN_LEVEL
 
 if TYPE_CHECKING:
-    from domain.combat.state import Combat
     from domain.rules.ruleset import Ruleset
     from domain.world.game import Game
 
@@ -41,11 +40,6 @@ SPELL_EFFECTS: frozenset[str] = frozenset(
         "staged_condition",
     }
 )
-
-#: Closed numeric-buff kinds (spell-vocabulary-growth design §3):
-#: ``ac`` (+AC), ``speed`` (+speed feet), and ``haste`` (+2 AC and speed x2).
-#: Bless keeps its dedicated 1d4 path and carries no buff_kind.
-SPELL_BUFF_KINDS: frozenset[str] = frozenset({"ac", "speed", "haste"})
 
 #: Casting-time vocabulary (R9 spec §2).
 CASTING_TIMES: frozenset[str] = frozenset(
@@ -232,41 +226,6 @@ def bless_d4_bonus(
     if not active_blessed(game, character_id):
         return 0
     return dice.roll(1, 4).total
-
-
-def spell_buff_bonus(
-    combat: Combat, character_id: CharacterId, kind: str
-) -> int:
-    """Active numeric buff value for ``character_id`` of ``kind`` (Task 2).
-
-    The single lookup surface for AC and speed consult sites. ``"ac"``
-    returns the flat AC bonus (shield_of_faith's +2, or haste's fixed +2);
-    ``"speed"`` returns the flat speed bonus in feet; ``"haste"`` returns
-    haste's fixed +2 AC while a haste buff is held. No buff, a different
-    buff kind, or an unknown query yields 0.
-    """
-    buff = combat.buffs.get(character_id)
-    if buff is None:
-        return 0
-    if kind == "ac":
-        if buff.kind == "ac":
-            return buff.value
-        if buff.kind == "haste":
-            return 2
-        return 0
-    if kind == "speed":
-        return buff.value if buff.kind == "speed" else 0
-    if kind == "haste":
-        return 2 if buff.kind == "haste" else 0
-    return 0
-
-
-def spell_buff_speed_double(
-    combat: Combat, character_id: CharacterId
-) -> bool:
-    """True while ``character_id`` holds a speed-doubling buff (haste)."""
-    buff = combat.buffs.get(character_id)
-    return buff is not None and buff.kind == "haste"
 
 
 def spell_save_dc(ability_mod: int, proficiency: int) -> int:

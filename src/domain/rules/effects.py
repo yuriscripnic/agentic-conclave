@@ -1,0 +1,316 @@
+"""Active effect modifier layer (effect-modifier-layer design §2-§3).
+
+Domain-pure: the closed ``EffectModifiers`` row, the closed ``EFFECT_KINDS``
+table, and the single combined lookup every consult site uses. Sites call
+``modifiers_for`` / ``combine_modifiers`` / the movement helpers below; no
+site reads ``Combat.effects`` directly.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from domain.character.abilities import AbilityType
+from domain.rules.conditions import ConditionType
+from domain.rules.dice import DiceRoller, RollMode
+
+if TYPE_CHECKING:
+    from domain.combat.state import ActiveEffect, Combat
+    from domain.common.ids import CharacterId
+
+
+@dataclass(frozen=True)
+class EffectModifiers:
+    """One closed row of mechanical modifiers carried by an active effect."""
+
+    ac_bonus: int = 0
+    ac_base: int = 0
+    attacks_against_disadvantage: bool = False
+    attack_roll_advantage: bool = False
+    attack_roll_disadvantage: bool = False
+    attack_bonus: int = 0
+    damage_bonus: int = 0
+    damage_dice_bonus: tuple[int, int] = (0, 0)
+    check_advantage: bool = False
+    check_advantage_abilities: frozenset[AbilityType] = frozenset()
+    check_disadvantage_abilities: frozenset[AbilityType] = frozenset()
+    save_advantage: bool = False
+    save_advantage_abilities: frozenset[AbilityType] = frozenset()
+    save_disadvantage_abilities: frozenset[AbilityType] = frozenset()
+    save_penalty_die: tuple[int, int] = (0, 0)
+    attack_roll_penalty_die: tuple[int, int] = (0, 0)
+    check_bonus_die: tuple[int, int] = (0, 0)
+    save_bonus_die: tuple[int, int] = (0, 0)
+    damage_resistances: frozenset[str] = frozenset()
+    damage_immunities: frozenset[str] = frozenset()
+    condition_immunities: frozenset[ConditionType] = frozenset()
+    strength_attack_disadvantage: bool = False
+    death_save_advantage: bool = False
+    healing_maximized: bool = False
+    save_advantage_vs_damage_types: frozenset[str] = frozenset()
+    save_advantage_vs_conditions: frozenset[str] = frozenset()
+    ignores_difficult_terrain: bool = False
+
+
+def _combine_dice(pairs: Iterable[tuple[int, int]]) -> tuple[int, int]:
+    """Combine (count, size) tuples: sum counts, keep one shared die size."""
+    rows = [(count, size) for count, size in pairs if count or size]
+    if not rows:
+        return (0, 0)
+    total_count = sum(count for count, _ in rows)
+    if total_count == 0:
+        return (0, 0)
+    sizes = {size for count, size in rows if count and size}
+    if not sizes:
+        return (0, 0)
+    return (total_count, next(iter(sizes)) if len(sizes) == 1 else max(sizes))
+
+
+def combine_modifiers(rows: Iterable[EffectModifiers]) -> EffectModifiers:
+    """Sum ints/dice, OR booleans, and union frozensets across modifier rows."""
+    items = list(rows)
+    if not items:
+        return EffectModifiers()
+
+    def union(name: str) -> frozenset:
+        combined: set = set()
+        for item in items:
+            combined.update(getattr(item, name))
+        return frozenset(combined)
+
+    def any_of(name: str) -> bool:
+        return any(getattr(item, name) for item in items)
+
+    return EffectModifiers(
+        ac_bonus=sum(item.ac_bonus for item in items),
+        ac_base=sum(item.ac_base for item in items),
+        attacks_against_disadvantage=any_of("attacks_against_disadvantage"),
+        attack_roll_advantage=any_of("attack_roll_advantage"),
+        attack_roll_disadvantage=any_of("attack_roll_disadvantage"),
+        attack_bonus=sum(item.attack_bonus for item in items),
+        damage_bonus=sum(item.damage_bonus for item in items),
+        damage_dice_bonus=_combine_dice(
+            item.damage_dice_bonus for item in items
+        ),
+        check_advantage=any_of("check_advantage"),
+        check_advantage_abilities=union("check_advantage_abilities"),
+        check_disadvantage_abilities=union("check_disadvantage_abilities"),
+        save_advantage=any_of("save_advantage"),
+        save_advantage_abilities=union("save_advantage_abilities"),
+        save_disadvantage_abilities=union("save_disadvantage_abilities"),
+        save_penalty_die=_combine_dice(item.save_penalty_die for item in items),
+        attack_roll_penalty_die=_combine_dice(
+            item.attack_roll_penalty_die for item in items
+        ),
+        check_bonus_die=_combine_dice(item.check_bonus_die for item in items),
+        save_bonus_die=_combine_dice(item.save_bonus_die for item in items),
+        damage_resistances=union("damage_resistances"),
+        damage_immunities=union("damage_immunities"),
+        condition_immunities=union("condition_immunities"),
+        strength_attack_disadvantage=any_of("strength_attack_disadvantage"),
+        death_save_advantage=any_of("death_save_advantage"),
+        healing_maximized=any_of("healing_maximized"),
+        save_advantage_vs_damage_types=union("save_advantage_vs_damage_types"),
+        save_advantage_vs_conditions=union("save_advantage_vs_conditions"),
+        ignores_difficult_terrain=any_of("ignores_difficult_terrain"),
+    )
+
+
+#: Closed effect-kind table (design §2). The loader validates ``buff_kind``
+#: against these keys; ``speed`` carries its bonus in ``ActiveEffect.value``
+#: and ``haste`` doubles speed at the movement consult.
+EFFECT_KINDS: dict[str, EffectModifiers] = {
+    "ac": EffectModifiers(ac_bonus=2),
+    "speed": EffectModifiers(),
+    "haste": EffectModifiers(ac_bonus=2),
+}
+
+
+def active_effects(combat: Combat, character_id: CharacterId) -> list[ActiveEffect]:
+    """All active effects on ``character_id``, in application order."""
+    return list(combat.effects.get(character_id, ()))
+
+
+def modifiers_for(combat: Combat, character_id: CharacterId) -> EffectModifiers:
+    """Combined modifiers of every active effect on ``character_id``."""
+    return combine_modifiers(
+        effect.modifiers for effect in combat.effects.get(character_id, ())
+    )
+
+
+def add_effect(combat: Combat, effect: ActiveEffect) -> None:
+    """Store ``effect``; a same-spell effect on the target replaces in place.
+
+    SRD: magical effects of the same spell do not stack (the same
+    ``(target_id, spell_id)`` replaces); effects of different spells coexist.
+    """
+    current = combat.effects.get(effect.target_id)
+    if current is None:
+        combat.effects[effect.target_id] = [effect]
+        return
+    for index, existing in enumerate(current):
+        if existing.spell_id == effect.spell_id:
+            current[index] = effect
+            return
+    current.append(effect)
+
+
+def remove_effect(
+    combat: Combat, character_id: CharacterId, kind: str
+) -> ActiveEffect | None:
+    """Remove the first active effect of ``kind`` on ``character_id``."""
+    current = combat.effects.get(character_id)
+    if not current:
+        return None
+    for index, effect in enumerate(current):
+        if effect.kind == kind:
+            removed = current.pop(index)
+            if not current:
+                del combat.effects[character_id]
+            return removed
+    return None
+
+
+def remove_effect_holding(
+    combat: Combat, character_id: CharacterId, field_name: str
+) -> ActiveEffect | None:
+    """Remove the first effect whose modifier field on ``field_name`` is set.
+
+    Used by one-shot consumable modifiers (guidance/resistance bonus dice):
+    the granting effect is removed when its die is consumed.
+    """
+    current = combat.effects.get(character_id)
+    if not current:
+        return None
+    for index, effect in enumerate(current):
+        value = getattr(effect.modifiers, field_name)
+        has_value = value[0] != 0 if isinstance(value, tuple) else bool(value)
+        if has_value:
+            removed = current.pop(index)
+            if not current:
+                del combat.effects[character_id]
+            return removed
+    return None
+
+
+def remove_effects_of_caster(
+    combat: Combat, caster_id: CharacterId, spell_id: str
+) -> list[ActiveEffect]:
+    """Drop every effect ``caster_id`` cast via ``spell_id`` on any target."""
+    removed: list[ActiveEffect] = []
+    for target_id in list(combat.effects):
+        current = combat.effects[target_id]
+        kept = []
+        for effect in current:
+            if effect.caster_id == caster_id and effect.spell_id == spell_id:
+                removed.append(effect)
+            else:
+                kept.append(effect)
+        if kept:
+            combat.effects[target_id] = kept
+        else:
+            del combat.effects[target_id]
+    return removed
+
+
+def speed_bonus(combat: Combat, character_id: CharacterId) -> int:
+    """Flat speed bonus in feet from active ``speed`` effects."""
+    return sum(
+        effect.value
+        for effect in active_effects(combat, character_id)
+        if effect.kind == "speed"
+    )
+
+
+def speed_doubled(combat: Combat, character_id: CharacterId) -> bool:
+    """True while ``character_id`` carries an active ``haste`` effect."""
+    return any(
+        effect.kind == "haste"
+        for effect in active_effects(combat, character_id)
+    )
+
+
+def tick_duration_effects(
+    combat: Combat, character_id: CharacterId
+) -> list[ActiveEffect]:
+    """Tick non-concentration effects at the target's turn end.
+
+    Each non-concentration effect with a duration loses one round; effects
+    reaching zero are removed and returned.
+    """
+    current = combat.effects.get(character_id)
+    if not current:
+        return []
+    expired: list[ActiveEffect] = []
+    kept: list[ActiveEffect] = []
+    for effect in current:
+        if not effect.concentration and effect.rounds_remaining is not None:
+            effect.rounds_remaining -= 1
+            if effect.rounds_remaining <= 0:
+                expired.append(effect)
+                continue
+        kept.append(effect)
+    if kept:
+        combat.effects[character_id] = kept
+    else:
+        del combat.effects[character_id]
+    return expired
+
+
+def _mode(advantage: bool, disadvantage: bool) -> RollMode:
+    if advantage and not disadvantage:
+        return RollMode.ADVANTAGE
+    if disadvantage and not advantage:
+        return RollMode.DISADVANTAGE
+    return RollMode.NORMAL
+
+
+def attack_roll_mode(modifiers: EffectModifiers) -> RollMode:
+    """The attacker-side roll mode from effect modifiers."""
+    return _mode(
+        modifiers.attack_roll_advantage, modifiers.attack_roll_disadvantage
+    )
+
+
+def target_attack_roll_mode(modifiers: EffectModifiers) -> RollMode:
+    """The target-side roll mode against attacks from effect modifiers."""
+    return (
+        RollMode.DISADVANTAGE
+        if modifiers.attacks_against_disadvantage
+        else RollMode.NORMAL
+    )
+
+
+def save_roll_mode(
+    modifiers: EffectModifiers,
+    ability: AbilityType,
+    *,
+    damage_type: str = "",
+    condition: str = "",
+) -> RollMode:
+    """The saving-throw roll mode from effect modifiers for one save."""
+    advantage = (
+        modifiers.save_advantage
+        or ability in modifiers.save_advantage_abilities
+        or (
+            bool(damage_type)
+            and damage_type in modifiers.save_advantage_vs_damage_types
+        )
+        or (
+            bool(condition)
+            and condition in modifiers.save_advantage_vs_conditions
+        )
+    )
+    disadvantage = ability in modifiers.save_disadvantage_abilities
+    return _mode(advantage, disadvantage)
+
+
+def roll_effect_dice(dice: DiceRoller, bonus: tuple[int, int]) -> int:
+    """Roll a ``(count, size)`` effect-dice tuple; a negative count subtracts."""
+    count, size = bonus
+    if count == 0 or size == 0:
+        return 0
+    total = dice.roll(abs(count), size).total
+    return total if count > 0 else -total

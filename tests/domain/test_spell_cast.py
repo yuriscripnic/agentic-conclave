@@ -15,6 +15,12 @@ from domain.combat.damage import apply_damage_and_drop
 from domain.combat.engine import CombatEngine
 from domain.combat.state import CombatStatus, DeathSaveTracker
 from domain.common.ids import CampaignId, CharacterId, GameId
+from domain.rules.effects import (
+    active_effects,
+    modifiers_for,
+    speed_bonus,
+    speed_doubled,
+)
 from domain.events.collector import EventCollector
 from domain.rules.actions.base import (
     ActionEconomy,
@@ -31,8 +37,6 @@ from domain.rules.spells import (
     SlotTable,
     SpellData,
     slot_totals,
-    spell_buff_bonus,
-    spell_buff_speed_double,
 )
 from domain.space.board import Board, CoverLevel, Spawns
 from domain.space.square import Square
@@ -2033,15 +2037,15 @@ def test_shield_of_faith_adds_two_to_ac_while_concentration_holds(ruleset):
 
     assert result.valid
     assert cleric.concentrating_on == "shield_of_faith"
-    buff = combat.buffs[ally.id]
+    buff = active_effects(combat, ally.id)[0]
     assert buff.spell_id == "shield_of_faith"
     assert buff.caster_id == cleric.id
     assert buff.kind == "ac" and buff.value == 2
     assert buff.rounds_remaining is None
-    assert spell_buff_bonus(combat, ally.id, "ac") == 2
-    assert spell_buff_bonus(combat, ally.id, "haste") == 0
+    assert modifiers_for(combat, ally.id).ac_bonus == 2
+    assert [effect.kind for effect in active_effects(combat, ally.id)] == ["ac"]
     assert effective_ac(
-        ally, buff_bonus=spell_buff_bonus(combat, ally.id, "ac")
+        ally, modifiers=modifiers_for(combat, ally.id)
     ) == ally.armor_class + 2
     markers = _payloads(collector, "spell_effect_applied")
     assert markers[-1] == {
@@ -2074,10 +2078,10 @@ def test_longstrider_adds_ten_feet_to_the_movement_budget(ruleset):
 
     assert result.valid
     assert wizard.concentrating_on is None  # longstrider is not concentration
-    buff = combat.buffs[wizard.id]
+    buff = active_effects(combat, wizard.id)[0]
     assert buff.kind == "speed" and buff.value == 10
     assert buff.rounds_remaining == 600
-    assert spell_buff_bonus(combat, wizard.id, "speed") == 10
+    assert speed_bonus(combat, wizard.id) == 10
 
     engine.advance_turn(game, combat, collector)  # wizard's turn ends
     engine.advance_turn(game, combat, collector)  # goblin's turn ends
@@ -2103,15 +2107,14 @@ def test_haste_doubles_speed_and_adds_two_ac(ruleset):
     result = engine.resolve(game, combat, proposal, collector)
 
     assert result.valid
-    buff = combat.buffs[wizard.id]
+    buff = active_effects(combat, wizard.id)[0]
     assert buff.spell_id == "haste"
     assert buff.kind == "haste" and buff.value == 0
     assert buff.rounds_remaining is None
-    assert spell_buff_bonus(combat, wizard.id, "haste") == 2
-    assert spell_buff_bonus(combat, wizard.id, "ac") == 2
-    assert spell_buff_speed_double(combat, wizard.id) is True
+    assert modifiers_for(combat, wizard.id).ac_bonus == 2
+    assert speed_doubled(combat, wizard.id) is True
     assert effective_ac(
-        wizard, buff_bonus=spell_buff_bonus(combat, wizard.id, "ac")
+        wizard, modifiers=modifiers_for(combat, wizard.id)
     ) == wizard.armor_class + 2
 
     engine.advance_turn(game, combat, collector)
@@ -2145,15 +2148,15 @@ def test_buff_expires_after_duration_rounds(ruleset):
         slot_level=1,
     )
     assert engine.resolve(game, combat, proposal, collector).valid
-    assert combat.buffs[wizard.id].rounds_remaining == 2
+    assert active_effects(combat, wizard.id)[0].rounds_remaining == 2
 
     engine.advance_turn(game, combat, collector)  # wizard's turn ends: 2 -> 1
-    assert combat.buffs[wizard.id].rounds_remaining == 1
+    assert active_effects(combat, wizard.id)[0].rounds_remaining == 1
     engine.advance_turn(game, combat, collector)  # goblin's turn ends
     engine.advance_turn(game, combat, collector)  # wizard's turn starts/ends
 
-    assert wizard.id not in combat.buffs
-    assert spell_buff_bonus(combat, wizard.id, "speed") == 0
+    assert active_effects(combat, wizard.id) == []
+    assert speed_bonus(combat, wizard.id) == 0
 
 
 def test_buff_clears_on_concentration_break(ruleset):
@@ -2167,7 +2170,7 @@ def test_buff_clears_on_concentration_break(ruleset):
         slot_level=1,
     )
     assert engine.resolve(game, combat, proposal, collector).valid
-    assert ally.id in combat.buffs
+    assert active_effects(combat, ally.id)
 
     applied = engine.apply_condition(
         game,
@@ -2179,8 +2182,8 @@ def test_buff_clears_on_concentration_break(ruleset):
 
     assert applied.valid
     assert cleric.concentrating_on is None
-    assert ally.id not in combat.buffs
-    assert spell_buff_bonus(combat, ally.id, "ac") == 0
+    assert active_effects(combat, ally.id) == []
+    assert modifiers_for(combat, ally.id).ac_bonus == 0
     broken = _payloads(collector, "concentration_broken")
     assert broken[-1]["spell_id"] == "shield_of_faith"
     assert broken[-1]["reason"] == "incapacitated"
@@ -2197,20 +2200,20 @@ def test_buff_clears_when_the_caster_fails_a_concentration_save(ruleset):
         slot_level=1,
     )
     assert engine.resolve(game, combat, proposal, collector).valid
-    assert ally.id in combat.buffs
+    assert active_effects(combat, ally.id)
 
     apply_damage_and_drop(
         game, combat, collector, cleric, 60, DiceRoller(seed=1)
     )
 
     assert cleric.concentrating_on is None
-    assert ally.id not in combat.buffs
-    assert spell_buff_bonus(combat, ally.id, "ac") == 0
+    assert active_effects(combat, ally.id) == []
+    assert modifiers_for(combat, ally.id).ac_bonus == 0
     broken = _payloads(collector, "concentration_broken")
     assert broken[-1]["reason"] == "damage"
 
 
-def test_second_buff_replaces_the_first(ruleset):
+def test_same_spell_effect_replaces_and_other_spells_coexist(ruleset):
     wizard = _buff_wizard()
     cleric = _buff_cleric()
     ally = _buff_ally()
@@ -2224,8 +2227,8 @@ def test_second_buff_replaces_the_first(ruleset):
         slot_level=1,
     )
     assert engine.resolve(game, combat, first, collector).valid
-    assert combat.buffs[ally.id].spell_id == "longstrider"
-    assert spell_buff_bonus(combat, ally.id, "speed") == 10
+    assert active_effects(combat, ally.id)[0].spell_id == "longstrider"
+    assert speed_bonus(combat, ally.id) == 10
 
     while combat.active_actor() != cleric.id:
         engine.advance_turn(game, combat, collector)
@@ -2237,9 +2240,31 @@ def test_second_buff_replaces_the_first(ruleset):
     )
     assert engine.resolve(game, combat, second, collector).valid
 
-    assert combat.buffs[ally.id].spell_id == "shield_of_faith"
-    assert spell_buff_bonus(combat, ally.id, "speed") == 0
-    assert spell_buff_bonus(combat, ally.id, "ac") == 2
+    # Different spells coexist and combine.
+    assert [effect.spell_id for effect in active_effects(combat, ally.id)] == [
+        "longstrider",
+        "shield_of_faith",
+    ]
+    assert speed_bonus(combat, ally.id) == 10
+    assert modifiers_for(combat, ally.id).ac_bonus == 2
+
+    while combat.active_actor() != wizard.id:
+        engine.advance_turn(game, combat, collector)
+    recast = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="longstrider",
+        target_id=ally.id,
+        slot_level=1,
+    )
+    assert engine.resolve(game, combat, recast, collector).valid
+
+    # Same spell replaces instead of stacking; the other spell is untouched.
+    assert [effect.spell_id for effect in active_effects(combat, ally.id)] == [
+        "longstrider",
+        "shield_of_faith",
+    ]
+    assert speed_bonus(combat, ally.id) == 10
+    assert modifiers_for(combat, ally.id).ac_bonus == 2
 
 
 def test_expeditious_retreat_self_buff_survives_a_concentration_recast(ruleset):
@@ -2252,7 +2277,7 @@ def test_expeditious_retreat_self_buff_survives_a_concentration_recast(ruleset):
         slot_level=3,
     )
     assert engine.resolve(game, combat, haste, collector).valid
-    assert combat.buffs[wizard.id].spell_id == "haste"
+    assert active_effects(combat, wizard.id)[0].spell_id == "haste"
 
     engine.advance_turn(game, combat, collector)
     engine.advance_turn(game, combat, collector)
@@ -2267,12 +2292,12 @@ def test_expeditious_retreat_self_buff_survives_a_concentration_recast(ruleset):
     assert wizard.concentrating_on == "expeditious_retreat"
     assert combat.economy.bonus_action_taken is True
     assert combat.economy.action_taken is False
-    buff = combat.buffs[wizard.id]
+    buff = active_effects(combat, wizard.id)[0]
     assert buff.spell_id == "expeditious_retreat"
     assert buff.kind == "speed" and buff.value == 30
-    assert spell_buff_bonus(combat, wizard.id, "speed") == 30
-    assert spell_buff_bonus(combat, wizard.id, "ac") == 0
-    assert spell_buff_speed_double(combat, wizard.id) is False
+    assert speed_bonus(combat, wizard.id) == 30
+    assert modifiers_for(combat, wizard.id).ac_bonus == 0
+    assert speed_doubled(combat, wizard.id) is False
     broken = _payloads(collector, "concentration_broken")
     assert broken[-1]["spell_id"] == "haste"
     assert broken[-1]["reason"] == "new_spell"

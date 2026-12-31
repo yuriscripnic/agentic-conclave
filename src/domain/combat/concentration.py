@@ -25,7 +25,14 @@ from domain.events.events import (
     SavingThrowResolved,
 )
 from domain.rules.checks import CheckResolver
-from domain.rules.dice import DiceRoller
+from domain.rules.dice import DiceRoller, RollMode
+from domain.rules.effects import (
+    modifiers_for,
+    remove_effect_holding,
+    remove_effects_of_caster,
+    roll_effect_dice,
+    save_roll_mode,
+)
 from domain.rules.spells import bless_d4_bonus
 from domain.world.game import Game
 
@@ -37,13 +44,11 @@ if TYPE_CHECKING:
 BREAK_REASONS: frozenset[str] = frozenset({"damage", "new_spell", "incapacitated"})
 
 
-def _clear_buffs_of(caster_id, spell_id, combat: Combat | None) -> None:
-    """Drop numeric buffs held by the broken concentration (Task 2)."""
+def _clear_effects_of(caster_id, spell_id, combat: Combat | None) -> None:
+    """Drop effects the broken concentration held on every target."""
     if combat is None:
         return
-    for target_id, buff in list(combat.buffs.items()):
-        if buff.caster_id == caster_id and buff.spell_id == spell_id:
-            del combat.buffs[target_id]
+    remove_effects_of_caster(combat, caster_id, spell_id)
 
 
 def _clear_staged_conditions_of(
@@ -87,8 +92,8 @@ def break_concentration(
     """End the caster's concentration, recording ``ConcentrationBroken``.
 
     Returns the dropped spell id, or None when the caster holds nothing.
-    With ``combat`` supplied, numeric buffs that ride the dropped
-    concentration are cleared from the combat's buff store. With ``game``
+    With ``combat`` supplied, effects that ride the dropped concentration
+    are cleared from the combat's effect store. With ``game``
     too, uncommitted staged-save trackers of this caster are dropped and
     their initial condition removed (petrified-condition spec §5).
     """
@@ -100,7 +105,7 @@ def break_concentration(
     if spell_id is None:
         return None
     caster.end_concentration()
-    _clear_buffs_of(caster.id, spell_id, combat)
+    _clear_effects_of(caster.id, spell_id, combat)
     collector.record(ConcentrationBroken(character_id=caster.id, spell_id=spell_id, reason=reason))
     _clear_staged_conditions_of(caster.id, collector, combat, game)
     return spell_id
@@ -124,6 +129,14 @@ def concentration_damage_save(
         return
     dc = max(10, damage // 2)
     modifier = caster.ability_scores.modifier(AbilityType.CONSTITUTION)
+    mode = RollMode.NORMAL
+    if combat is not None:
+        modifiers = modifiers_for(combat, caster.id)
+        mode = save_roll_mode(modifiers, AbilityType.CONSTITUTION)
+        modifier -= roll_effect_dice(dice, modifiers.save_penalty_die)
+        if modifiers.save_bonus_die[0]:
+            modifier += roll_effect_dice(dice, modifiers.save_bonus_die)
+            remove_effect_holding(combat, caster.id, "save_bonus_die")
     # Bless (R9 9b): a blessed saver adds a seeded 1d4 to the roll.
     modifier += bless_d4_bonus(game, caster.id, dice)
     collector.record(
@@ -133,7 +146,7 @@ def concentration_damage_save(
             dc=dc,
         )
     )
-    check = CheckResolver(dice).saving_throw(modifier=modifier, dc=dc)
+    check = CheckResolver(dice).saving_throw(modifier=modifier, dc=dc, mode=mode)
     collector.record(
         SavingThrowResolved(
             character_id=caster.id,
