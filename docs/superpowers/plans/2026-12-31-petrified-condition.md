@@ -75,9 +75,9 @@ tests/conformance/test_spell_conformance.py
 
 **Files:** Modify `src/infrastructure/rules/coverage_report.py`, `tests/docs/test_rules_coverage.py`, `tests/conformance/test_spell_conformance.py`; Regenerate `docs/rules-coverage.md`.
 
-- [ ] **Step 1: update the report** — conditions 15 of 15 with petrified listed; remove the `petrified is not shipped` deviation; active/deferred spell counts 57/228; the transformation bucket 14 → 13; add the spec §7 deviation notes (petrified narrative clauses; flesh_to_stone initial-save speed-0 rider and Magic-action retry not modeled; committed petrification persists); extend conformance for flesh_to_stone and petrified resistance.
-- [ ] **Step 2: regenerate** `docs/rules-coverage.md` via the report builder; freshness gate byte-for-byte.
-- [ ] **Step 3: full suite + commit** — `docs(rules): record the petrified condition in the coverage report`.
+- [x] **Step 1: update the report** — conditions 15 of 15 with petrified listed; remove the `petrified is not shipped` deviation; active/deferred spell counts 57/228; the transformation bucket 14 → 13; add the spec §7 deviation notes (petrified narrative clauses; flesh_to_stone initial-save speed-0 rider and Magic-action retry not modeled; committed petrification persists); extend conformance for flesh_to_stone and petrified resistance.
+- [x] **Step 2: regenerate** `docs/rules-coverage.md` via the report builder; freshness gate byte-for-byte.
+- [x] **Step 3: full suite + commit** — `docs(rules): record the petrified condition in the coverage report`.
 
 ## Self-Review Checklist
 
