@@ -17,6 +17,8 @@ class Weapon:
     damage_die_size: int
     ability: AbilityType = AbilityType.STRENGTH
     range_ft: int = 5
+    #: SRD 5.2 damage type (e.g. "slashing"); empty means untyped.
+    damage_type: str = ""
 
     def __post_init__(self) -> None:
         if not self.weapon_id.strip():

@@ -351,17 +351,15 @@ def test_paralyzed_adjacent_melee_auto_crits_and_blocks_actions() -> None:
     assert result.error_code == "action_unavailable"
 
 
-# --- petrified (documented deviation, R10 spec §3) ------------------------------
+# --- petrified ------------------------------------------------------------------
 
 
-def test_petrified_is_not_shipped_in_the_condition_registry() -> None:
-    """Documented deviation: SRD 5.2 lists Petrified among the conditions,
-    but R4 shipped without it — no ConditionType member, no effects row.
-    R10 documents rather than hides the gap (spec §3): the registry's
-    shipped state is pinned here, and implementing petrified is R4+ work,
-    not an R10 behavior change."""
-    assert "petrified" not in [member.value for member in ConditionType]
-    assert "petrified" not in [condition.value for condition in EFFECTS]
+def test_petrified_is_shipped_in_the_condition_registry() -> None:
+    """SRD 5.2 lists Petrified among the conditions; the registry now ships
+    the member and its effects row (petrified-condition design §2). The full
+    mechanical cases live with the resistance/immunity conformance work."""
+    assert "petrified" in [member.value for member in ConditionType]
+    assert "petrified" in [condition.value for condition in EFFECTS]
 
 
 # --- poisoned ------------------------------------------------------------------

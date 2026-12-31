@@ -21,7 +21,8 @@ from domain.events.events import (
     DeathSaveFailed,
     DroppedUnconscious,
 )
-from domain.rules.conditions import ActiveCondition, ConditionType
+from domain.rules.conditions import ActiveCondition, ConditionType, effects_for
+from domain.rules.damage import resisted_amount
 from domain.rules.dice import DiceRoller
 from domain.world.game import Game
 
@@ -34,6 +35,8 @@ def apply_damage_and_drop(
     damage: int,
     dice: DiceRoller,
     is_critical: bool = False,
+    *,
+    damage_type: str | None = None,
 ) -> None:
     """Apply ``damage``, record ``DamageApplied``, then run the R5 drop path.
 
@@ -45,25 +48,37 @@ def apply_damage_and_drop(
     instead — unless the save already broke it, in which case the later
     break is a no-op (one event per break).
     """
+    effects = effects_for(target)
+    applied = resisted_amount(
+        damage,
+        damage_type,
+        resistances=effects.damage_resistances,
+        immunities=effects.damage_immunities,
+    )
     hp_before = target.hit_points.current
-    target.apply_damage(damage)
+    target.apply_damage(applied)
     collector.record(
         DamageApplied(
             character_id=target.id,
-            amount=damage,
+            amount=applied,
             hp_before=hp_before,
             hp_after=target.hit_points.current,
+            damage_type=damage_type or "",
         )
     )
+    if applied <= 0:
+        # Zero damage (immunity) never forces a concentration save or a
+        # drop/death path.
+        return
     if target.concentrating_on is not None:
-        concentration_damage_save(game, target, collector, dice, damage, combat)
+        concentration_damage_save(game, target, collector, dice, applied, combat)
     # R5 drop path (Task 3): every hit that leaves the target at 0 hp is a
     # drop. Task 4's branches come first: massive damage (the damage that
     # REMAINS after the target is down — SRD 5.2: "damage reduces you to 0
     # hit points... the remaining damage equals or exceeds your Hit Point
     # maximum") kills outright, and damage to an already-0-hp target is
     # automatic death-save failures (two on a critical).
-    remaining = damage - hp_before
+    remaining = applied - hp_before
     if remaining >= target.hit_points.maximum:
         confirm_death(game, combat, collector, target.id)
     elif target.hit_points.current == 0:

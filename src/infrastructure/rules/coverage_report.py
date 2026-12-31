@@ -178,11 +178,15 @@ def _conditions_section() -> list[str]:
         "",
         "Implemented: " + ", ".join(sorted(implemented)) + ".",
         "",
-        "Not implemented: " + ", ".join(missing) + ".",
-        "`petrified` is a documented deviation (see below). `charmed` gates",
-        "attacks and spell attacks at the charmer; `exhaustion` is implemented",
-        "as a level-keyed track (EXHAUSTION_EFFECTS) resolving at its SRD 5.2",
-        "points, so its row lives outside the single-row table counted above.",
+        (
+            "Not implemented: " + ", ".join(missing) + "."
+            if missing
+            else "Not implemented: none — the SRD 5.2 condition list is fully covered."
+        ),
+        "`charmed` gates attacks and spell attacks at the charmer; `exhaustion`",
+        "is implemented as a level-keyed track (EXHAUSTION_EFFECTS) resolving",
+        "at its SRD 5.2 points, so its row lives outside the single-row table",
+        "counted above.",
     ]
     return lines
 
@@ -363,7 +367,6 @@ _DEVIATIONS: tuple[str, ...] = (
     " template docstring (R9 Task 4);",
     "- even line widths and origin-walled sphere/cube asymmetry are pinned by"
     " the property cases rather than left ambiguous (R9 Task 4);",
-    "- petrified is not shipped in the condition registry (R4);",
     "- paralyzed/stunned STR/DEX save auto-fail is unreachable through public entry points (R4);",
     "- unarmored AC is the authored statblock state, not a computed 10 + Dex"
     " (R7); armored AC is data-driven from armor.toml (row 28);",

@@ -2087,3 +2087,28 @@ def test_duration_buff_ticks_down_at_end_of_turn_and_expires() -> None:
     engine.advance_turn(game, combat, collector)  # and ends -> expiry
 
     assert fighter.id not in combat.buffs
+
+
+# --- damage-type recording (petrified-condition Task 1) -------------------------
+
+
+def test_damage_applied_records_damage_type() -> None:
+    hero = _fighter()
+    hero.equipped_weapon = Weapon(
+        weapon_id="longsword",
+        name="Longsword",
+        damage_die_count=1,
+        damage_die_size=8,
+        damage_type="slashing",
+    )
+    seed = _seed_with_rolls([16, 10, 15])
+    game, engine, combat, collector, enemy_id = _attack_setup(hero, seed)
+
+    result = engine.resolve(
+        game, combat, AttackProposal(actor_id=hero.id, target_id=enemy_id), collector
+    )
+
+    assert result.valid is True
+    assert (
+        _payloads(collector, "damage_applied")[-1]["damage_type"] == "slashing"
+    )

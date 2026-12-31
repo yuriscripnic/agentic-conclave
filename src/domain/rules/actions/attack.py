@@ -420,4 +420,5 @@ class AttackResolver:
             damage,
             is_critical=is_critical,
             dice=self._dice,
+            damage_type=weapon.damage_type,
         )

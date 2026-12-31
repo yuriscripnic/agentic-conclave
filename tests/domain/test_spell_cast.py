@@ -2276,3 +2276,39 @@ def test_expeditious_retreat_self_buff_survives_a_concentration_recast(ruleset):
     broken = _payloads(collector, "concentration_broken")
     assert broken[-1]["spell_id"] == "haste"
     assert broken[-1]["reason"] == "new_spell"
+
+
+# -- damage-type recording (petrified-condition Task 1) ---------------------------
+
+
+def test_damage_applied_records_damage_type(ruleset):
+    # Spell attack damage path: fire_bolt (fire).
+    engine, combat, collector, game, wizard, goblin = _spell_setup(
+        ruleset, _seed_wizard_then(11)
+    )
+    proposal = SpellCastProposal(
+        actor_id=wizard.id, spell_id="fire_bolt", target_id=goblin.id
+    )
+    assert engine.resolve(game, combat, proposal, collector).valid
+    assert _payloads(collector, "damage_applied")[-1]["damage_type"] == "fire"
+
+    # Auto damage path: magic_missile (force).
+    engine, combat, collector, game, wizard, goblin = _spell_setup(ruleset)
+    proposal = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="magic_missile",
+        target_id=goblin.id,
+        slot_level=1,
+    )
+    assert engine.resolve(game, combat, proposal, collector).valid
+    assert _payloads(collector, "damage_applied")[-1]["damage_type"] == "force"
+
+    # Save damage path: sacred_flame (radiant), failed save deals damage.
+    engine, combat, collector, game, wizard, goblin = _spell_setup(
+        ruleset, _seed_wizard_then(5)
+    )
+    proposal = SpellCastProposal(
+        actor_id=wizard.id, spell_id="sacred_flame", target_id=goblin.id
+    )
+    assert engine.resolve(game, combat, proposal, collector).valid
+    assert _payloads(collector, "damage_applied")[-1]["damage_type"] == "radiant"

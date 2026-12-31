@@ -97,6 +97,7 @@ class DamageApplied(BaseEvent):
     amount: int
     hp_before: int
     hp_after: int
+    damage_type: str = ""
 
 
 @dataclass(frozen=True)

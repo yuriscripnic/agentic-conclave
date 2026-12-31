@@ -220,7 +220,7 @@ def _weapons(directory: Path) -> dict[str, Weapon]:
                 f"{where} die size must be one of {DIE_SIZES}, got d{die_size}"
             )
         ability = _string(row, "ability", where)
-        _string(row, "damage_type", where)  # recorded now; R3/R9 consume it
+        damage_type = _string(row, "damage_type", where)
         try:
             ability_type = AbilityType(ability)
         except ValueError:
@@ -234,6 +234,7 @@ def _weapons(directory: Path) -> dict[str, Weapon]:
             damage_die_size=die_size,
             ability=ability_type,
             range_ft=_positive(row, "range_ft", where),
+            damage_type=damage_type,
         )
     return weapons
 

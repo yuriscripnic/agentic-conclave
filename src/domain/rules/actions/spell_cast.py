@@ -801,6 +801,7 @@ class SpellCastResolver:
             damage,
             is_critical=roll.is_critical,
             dice=self._dice,
+            damage_type=spell.damage_type,
         )
         # Deviation closure C3c (guiding bolt): the hit illuminates the
         # target — the next attack roll against it by an attacker other
@@ -909,7 +910,13 @@ class SpellCastResolver:
             if check.success:
                 damage = damage // 2
             apply_damage_and_drop(
-                game, combat, collector, target, max(0, damage), dice=self._dice
+                game,
+                combat,
+                collector,
+                target,
+                max(0, damage),
+                dice=self._dice,
+                damage_type=spell.damage_type,
             )
         # Deviation-closures C3a: an aoe_save_damage row may carry a
         # condition rider (sunburst's blindness) — a failed save lands it
@@ -1114,7 +1121,13 @@ class SpellCastResolver:
             0, self._dice.roll(count, size).total + spell.damage_bonus
         )
         apply_damage_and_drop(
-            game, combat, collector, target, damage, dice=self._dice
+            game,
+            combat,
+            collector,
+            target,
+            damage,
+            dice=self._dice,
+            damage_type=spell.damage_type,
         )
 
     def _identity_check(

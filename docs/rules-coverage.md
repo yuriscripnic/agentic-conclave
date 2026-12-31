@@ -36,15 +36,15 @@ the action pool (R3 spec §1), and resolves through `MoveResolver`
 
 ## Conditions
 
-Implemented: 14 of the 15 SRD 5.2 conditions (SRD 5.2, Appendix A).
+Implemented: 15 of the 15 SRD 5.2 conditions (SRD 5.2, Appendix A).
 
-Implemented: blinded, charmed, deafened, exhausted, frightened, grappled, incapacitated, invisible, paralyzed, poisoned, prone, restrained, stunned, unconscious.
+Implemented: blinded, charmed, deafened, exhausted, frightened, grappled, incapacitated, invisible, paralyzed, petrified, poisoned, prone, restrained, stunned, unconscious.
 
-Not implemented: petrified.
-`petrified` is a documented deviation (see below). `charmed` gates
-attacks and spell attacks at the charmer; `exhaustion` is implemented
-as a level-keyed track (EXHAUSTION_EFFECTS) resolving at its SRD 5.2
-points, so its row lives outside the single-row table counted above.
+Not implemented: none — the SRD 5.2 condition list is fully covered.
+`charmed` gates attacks and spell attacks at the charmer; `exhaustion`
+is implemented as a level-keyed track (EXHAUSTION_EFFECTS) resolving
+at its SRD 5.2 points, so its row lives outside the single-row table
+counted above.
 
 ## Skills
 
@@ -106,7 +106,6 @@ SRD 5.2 deviations the R1-R9 programmes and the Part IV closure plans deliberate
 - magic missile rolls one damage roll for all darts, not one per dart (R9);
 - corner-touch exemption in `_cell_blocks` vs the "no corner-peeking" template docstring (R9 Task 4);
 - even line widths and origin-walled sphere/cube asymmetry are pinned by the property cases rather than left ambiguous (R9 Task 4);
-- petrified is not shipped in the condition registry (R4);
 - paralyzed/stunned STR/DEX save auto-fail is unreachable through public entry points (R4);
 - unarmored AC is the authored statblock state, not a computed 10 + Dex (R7); armored AC is data-driven from armor.toml (row 28);
 - Sneak Attack triggers only on advantage-mode hits, not on the other-adjacent-enemy rule (R8);

@@ -46,6 +46,7 @@ def _statblock_command(entry: dict[str, Any], index: int, ruleset: Ruleset) -> A
             # migration to "not change a single roll", and the shipped scimitar
             # is Finesse→DEX in data. Switching becomes a re-tuned-eval change.
             range_ft=weapon.range_ft,
+            damage_type=weapon.damage_type,
         ),
         xp_value=statblock.xp,
     )

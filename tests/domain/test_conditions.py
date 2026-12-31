@@ -107,6 +107,21 @@ def test_charmed_row_is_empty_gating_only() -> None:
     assert EFFECTS[ConditionType.CHARMED] == ConditionEffects()
 
 
+def test_petrified_condition_effects_are_the_srd_row() -> None:
+    from domain.rules.damage import DAMAGE_TYPES
+
+    row = EFFECTS[ConditionType.PETRIFIED]
+    assert row.auto_fail_saves == frozenset(
+        {AbilityType.STRENGTH, AbilityType.DEXTERITY}
+    )
+    assert row.attacks_against_you is RollMode.ADVANTAGE
+    assert row.speed_zero is True
+    assert row.blocks_actions is True
+    assert row.damage_resistances == DAMAGE_TYPES
+    assert row.damage_immunities == frozenset()
+    assert row.condition_immunities == frozenset({ConditionType.POISONED})
+
+
 def test_exhaustion_rows_match_srd_levels() -> None:
     assert set(EXHAUSTION_EFFECTS) == {1, 2, 3, 4, 5, 6}
     # Levels 1, 4 and 6 carry the empty row: speed -10 and HP-max halving are
@@ -190,6 +205,26 @@ class TestCombine:
         assert result.auto_fail_checks_sight is True
         assert result.auto_fail_saves == frozenset(
             {AbilityType.DEXTERITY, AbilityType.STRENGTH}
+        )
+
+    def test_resistance_and_immunity_fields_union(self) -> None:
+        result = combine(
+            [
+                ConditionEffects(
+                    damage_resistances=frozenset({"fire"}),
+                    damage_immunities=frozenset({"cold"}),
+                    condition_immunities=frozenset({ConditionType.POISONED}),
+                ),
+                ConditionEffects(
+                    damage_resistances=frozenset({"cold"}),
+                    condition_immunities=frozenset({ConditionType.CHARMED}),
+                ),
+            ]
+        )
+        assert result.damage_resistances == frozenset({"fire", "cold"})
+        assert result.damage_immunities == frozenset({"cold"})
+        assert result.condition_immunities == frozenset(
+            {ConditionType.POISONED, ConditionType.CHARMED}
         )
 
 
@@ -460,6 +495,29 @@ class TestEngineConditionManagement:
         )
         assert result.valid is False
         assert result.error_code == "invalid_target"
+
+    def test_immune_condition_application_is_a_noop(self) -> None:
+        engine, game, combat, collector, fighter, goblin = self._setup()
+        assert engine.apply_condition(
+            game, combat, collector, goblin.id,
+            ActiveCondition(ConditionType.PETRIFIED),
+        ).valid
+        applied_before = len(self._applied(collector))
+
+        result = engine.apply_condition(
+            game, combat, collector, goblin.id,
+            ActiveCondition(
+                ConditionType.POISONED,
+                source_id=fighter.id,
+                save_ability=AbilityType.CONSTITUTION,
+                save_dc=13,
+            ),
+        )
+
+        assert result.valid is True
+        assert not goblin.has_condition(ConditionType.POISONED)
+        assert goblin.has_condition(ConditionType.PETRIFIED)
+        assert len(self._applied(collector)) == applied_before
 
     def test_remove_defeated_reason_allows_defeated_target(self) -> None:
         engine, game, combat, collector, fighter, goblin = self._setup()

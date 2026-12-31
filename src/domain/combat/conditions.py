@@ -21,6 +21,7 @@ from domain.rules.conditions import (
     EXHAUSTION_EFFECTS,
     ActiveCondition,
     ConditionType,
+    effects_for,
 )
 from domain.world.game import Game
 
@@ -42,6 +43,11 @@ def apply_condition(
     target = game.characters.get(target_id)
     if target is None or target.is_defeated():
         return ValidationResult.reject("invalid target", "invalid_target")
+    # Condition immunity (petrified's poisoned immunity, spec §4): the
+    # immune creature simply ignores the application — success, no stored
+    # row, no ConditionApplied event.
+    if condition.type in effects_for(target).condition_immunities:
+        return ValidationResult.ok()
     # Exhaustion carries its SRD 5.2 track level (1-6); anything else is not
     # a well-formed exhaustion application.
     if condition.type is ConditionType.EXHAUSTED:

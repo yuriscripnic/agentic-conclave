@@ -23,6 +23,7 @@ class WeaponSpec:
     damage_die_size: int
     ability: str = "strength"
     range_ft: int = 5
+    damage_type: str = ""
 
 
 def weapon_spec(ruleset: Ruleset, weapon_id: str) -> WeaponSpec:
@@ -37,6 +38,7 @@ def weapon_spec(ruleset: Ruleset, weapon_id: str) -> WeaponSpec:
         if isinstance(weapon.ability, AbilityType)
         else str(weapon.ability),
         range_ft=weapon.range_ft,
+        damage_type=weapon.damage_type,
     )
 
 

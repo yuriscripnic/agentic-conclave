@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Iterable, Protocol
+from typing import Protocol
 
 from domain.character.abilities import AbilityType
 from domain.common.ids import CharacterId
+from domain.rules.damage import DAMAGE_TYPES
 from domain.rules.dice import RollMode
 
 
@@ -19,6 +21,7 @@ class ConditionType(StrEnum):
     INCAPACITATED = "incapacitated"
     INVISIBLE = "invisible"
     PARALYZED = "paralyzed"
+    PETRIFIED = "petrified"
     POISONED = "poisoned"
     PRONE = "prone"
     RESTRAINED = "restrained"
@@ -54,6 +57,11 @@ class ConditionEffects:
     blocks_actions: bool = False
     attacks_within_5ft_auto_crit: bool = False
     attacks_within_5ft_advantage: bool = False
+    damage_resistances: frozenset[str] = field(default_factory=frozenset)
+    damage_immunities: frozenset[str] = field(default_factory=frozenset)
+    condition_immunities: frozenset[ConditionType] = field(
+        default_factory=frozenset
+    )
 
 
 _E: dict[ConditionType, ConditionEffects] = {
@@ -84,6 +92,16 @@ _E: dict[ConditionType, ConditionEffects] = {
         blocks_actions=True,
         attacks_within_5ft_auto_crit=True,
         attacks_within_5ft_advantage=True,
+    ),
+    ConditionType.PETRIFIED: ConditionEffects(
+        attacks_against_you=RollMode.ADVANTAGE,
+        auto_fail_saves=frozenset(
+            {AbilityType.STRENGTH, AbilityType.DEXTERITY}
+        ),
+        speed_zero=True,
+        blocks_actions=True,
+        damage_resistances=DAMAGE_TYPES,
+        condition_immunities=frozenset({ConditionType.POISONED}),
     ),
     ConditionType.POISONED: ConditionEffects(
         your_attack_rolls=RollMode.DISADVANTAGE,
@@ -141,7 +159,8 @@ EXHAUSTION_EFFECTS: dict[int, ConditionEffects] = {
 class _Conditioned(Protocol):
     """Minimal structural view of a character carrying active conditions."""
 
-    conditions: Iterable[ActiveCondition]
+    @property
+    def conditions(self) -> Sequence[ActiveCondition]: ...
 
 
 def _combine_modes(a: RollMode, b: RollMode) -> RollMode:
@@ -186,6 +205,15 @@ def combine(rows: list[ConditionEffects]) -> ConditionEffects:
         ),
         attacks_within_5ft_advantage=any(
             r.attacks_within_5ft_advantage for r in rows
+        ),
+        damage_resistances=frozenset().union(
+            *(r.damage_resistances for r in rows)
+        ),
+        damage_immunities=frozenset().union(
+            *(r.damage_immunities for r in rows)
+        ),
+        condition_immunities=frozenset().union(
+            *(r.condition_immunities for r in rows)
         ),
     )
 
