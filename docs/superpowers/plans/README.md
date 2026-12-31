@@ -169,9 +169,9 @@ levels 1-20, and the reaction economy finished. Programme design:
 | # | Plan file | Covers | Status |
 |---|-----------|--------|--------|
 | 32 | `2026-12-31-petrified-condition.md` | Petrified condition, damage resistance/immunity layer, condition immunity, staged-save tracker, `flesh_to_stone` | Planned |
-| 33 | `2026-12-31-reaction-economy-completion.md` | Readied-action triggers, reaction-cast spells (`feather_fall`, `shield`, `counterspell`), weapon reach, factory/UI wiring | Planned |
+| 33 | `2026-12-31-effect-modifier-layer.md` | Generalised active-effect modifier layer + defensive/offensive buffs and debuffs: 27 spells | Planned |
 | 34 | `2026-12-31-restoration-life-effects.md` | Heal/revive/remove-condition/temp-HP/max-HP vocabulary: 13 spells | Planned |
-| 35 | `2026-12-31-effect-modifier-layer.md` | Generalised active-effect modifier layer + defensive/offensive buffs and debuffs: 28 spells | Planned |
+| 35 | `2026-12-31-reaction-economy-completion.md` | Readied-action triggers, reaction-cast spells (`feather_fall`, `shield`, `counterspell`), weapon reach, factory/UI wiring | Planned |
 | 36 | `2026-12-31-mobility-and-teleport.md` | Movement modes and teleport primitives: 11 spells | Planned |
 | 37 | `2026-12-31-vision-light-detection.md` | Vision/sense effects and light/obscurity: 17 spells | Planned |
 | 38 | `2026-12-31-mental-control.md` | Charm, domination, command and forced behavior: 12 spells | Planned |
