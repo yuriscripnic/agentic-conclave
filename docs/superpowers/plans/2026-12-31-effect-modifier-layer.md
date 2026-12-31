@@ -67,9 +67,9 @@ tests/domain/... / tests/infrastructure/rules/test_ruleset_loader.py / tests/con
 
 **Interfaces:** `SpellCastProposal.choice: str = ""`; `SpellData.choices: tuple[str, ...] = ()`; `CHOICE_KINDS` selects choice-dependent modifiers; `Character.creature_type: str = "humanoid"` additive (statblocks rows set `"humanoid"`); protection_from_evil_and_good checks the SRD creature-type list; invisibility removes INVISIBLE when its target makes an attack roll or casts a spell (greater_invisibility does not) and removes the condition when the effect is removed by concentration/duration. `_dispatch_effect` applies `buff` effects to the target (self/touch/range per row). Loader validates choices and new rows.
 
-- [ ] **Step 1: failing tests** — `test_choice_required_and_closed_on_choice_spells`; `test_mage_armor_sets_base_ac_13_plus_dex_without_armor`; `test_blur_gives_attacks_against_disadvantage`; `test_foresight_grants_advantage_and_disadvantage_against`; `test_mind_blank_immune_to_psychic_and_charmed`; `test_protection_from_energy_resists_chosen_type`; `test_stoneskin_resists_physical_types`; `test_invisibility_ends_on_attack_and_on_concentration_break`; `test_protection_from_evil_blocks_fiend_attacks_and_charm`; loader tests.
-- [ ] **Step 2: FAIL** → **Step 3: implement** → **Step 4: PASS**
-- [ ] **Step 5: full suite + commit** — `feat(rules): defensive buff spells on the effect layer`.
+- [x] **Step 1: failing tests** — `test_choice_required_and_closed_on_choice_spells`; `test_mage_armor_sets_base_ac_13_plus_dex_without_armor`; `test_blur_gives_attacks_against_disadvantage`; `test_foresight_grants_advantage_and_disadvantage_against`; `test_mind_blank_immune_to_psychic_and_charmed`; `test_protection_from_energy_resists_chosen_type`; `test_stoneskin_resists_physical_types`; `test_invisibility_ends_on_attack_and_on_concentration_break`; `test_protection_from_evil_blocks_fiend_attacks_and_charm`; loader tests.
+- [x] **Step 2: FAIL** → **Step 3: implement** → **Step 4: PASS**
+- [x] **Step 5: full suite + commit** — `feat(rules): defensive buff spells on the effect layer`.
 
 ### Task 3: Roll-modifier spells (8)
 
