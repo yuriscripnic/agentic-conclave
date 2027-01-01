@@ -169,7 +169,7 @@ levels 1-20, and the reaction economy finished. Programme design:
 | # | Plan file | Covers | Status |
 |---|-----------|--------|--------|
 | 32 | `2026-12-31-petrified-condition.md` | Petrified condition, damage resistance/immunity layer, condition immunity, staged-save tracker, `flesh_to_stone` | Complete |
-| 33 | `2026-12-31-effect-modifier-layer.md` | Generalised active-effect modifier layer + defensive/offensive buffs and debuffs: 27 spells | Planned |
+| 33 | `2026-12-31-effect-modifier-layer.md` | Generalised active-effect modifier layer + defensive/offensive buffs and debuffs: 27 spells | Complete |
 | 34 | `2026-12-31-restoration-life-effects.md` | Heal/revive/remove-condition/temp-HP/max-HP vocabulary: 13 spells | Planned |
 | 35 | `2026-12-31-reaction-economy-completion.md` | Readied-action triggers, reaction-cast spells (`feather_fall`, `shield`, `counterspell`), weapon reach, factory/UI wiring | Planned |
 | 36 | `2026-12-31-mobility-and-teleport.md` | Movement modes and teleport primitives: 11 spells | Planned |
@@ -209,6 +209,26 @@ Parked minors: zero-damage early-return direct test; staged success does not
 end the caster's concentration (spec §5 item 3; candidate deviation note in a
 docs pass); loader deferred rows bypass staged validation; duplicate conformance
 assertions.
+
+Row 33 completion note: all six tasks shipped and reviewed clean (code commits
+81838b9, fd851c1, e853aa9, 0faeaf7 + fix b3a7a9b, 4fed478 + fix 0695324, a0c3aeb;
+final-review fix wave 9162cdc; tick commits through 797d916). `Combat.buffs` /
+`ActiveBuff` / `spell_buff_*` are retired in favour of `Combat.effects` /
+`ActiveEffect` / `EffectModifiers` (`src/domain/rules/effects.py`), consulted
+through one combined lookup at AC, attack, save, check, damage, movement,
+healing, death-save and duration/concentration sites. 27 spells are active:
+12 defensive buffs (choice plumbing + `creature_type` for protection_from_evil),
+8 roll-modifier spells (`save_buff` verb, one-shot guidance/resistance dice,
+repeat saves, warding_bond transfer), 4 reactive buffs (fire_shield,
+death_ward, mirror_image, sanctuary), 3 granted actions/movement (jump,
+true_strike `weapon_attack` verb, dragons_breath `BREATH_WEAPON` action +
+`BreathWeaponResolver`). Coverage: 84 active / 201 deferred (285 total),
+20 actions; 21 deviation lines registered. Final whole-plan review found no
+Critical/Important; the fix wave added the missing bless d4 on spell attacks
+and registered the death-save bane, concentration-duration, stabilize-Medicina
+and breath-origin deviations. Controller full suite at 797d916: 1641 passed,
+3 deselected, 1 warning; after fix wave 9162cdc: 1642 passed (implementer).
+Parked minors in the plan ledger; none block the roadmap.
 
 ## Known documentation gaps (resolve before the corresponding plan)
 
