@@ -7,13 +7,15 @@ from domain.character.character import Character, CharacterClass
 from domain.character.weapon import Weapon
 from domain.combat.concentration import end_invisibility_on_action
 from domain.combat.damage import apply_damage_and_drop
-from domain.combat.state import Combat
+from domain.combat.state import ActiveEffect, Combat
 from domain.events.collector import EventCollector
 from domain.events.events import (
     ActionRejected,
     AttackRequested,
     AttackResolved,
     SneakAttackApplied,
+    SpellEffectApplied,
+    SpellSaveResolved,
 )
 from domain.rules.actions.base import (
     ActionType,
@@ -33,10 +35,15 @@ from domain.rules.conditions_sight import fear_source_in_sight
 from domain.rules.defense import effective_ac
 from domain.rules.dice import DiceRoller, RollMode
 from domain.rules.effects import (
+    FIRE_SHIELD_RETALIATION_TYPE,
     attack_roll_mode,
+    effects_of_kind,
     modifiers_for,
     protected_from_creature_type,
+    remove_effect_entry,
+    remove_effect_holding,
     roll_effect_dice,
+    save_roll_mode,
     target_attack_roll_mode,
 )
 from domain.rules.progression import proficiency_bonus
@@ -45,6 +52,88 @@ from domain.space.board import CoverLevel
 from domain.space.geometry import cover_between, distance_ft, line_of_sight
 from domain.space.square import Square
 from domain.world.game import Game
+
+
+def sanctuary_blocks_attack(
+    dice: DiceRoller,
+    checks: CheckResolver,
+    game: Game,
+    combat: Combat,
+    collector: EventCollector,
+    attacker: Character,
+    target: Character,
+) -> bool:
+    """Sanctuary ward check before an attack roll (design §5).
+
+    An attacker targeting the warded creature makes a Wisdom saving throw
+    against the sanctuary caster's spell DC (stored on the active effect at
+    cast time). A successful save lets the attack roll proceed; a failure
+    loses the attack and records ``SpellEffectApplied(kind="sanctuary_blocked")``.
+    Any saving-throw modifiers on the attacker apply, like any other save.
+    """
+    effects = effects_of_kind(combat, target.id, "sanctuary")
+    if not effects:
+        return False
+    effect = effects[0]
+    dc = effect.save_dc
+    if dc <= 0:
+        return False
+    modifiers = modifiers_for(combat, attacker.id)
+    mode = save_roll_mode(modifiers, AbilityType.WISDOM)
+    modifier = attacker.ability_scores.modifier(AbilityType.WISDOM)
+    modifier += modifiers.save_bonus
+    modifier -= roll_effect_dice(dice, modifiers.save_penalty_die)
+    if modifiers.save_bonus_die[0]:
+        modifier += roll_effect_dice(dice, modifiers.save_bonus_die)
+        remove_effect_holding(combat, attacker.id, "save_bonus_die")
+    modifier += bless_d4_bonus(game, attacker.id, dice)
+    check = checks.saving_throw(modifier=modifier, dc=dc, mode=mode)
+    collector.record(
+        SpellSaveResolved(
+            character_id=attacker.id,
+            spell_id=effect.spell_id,
+            ability="wis",
+            total=check.total,
+            dc=dc,
+            success=check.success,
+        )
+    )
+    if check.success:
+        return False
+    collector.record(
+        SpellEffectApplied(
+            character_id=target.id,
+            spell_id=effect.spell_id,
+            kind="sanctuary_blocked",
+        )
+    )
+    return True
+
+
+def consume_mirror_image_hit(
+    dice: DiceRoller, combat: Combat, target: Character
+) -> ActiveEffect | None:
+    """Resolve a hit against a mirror_image ward (design §5).
+
+    Rolls one d6 per remaining duplicate; if any rolls 3 or higher, one
+    duplicate is destroyed and the hit is redirected (the function returns
+    the effect; the caller records the event and turns the hit into a miss).
+    The effect ends when the last duplicate is destroyed.
+    """
+    effects = effects_of_kind(combat, target.id, "mirror_image")
+    if not effects:
+        return None
+    effect = effects[0]
+    if effect.value <= 0:
+        remove_effect_entry(combat, target.id, effect)
+        return None
+    rolls = [dice.roll(1, 6).total for _ in range(effect.value)]
+    if not any(value >= 3 for value in rolls):
+        return None
+    effect.value -= 1
+    if effect.value <= 0:
+        remove_effect_entry(combat, target.id, effect)
+    return effect
 
 
 class AttackResolver:
@@ -313,9 +402,22 @@ class AttackResolver:
         # the Attack action only, never to the reaction.
         attacks = 1 if reaction else 1 + self._extra_attack_count(actor)
         for index in range(attacks):
-            if index > 0 and target.is_dead():
+            if index > 0 and (target.is_dead() or actor.is_defeated()):
                 # A dead target is out; a dying or stabilized one (0 hp,
                 # unconscious) can still be attacked (pre-ruled, R8 spec §3).
+                # An attacker downed mid-action (e.g. fire_shield retaliation)
+                # does not swing again.
+                break
+            # Sanctuary (design §5): a failed Wisdom save loses the attack
+            # before its roll; the action (or reaction) is still consumed.
+            if sanctuary_blocks_attack(
+                self._dice, self._checks, game, combat, collector, actor, target
+            ):
+                if index == 0:
+                    if reaction:
+                        combat.spend_reaction(actor.id)
+                    else:
+                        combat.economy.use(ActionType.ATTACK)
                 break
             self._resolve_single_attack(
                 game,
@@ -407,6 +509,18 @@ class AttackResolver:
             total = roll.total
             hit = roll.hit
             is_critical = roll.is_critical
+        # Mirror image (design §5): a hit against the warded target rolls a
+        # d6 per remaining duplicate after the attack roll and before any
+        # damage dice; a 3+ redirects the hit to a duplicate (a miss), even
+        # on a critical or auto-crit hit.
+        redirected_effect = None
+        if hit:
+            redirected_effect = consume_mirror_image_hit(
+                self._dice, combat, target
+            )
+            if redirected_effect is not None:
+                hit = False
+                is_critical = False
         collector.record(
             AttackResolved(
                 attacker_id=actor.id,
@@ -419,6 +533,14 @@ class AttackResolver:
                 critical=is_critical,
             )
         )
+        if redirected_effect is not None:
+            collector.record(
+                SpellEffectApplied(
+                    character_id=target.id,
+                    spell_id=redirected_effect.spell_id,
+                    kind="mirror_image_redirected",
+                )
+            )
         # invisibility ends for its target after the attack roll (design §5).
         end_invisibility_on_action(game, combat, collector, actor)
         if consume_action:
@@ -457,3 +579,77 @@ class AttackResolver:
             dice=self._dice,
             damage_type=weapon.damage_type,
         )
+        self._fire_shield_retaliation(
+            game, combat, collector, actor, target, weapon, target_square
+        )
+
+    def _within_five_feet(
+        self,
+        combat: Combat,
+        actor_id,
+        target_id,
+        target_square: Square | None = None,
+    ) -> bool:
+        """True when the two combatants are within 5 ft (no board: melee range)."""
+        if combat.board is None:
+            return True
+        actor_square = combat.positions.get(actor_id)
+        other_square = (
+            target_square
+            if target_square is not None
+            else combat.positions.get(target_id)
+        )
+        if actor_square is None or other_square is None:
+            return False
+        return (
+            distance_ft(
+                actor_square,
+                other_square,
+                diagonal_rule=self._diagonal_rule,
+            )
+            <= 5
+        )
+
+    def _fire_shield_retaliation(
+        self,
+        game: Game,
+        combat: Combat,
+        collector: EventCollector,
+        actor: Character,
+        target: Character,
+        weapon: Weapon,
+        target_square: Square | None = None,
+    ) -> None:
+        """Melee hit within 5 ft on a fire_shield bearer burns the attacker.
+
+        Only melee weapon attacks (range <= 5 ft) at 5 ft or less trigger the
+        shield (design §5); a non-board fight treats a melee-range weapon as
+        within reach. The retaliation is 2d8 of the other type, seeded.
+        """
+        if weapon.range_ft > 5:
+            return
+        if not self._within_five_feet(
+            combat, actor.id, target.id, target_square=target_square
+        ):
+            return
+        for effect in effects_of_kind(combat, target.id, "fire_shield"):
+            retaliation_type = FIRE_SHIELD_RETALIATION_TYPE.get(effect.choice)
+            if retaliation_type is None:
+                continue
+            amount = self._dice.roll(2, 8).total
+            collector.record(
+                SpellEffectApplied(
+                    character_id=target.id,
+                    spell_id=effect.spell_id,
+                    kind="fire_shield_retaliated",
+                )
+            )
+            apply_damage_and_drop(
+                game,
+                combat,
+                collector,
+                actor,
+                amount,
+                dice=self._dice,
+                damage_type=retaliation_type,
+            )

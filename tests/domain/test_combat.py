@@ -2331,3 +2331,52 @@ def test_effect_repeat_save_ends_effect_on_success_and_keeps_on_failure() -> Non
     recoveries = _payloads(collector, "recovery_save_resolved")
     assert recoveries[-1]["success"] is True
     assert active_effects(combat, fighter.id) == []
+
+
+def test_death_ward_effect_intercepts_a_drop_to_zero_once() -> None:
+    from domain.combat.damage import apply_damage_and_drop
+    from domain.rules.effects import add_effect
+
+    fighter = _fighter()
+    goblin = _goblin()
+    fighter.apply_damage(7)  # 5/12 hp
+    game = _game(fighter, goblin)
+    engine, combat, collector = _start(DiceRoller(seed=7), game)
+    add_effect(
+        combat,
+        ActiveEffect(
+            spell_id="death_ward",
+            caster_id=fighter.id,
+            target_id=fighter.id,
+            kind="death_ward",
+            modifiers=EFFECT_KINDS["death_ward"],
+            rounds_remaining=4800,
+        ),
+    )
+    collector.drain()
+
+    apply_damage_and_drop(
+        game, combat, collector, fighter, 12, DiceRoller(seed=1), damage_type="necrotic"
+    )
+
+    assert fighter.hit_points.current == 1
+    assert active_effects(combat, fighter.id) == []
+    assert fighter.id not in combat.dying
+    assert not fighter.has_condition(ConditionType.UNCONSCIOUS)
+    payloads = [e.payload for e in collector.events]
+    assert any(
+        p["kind"] == "death_ward_triggered"
+        for p in payloads
+        if "kind" in p
+    )
+    damage = [p for p in payloads if "hp_after" in p][-1]
+    assert damage["amount"] == 4
+    assert damage["hp_after"] == 1
+
+    # The ward is spent: a second drop runs the ordinary drop path.
+    apply_damage_and_drop(
+        game, combat, collector, fighter, 5, DiceRoller(seed=1), damage_type="necrotic"
+    )
+    assert fighter.hit_points.current == 0
+    assert fighter.has_condition(ConditionType.UNCONSCIOUS)
+    assert fighter.id in combat.dying

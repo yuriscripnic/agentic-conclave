@@ -991,3 +991,137 @@ def test_shipped_roll_modifier_spell_rows_are_active() -> None:
     assert ruleset.spell("magic_weapon").casting_time == "bonus_action"
     assert set(ruleset.spell("enlarge_reduce").classes) == {"wizard"}
     assert set(ruleset.spell("warding_bond").classes) == {"cleric"}
+
+
+# --- effect-modifier layer Task 4: reactive buff rows ---------------------------
+
+
+def _reactive_buff_fields(**overrides: object) -> dict[str, object]:
+    fields: dict[str, object] = {
+        "spell_id": '"test_ward"',
+        "name": '"Test Ward"',
+        "level": 4,
+        "classes": '["fighter"]',
+        "casting_time": '"action"',
+        "range_ft": 0,
+        "aoe": '""',
+        "concentration": "false",
+        "ritual": "false",
+        "effect": '"buff"',
+        "damage_die_count": 0,
+        "damage_die_size": 0,
+        "damage_type": '""',
+        "scaling": '"none"',
+        "save_ability": '""',
+        "save_success": '""',
+        "condition": '""',
+        "duration_rounds": 100,
+        "buff_kind": '"fire_shield"',
+        "buff_value": 0,
+        "choices": '["cold", "fire"]',
+        "status": '"active"',
+    }
+    fields.update(overrides)
+    return fields
+
+
+def test_reactive_buff_rows_require_closed_kind_choice_and_duration(
+    tmp_path: Path,
+) -> None:
+    valid_dir = tmp_path / "valid"
+    valid_dir.mkdir()
+    ruleset = load_ruleset(
+        _minimal_ruleset(
+            valid_dir, {"spells.toml": _spell_row(_reactive_buff_fields())}
+        )
+    )
+    spell = ruleset.spell("test_ward")
+    assert spell.buff_kind == "fire_shield"
+    assert spell.choices == ("cold", "fire")
+    assert spell.duration_rounds == 100
+
+    mirror_dir = tmp_path / "mirror"
+    mirror_dir.mkdir()
+    mirror = load_ruleset(
+        _minimal_ruleset(
+            mirror_dir,
+            {
+                "spells.toml": _spell_row(
+                    _reactive_buff_fields(
+                        spell_id='"test_mirror"',
+                        level=2,
+                        duration_rounds=10,
+                        buff_kind='"mirror_image"',
+                        buff_value=3,
+                        choices=None,
+                    )
+                )
+            },
+        )
+    )
+    assert mirror.spell("test_mirror").buff_kind == "mirror_image"
+    assert mirror.spell("test_mirror").buff_value == 3
+
+    cases = {
+        "missing-choices": {"choices": None},
+        "empty-choices": {"choices": "[]"},
+        "unknown-choice": {"choices": '["radiant"]'},
+        "choice-on-plain-kind": {
+            "buff_kind": '"death_ward"',
+            "choices": '["cold"]',
+        },
+        "unknown-kind": {"buff_kind": '"fire_shield_extra"'},
+        "mirror-without-duplicates": {
+            "buff_kind": '"mirror_image"',
+            "buff_value": 0,
+            "choices": None,
+        },
+        "no-duration": {"duration_rounds": 0},
+    }
+    for name, overrides in cases.items():
+        directory = tmp_path / name
+        directory.mkdir()
+        with pytest.raises(RulesetError):
+            load_ruleset(
+                _minimal_ruleset(
+                    directory,
+                    {"spells.toml": _spell_row(_reactive_buff_fields(**overrides))},
+                )
+            )
+
+
+def test_shipped_reactive_buff_spell_rows_are_active() -> None:
+    ruleset = load_ruleset(SHIPPED)
+    expected = {
+        # spell_id: (level, kind, concentration, rounds, choices, casts)
+        "fire_shield": (4, "fire_shield", False, 100, ("cold", "fire"), "action"),
+        "death_ward": (4, "death_ward", False, 4800, (), "action"),
+        "mirror_image": (2, "mirror_image", False, 10, (), "action"),
+        "sanctuary": (1, "sanctuary", False, 10, (), "bonus_action"),
+    }
+    for spell_id, values in expected.items():
+        spell = ruleset.spell(spell_id)
+        assert not spell.is_deferred, spell_id
+        assert spell.status == "active", spell_id
+        assert spell.effect == "buff", spell_id
+        assert (
+            spell.level,
+            spell.buff_kind,
+            spell.concentration,
+            spell.duration_rounds,
+            spell.choices,
+            spell.casting_time,
+        ) == values, spell_id
+        assert spell.damage_die_count == 0 and spell.damage_die_size == 0, spell_id
+        assert spell.save_ability == "" and spell.save_success == "", spell_id
+        assert spell.condition == "", spell_id
+        assert spell.targets_count == 1, spell_id
+        assert set(spell.classes) <= {"cleric", "wizard"}, spell_id
+    assert ruleset.spell("mirror_image").buff_value == 3
+    assert ruleset.spell("fire_shield").range_ft == 0
+    assert ruleset.spell("death_ward").range_ft == 5
+    assert ruleset.spell("sanctuary").range_ft == 30
+    assert set(ruleset.spell("fire_shield").classes) == {"wizard"}
+    assert set(ruleset.spell("mirror_image").classes) == {"wizard"}
+    assert set(ruleset.spell("death_ward").classes) == {"cleric"}
+    assert set(ruleset.spell("sanctuary").classes) == {"cleric"}

@@ -695,6 +695,11 @@ def _buff_value(
             f"{where} buff_value must be 0 for buff_kind 'haste', "
             f"got {value}"
         )
+    if buff_kind == "mirror_image" and value < 1:
+        raise RulesetError(
+            f"{where} buff_value must be >= 1 for buff_kind 'mirror_image', "
+            f"got {value}"
+        )
     return value
 
 

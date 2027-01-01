@@ -182,6 +182,19 @@ EFFECT_KINDS: dict[str, EffectModifiers] = {
         death_save_advantage=True,
         healing_maximized=True,
     ),
+    # Effect-modifier layer Task 4: reactive buff spells (their riders are
+    # consulted at the attack/damage sites).
+    "fire_shield": EffectModifiers(),
+    "death_ward": EffectModifiers(),
+    "mirror_image": EffectModifiers(),
+    "sanctuary": EffectModifiers(),
+}
+
+#: fire_shield choice (the resisted type) -> the other type the retaliation
+#: deals (design §5).
+FIRE_SHIELD_RETALIATION_TYPE: dict[str, str] = {
+    "cold": "fire",
+    "fire": "cold",
 }
 
 #: Effect kinds whose modifier row is selected by the cast's closed choice
@@ -215,6 +228,12 @@ CHOICE_KINDS: dict[str, dict[str, EffectModifiers]] = {
             save_disadvantage_abilities=frozenset({AbilityType.STRENGTH}),
             damage_dice_bonus=(-1, 4),
         ),
+    },
+    "fire_shield": {
+        damage_type: EffectModifiers(
+            damage_resistances=frozenset({damage_type})
+        )
+        for damage_type in ("cold", "fire")
     },
 }
 

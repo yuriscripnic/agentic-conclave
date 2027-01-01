@@ -3922,3 +3922,615 @@ def test_beacon_of_hope_advantage_and_maximized_healing(ruleset):
     assert mods_far.save_advantage_abilities == frozenset()
     assert mods_far.death_save_advantage is False
     assert mods_far.healing_maximized is False
+
+
+# -- effect-modifier layer Task 4: reactive buff spells -------------------------
+
+
+def _task4_wizard(level: int = 9) -> Character:
+    wizard = Character(
+        id=CharacterId.generate(),
+        name="Wex",
+        character_type=CharacterType.PLAYER_CHARACTER,
+        character_class=CharacterClass.WIZARD,
+        level=level,
+        ability_scores=AbilityScores(
+            strength=10,
+            dexterity=14,
+            constitution=12,
+            intelligence=16,
+            wisdom=10,
+            charisma=10,
+        ),
+        armor_class=12,
+        speed_ft=30,
+        hit_points=HitPoints(current=100, maximum=100),
+        equipped_weapon=Weapon(
+            weapon_id="longsword",
+            name="Longsword",
+            damage_die_count=1,
+            damage_die_size=8,
+            ability=AbilityType.STRENGTH,
+            damage_type="slashing",
+        ),
+    )
+    wizard.prepare_spells(
+        cantrips=("fire_bolt",),
+        prepared=("fire_shield", "mirror_image"),
+    )
+    return wizard
+
+
+def _task4_cleric(level: int = 9) -> Character:
+    cleric = Character(
+        id=CharacterId.generate(),
+        name="Cael",
+        character_type=CharacterType.PLAYER_CHARACTER,
+        character_class=CharacterClass.CLERIC,
+        level=level,
+        ability_scores=AbilityScores(
+            strength=14,
+            dexterity=12,
+            constitution=14,
+            intelligence=10,
+            wisdom=16,
+            charisma=10,
+        ),
+        armor_class=15,
+        speed_ft=30,
+        hit_points=HitPoints(current=100, maximum=100),
+        equipped_weapon=Weapon(
+            weapon_id="mace",
+            name="Mace",
+            damage_die_count=1,
+            damage_die_size=6,
+            ability=AbilityType.STRENGTH,
+        ),
+    )
+    cleric.prepare_spells(
+        cantrips=("sacred_flame",),
+        prepared=("death_ward", "sanctuary"),
+    )
+    return cleric
+
+
+def _task4_scene(ruleset, *party, enemies=(), seed=1, board=None, spawns=None):
+    game = _game(*party, *enemies)
+    engine = CombatEngine(DiceRoller(seed=seed), ruleset=ruleset)
+    collector = EventCollector(game_id=game.game_id)
+    combat = engine.start(
+        game,
+        (*game.party_ids, *game.enemy_ids),
+        collector,
+        board=board,
+        spawns=spawns,
+    )
+    _seat_first(combat, party[0])
+    collector.drain()
+    return engine, combat, collector, game
+
+
+def _seed_where(predicate) -> int:
+    for seed in range(1_000_000):
+        if predicate(DiceRoller(seed=seed)):
+            return seed
+    raise AssertionError("no seed satisfied the predicate")
+
+
+def test_fire_shield_resists_chosen_type_and_retaliates_on_melee_hit(ruleset):
+    wizard = _task4_wizard()
+    goblin = _goblin(hp=50)
+    seed = _seed_after(2, [15])  # 2 initiative d20s, then a hitting attack roll
+    engine, combat, collector, game = _task4_scene(
+        ruleset, wizard, enemies=(goblin,), seed=seed
+    )
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=wizard.id,
+            spell_id="fire_shield",
+            slot_level=4,
+            target_id=wizard.id,
+            choice="cold",
+        ),
+        collector,
+    )
+
+    assert result.valid
+    effect = active_effects(combat, wizard.id)[0]
+    assert effect.kind == "fire_shield"
+    assert effect.choice == "cold"
+    assert effect.rounds_remaining == 100
+    assert effect.concentration is False
+    assert modifiers_for(combat, wizard.id).damage_resistances == frozenset({"cold"})
+
+    # Resistance halves the chosen cold type and leaves fire untouched.
+    wizard.apply_damage(90)  # leave 10 hp for the melee hit
+    collector.drain()
+    apply_damage_and_drop(
+        game, combat, collector, wizard, 10, DiceRoller(seed=1), damage_type="cold"
+    )
+    assert wizard.hit_points.current == 5
+    apply_damage_and_drop(
+        game, combat, collector, wizard, 5, DiceRoller(seed=1), damage_type="fire"
+    )
+    assert wizard.hit_points.current == 0
+    # Reset the ward target to a living pool for the retaliation half.
+    wizard.hit_points = HitPoints(current=100, maximum=100)
+    collector.drain()
+
+    _seat_first(combat, goblin)
+    mirror = DiceRoller(seed=seed)
+    mirror.roll_d20()
+    mirror.roll_d20()  # initiative
+    mirror.roll_d20()  # the goblin's attack d20
+    weapon_total = mirror.roll(1, 6).total
+    retaliation = mirror.roll(2, 8).total
+
+    assert engine.resolve(
+        game,
+        combat,
+        AttackProposal(actor_id=goblin.id, target_id=wizard.id),
+        collector,
+    ).valid
+
+    assert wizard.hit_points.current == 100 - max(0, weapon_total - 1)
+    assert goblin.hit_points.current == 50 - retaliation
+    damage = _payloads(collector, "damage_applied")
+    assert damage[-1]["character_id"] == str(goblin.id)
+    assert damage[-1]["amount"] == retaliation
+    assert damage[-1]["damage_type"] == "fire"
+    retaliations = [
+        e
+        for e in _payloads(collector, "spell_effect_applied")
+        if e["kind"] == "fire_shield_retaliated"
+    ]
+    assert retaliations == [
+        {
+            "character_id": str(wizard.id),
+            "spell_id": "fire_shield",
+            "kind": "fire_shield_retaliated",
+        }
+    ]
+
+    # The fire choice resists fire instead and retaliates with cold.
+    wizard2 = _task4_wizard()
+    goblin2 = _goblin()
+    engine2, combat2, collector2, game2 = _task4_scene(
+        ruleset, wizard2, enemies=(goblin2,), seed=3
+    )
+    assert engine2.resolve(
+        game2,
+        combat2,
+        SpellCastProposal(
+            actor_id=wizard2.id,
+            spell_id="fire_shield",
+            slot_level=4,
+            target_id=wizard2.id,
+            choice="fire",
+        ),
+        collector2,
+    ).valid
+    assert active_effects(combat2, wizard2.id)[0].choice == "fire"
+    assert modifiers_for(combat2, wizard2.id).damage_resistances == frozenset({"fire"})
+    apply_damage_and_drop(
+        game2, combat2, collector2, wizard2, 10, DiceRoller(seed=1), damage_type="fire"
+    )
+    assert wizard2.hit_points.current == 95
+
+
+def test_death_ward_drops_to_one_hp_once(ruleset):
+    cleric = _task4_cleric()
+    fighter = _task3_fighter()
+    goblin = _goblin()
+    engine, combat, collector, game = _task4_scene(
+        ruleset, cleric, fighter, enemies=(goblin,), seed=1
+    )
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="death_ward",
+            slot_level=4,
+            target_id=fighter.id,
+        ),
+        collector,
+    )
+
+    assert result.valid
+    effect = active_effects(combat, fighter.id)[0]
+    assert effect.kind == "death_ward"
+    assert effect.rounds_remaining == 4800
+    assert effect.concentration is False
+
+    # Damage that does not drop the target leaves the ward in place.
+    fighter.apply_damage(fighter.hit_points.current - 5)  # 5/60 hp
+    collector.drain()
+    apply_damage_and_drop(
+        game, combat, collector, fighter, 2, DiceRoller(seed=1), damage_type="slashing"
+    )
+    assert fighter.hit_points.current == 3
+    assert active_effects(combat, fighter.id)[0].kind == "death_ward"
+
+    # The first drop to 0 hp is intercepted: 1 hp, effect consumed, no drop.
+    collector.drain()
+    apply_damage_and_drop(
+        game, combat, collector, fighter, 20, DiceRoller(seed=1), damage_type="slashing"
+    )
+    assert fighter.hit_points.current == 1
+    assert active_effects(combat, fighter.id) == []
+    assert fighter.id not in combat.dying
+    assert not fighter.has_condition(ConditionType.UNCONSCIOUS)
+    assert "dropped_unconscious" not in _types(collector)
+    assert "death_save_failed" not in _types(collector)
+    damage = _payloads(collector, "damage_applied")[-1]
+    assert damage["amount"] == 2  # 3 -> 1: only the damage actually taken
+    assert damage["hp_before"] == 3 and damage["hp_after"] == 1
+    triggered = [
+        e
+        for e in _payloads(collector, "spell_effect_applied")
+        if e["kind"] == "death_ward_triggered"
+    ]
+    assert triggered == [
+        {
+            "character_id": str(fighter.id),
+            "spell_id": "death_ward",
+            "kind": "death_ward_triggered",
+        }
+    ]
+
+    # A second drop is no longer intercepted: the ward is spent.
+    collector.drain()
+    apply_damage_and_drop(
+        game, combat, collector, fighter, 10, DiceRoller(seed=1), damage_type="slashing"
+    )
+    assert fighter.hit_points.current == 0
+    assert fighter.has_condition(ConditionType.UNCONSCIOUS)
+    assert fighter.id in combat.dying
+    assert "dropped_unconscious" in _types(collector)
+    assert len(
+        [
+            e
+            for e in _payloads(collector, "spell_effect_applied")
+            if e["kind"] == "death_ward_triggered"
+        ]
+    ) == 1
+
+
+def test_mirror_image_redirects_hits_and_ends_at_zero(ruleset):
+    def _five_attacks(roller: DiceRoller) -> bool:
+        roller.roll_d20()
+        roller.roll_d20()  # initiative
+        for duplicates in (3, 2, 1):
+            if not 11 <= roller.roll_d20().natural <= 19:
+                return False
+            rolls = [roller.roll(1, 6).total for _ in range(duplicates)]
+            if not any(value >= 3 for value in rolls):
+                return False
+        return 11 <= roller.roll_d20().natural <= 19
+
+    wizard = _task4_wizard()
+    goblin = _goblin(hp=50)
+    seed = _seed_where(_five_attacks)
+    engine, combat, collector, game = _task4_scene(
+        ruleset, wizard, enemies=(goblin,), seed=seed
+    )
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=wizard.id,
+            spell_id="mirror_image",
+            slot_level=2,
+            target_id=wizard.id,
+        ),
+        collector,
+    )
+
+    assert result.valid
+    effect = active_effects(combat, wizard.id)[0]
+    assert effect.kind == "mirror_image"
+    assert effect.value == 3
+    assert effect.rounds_remaining == 10
+    assert effect.concentration is False
+
+    _seat_first(combat, goblin)
+    for remaining in (2, 1):
+        combat.economy.action_taken = False
+        collector.drain()
+        assert engine.resolve(
+            game,
+            combat,
+            AttackProposal(actor_id=goblin.id, target_id=wizard.id),
+            collector,
+        ).valid
+        assert _payloads(collector, "attack_resolved")[-1]["hit"] is False
+        assert _payloads(collector, "damage_applied") == []
+        assert wizard.hit_points.current == 100
+        assert active_effects(combat, wizard.id)[0].value == remaining
+        redirected = _payloads(collector, "spell_effect_applied")
+        assert redirected[-1]["kind"] == "mirror_image_redirected"
+        assert redirected[-1]["character_id"] == str(wizard.id)
+
+    # The last duplicate absorbs a hit and the spell ends at zero.
+    combat.economy.action_taken = False
+    collector.drain()
+    assert engine.resolve(
+        game,
+        combat,
+        AttackProposal(actor_id=goblin.id, target_id=wizard.id),
+        collector,
+    ).valid
+    assert _payloads(collector, "attack_resolved")[-1]["hit"] is False
+    assert active_effects(combat, wizard.id) == []
+    assert wizard.hit_points.current == 100
+
+    # With no duplicates left, a hit lands: no d6s, normal weapon damage.
+    mirror = DiceRoller(seed=seed)
+    mirror.roll_d20()
+    mirror.roll_d20()
+    for duplicates in (3, 2, 1):
+        mirror.roll_d20()
+        for _ in range(duplicates):
+            mirror.roll(1, 6)
+    mirror.roll_d20()  # the fourth attack d20
+    weapon_total = mirror.roll(1, 6).total  # weapon damage die, no mirror d6s
+    combat.economy.action_taken = False
+    collector.drain()
+    assert engine.resolve(
+        game,
+        combat,
+        AttackProposal(actor_id=goblin.id, target_id=wizard.id),
+        collector,
+    ).valid
+    assert _payloads(collector, "attack_resolved")[-1]["hit"] is True
+    assert wizard.hit_points.current == 100 - max(0, weapon_total - 1)
+
+
+def test_sanctuary_blocks_attacks_on_failed_save(ruleset):
+    cleric = _task4_cleric()
+    fighter = _task3_fighter()
+    goblin = _goblin()
+    # 3 initiative d20s, then the goblin's WIS save fails (d20 1 - 1 < DC 15).
+    seed = _seed_after(3, [1])
+    engine, combat, collector, game = _task4_scene(
+        ruleset, cleric, fighter, enemies=(goblin,), seed=seed
+    )
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="sanctuary",
+            slot_level=1,
+            target_id=fighter.id,
+        ),
+        collector,
+    )
+
+    assert result.valid
+    assert combat.economy.bonus_action_taken is True
+    assert combat.economy.action_taken is False
+    effect = active_effects(combat, fighter.id)[0]
+    assert effect.kind == "sanctuary"
+    assert effect.rounds_remaining == 10
+    assert effect.concentration is False
+    assert effect.save_dc == 15
+    assert effect.save_ability is None
+
+    _seat_first(combat, goblin)
+    collector.drain()
+    result = engine.resolve(
+        game,
+        combat,
+        AttackProposal(actor_id=goblin.id, target_id=fighter.id),
+        collector,
+    )
+
+    assert result.valid
+    assert combat.economy.action_taken is True
+    assert _payloads(collector, "attack_resolved") == []
+    assert _payloads(collector, "damage_applied") == []
+    assert fighter.hit_points.current == 60
+    saves = _payloads(collector, "spell_save_resolved")
+    assert saves == [
+        {
+            "character_id": str(goblin.id),
+            "spell_id": "sanctuary",
+            "ability": "wis",
+            "total": 0,
+            "dc": 15,
+            "success": False,
+        }
+    ]
+    blocked = [
+        e
+        for e in _payloads(collector, "spell_effect_applied")
+        if e["kind"] == "sanctuary_blocked"
+    ]
+    assert blocked == [
+        {
+            "character_id": str(fighter.id),
+            "spell_id": "sanctuary",
+            "kind": "sanctuary_blocked",
+        }
+    ]
+    # The ward persists after blocking an attack.
+    assert active_effects(combat, fighter.id)[0].kind == "sanctuary"
+
+    # A successful save lets the attack proceed normally.
+    cleric2 = _task4_cleric()
+    fighter2 = _task3_fighter()
+    goblin2 = _goblin()
+    # 3 initiative d20s, WIS save 16 - 1 = 15 (success), attack 18 + 1 hits.
+    seed2 = _seed_after(3, [16, 18])
+    engine2, combat2, collector2, game2 = _task4_scene(
+        ruleset, cleric2, fighter2, enemies=(goblin2,), seed=seed2
+    )
+    assert engine2.resolve(
+        game2,
+        combat2,
+        SpellCastProposal(
+            actor_id=cleric2.id,
+            spell_id="sanctuary",
+            slot_level=1,
+            target_id=fighter2.id,
+        ),
+        collector2,
+    ).valid
+    _seat_first(combat2, goblin2)
+    collector2.drain()
+    assert engine2.resolve(
+        game2,
+        combat2,
+        AttackProposal(actor_id=goblin2.id, target_id=fighter2.id),
+        collector2,
+    ).valid
+    assert _payloads(collector2, "spell_save_resolved")[-1]["success"] is True
+    assert _payloads(collector2, "attack_resolved")[-1]["hit"] is True
+    assert fighter2.hit_points.current < 60
+    assert not [
+        e
+        for e in _payloads(collector2, "spell_effect_applied")
+        if e["kind"] == "sanctuary_blocked"
+    ]
+
+
+def test_mirror_image_keeps_the_hit_when_every_d6_is_below_three(ruleset):
+    def _all_low(roller: DiceRoller) -> bool:
+        roller.roll_d20()
+        roller.roll_d20()  # initiative
+        if not 11 <= roller.roll_d20().natural <= 19:
+            return False
+        return all(roller.roll(1, 6).total <= 2 for _ in range(3))
+
+    wizard = _task4_wizard()
+    goblin = _goblin(hp=50)
+    seed = _seed_where(_all_low)
+    engine, combat, collector, game = _task4_scene(
+        ruleset, wizard, enemies=(goblin,), seed=seed
+    )
+    assert engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=wizard.id,
+            spell_id="mirror_image",
+            slot_level=2,
+            target_id=wizard.id,
+        ),
+        collector,
+    ).valid
+    _seat_first(combat, goblin)
+    collector.drain()
+
+    assert engine.resolve(
+        game,
+        combat,
+        AttackProposal(actor_id=goblin.id, target_id=wizard.id),
+        collector,
+    ).valid
+
+    assert _payloads(collector, "attack_resolved")[-1]["hit"] is True
+    assert wizard.hit_points.current < 100
+    assert active_effects(combat, wizard.id)[0].value == 3
+    assert not [
+        e
+        for e in _payloads(collector, "spell_effect_applied")
+        if e["kind"] == "mirror_image_redirected"
+    ]
+
+
+def test_mirror_image_redirects_a_critical_hit(ruleset):
+    def _critical_redirect(roller: DiceRoller) -> bool:
+        roller.roll_d20()
+        roller.roll_d20()  # initiative
+        if roller.roll_d20().natural != 20:
+            return False
+        return any(roller.roll(1, 6).total >= 3 for _ in range(3))
+
+    wizard = _task4_wizard()
+    goblin = _goblin(hp=50)
+    seed = _seed_where(_critical_redirect)
+    engine, combat, collector, game = _task4_scene(
+        ruleset, wizard, enemies=(goblin,), seed=seed
+    )
+    assert engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=wizard.id,
+            spell_id="mirror_image",
+            slot_level=2,
+            target_id=wizard.id,
+        ),
+        collector,
+    ).valid
+    _seat_first(combat, goblin)
+    collector.drain()
+
+    assert engine.resolve(
+        game,
+        combat,
+        AttackProposal(actor_id=goblin.id, target_id=wizard.id),
+        collector,
+    ).valid
+
+    resolved = _payloads(collector, "attack_resolved")[-1]
+    assert resolved["hit"] is False and resolved["critical"] is False
+    assert wizard.hit_points.current == 100
+    assert active_effects(combat, wizard.id)[0].value == 2
+
+
+def test_fire_shield_does_not_retaliate_on_a_ranged_attack(ruleset):
+    wizard = _task4_wizard()
+    goblin = _goblin(hp=50)
+    goblin.equipped_weapon = Weapon(
+        weapon_id="shortbow",
+        name="Shortbow",
+        damage_die_count=1,
+        damage_die_size=6,
+        ability=AbilityType.DEXTERITY,
+        range_ft=30,
+        damage_type="piercing",
+    )
+    seed = _seed_after(2, [15])
+    engine, combat, collector, game = _task4_scene(
+        ruleset, wizard, enemies=(goblin,), seed=seed
+    )
+    assert engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=wizard.id,
+            spell_id="fire_shield",
+            slot_level=4,
+            target_id=wizard.id,
+            choice="cold",
+        ),
+        collector,
+    ).valid
+    _seat_first(combat, goblin)
+    collector.drain()
+
+    assert engine.resolve(
+        game,
+        combat,
+        AttackProposal(actor_id=goblin.id, target_id=wizard.id),
+        collector,
+    ).valid
+
+    assert _payloads(collector, "attack_resolved")[-1]["hit"] is True
+    assert wizard.hit_points.current < 100
+    assert goblin.hit_points.current == 50
+    assert not [
+        e
+        for e in _payloads(collector, "spell_effect_applied")
+        if e["kind"] == "fire_shield_retaliated"
+    ]

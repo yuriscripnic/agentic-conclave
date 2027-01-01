@@ -60,6 +60,10 @@ from domain.events.events import (
     SpellEffectApplied,
     SpellSaveResolved,
 )
+from domain.rules.actions.attack import (
+    consume_mirror_image_hit,
+    sanctuary_blocks_attack,
+)
 from domain.rules.actions.base import (
     ActionCategory,
     ActionType,
@@ -732,6 +736,10 @@ class SpellCastResolver:
                     if spell.concentration
                     else (spell.duration_rounds or None)
                 ),
+                # Sanctuary stores the caster's spell DC on the ward for the
+                # attacker's WIS save (save_ability stays None so no end-of-
+                # turn repeat save is rolled).
+                save_dc=self._dc(actor) if spell.buff_kind == "sanctuary" else 0,
                 concentration=spell.concentration,
             ),
         )
@@ -977,6 +985,13 @@ class SpellCastResolver:
         self, game, combat, collector, actor, target, spell: SpellData, proposal
     ) -> None:
         """Attack roll vs AC with the spell attack bonus; crit doubles dice."""
+        # Sanctuary (design §5): a spell attack targeting the warded creature
+        # makes the WIS save before the attack roll; a failure loses the
+        # attack (the cast's action and slot were already spent).
+        if sanctuary_blocks_attack(
+            self._dice, self._checks, game, combat, collector, actor, target
+        ):
+            return
         target_ac = effective_ac(
             target,
             modifiers=modifiers_for(combat, target.id),
@@ -1001,6 +1016,15 @@ class SpellCastResolver:
             target_ac,
             mode=self._attack_mode(game, combat, proposal, target.id),
         )
+        # Mirror image (design §5): the d6s are rolled after a hit and
+        # before damage, redirecting the hit to a duplicate on a 3+.
+        redirected_effect = None
+        if roll.hit:
+            redirected_effect = consume_mirror_image_hit(
+                self._dice, combat, target
+            )
+        hit = roll.hit and redirected_effect is None
+        is_critical = roll.is_critical and redirected_effect is None
         collector.record(
             AttackResolved(
                 attacker_id=actor.id,
@@ -1009,14 +1033,22 @@ class SpellCastResolver:
                 attack_bonus=roll.attack_bonus,
                 total=roll.total,
                 target_ac=roll.target_ac,
-                hit=roll.hit,
-                critical=roll.is_critical,
+                hit=hit,
+                critical=is_critical,
             )
         )
-        if not roll.hit:
+        if redirected_effect is not None:
+            collector.record(
+                SpellEffectApplied(
+                    character_id=target.id,
+                    spell_id=redirected_effect.spell_id,
+                    kind="mirror_image_redirected",
+                )
+            )
+        if not hit:
             return
         count, size = self._damage_dice(spell, proposal.slot_level, actor)
-        count = count * 2 if roll.is_critical else count
+        count = count * 2 if is_critical else count
         attack_modifiers = modifiers_for(combat, actor.id)
         damage = max(
             0,
@@ -1033,7 +1065,7 @@ class SpellCastResolver:
             collector,
             target,
             damage,
-            is_critical=roll.is_critical,
+            is_critical=is_critical,
             dice=self._dice,
             damage_type=spell.damage_type,
         )

@@ -999,3 +999,22 @@ def test_modifiers_for_filters_range_checked_effects() -> None:
     combat.positions[ally] = Square(13, 0)  # 65 ft: bond out of range
     mods = modifiers_for(combat, ally)
     assert mods.ac_bonus == 0 and mods.save_bonus == 0
+
+
+def test_reactive_effect_kinds_and_fire_shield_choice_rows() -> None:
+    from domain.rules.effects import (
+        FIRE_SHIELD_RETALIATION_TYPE,
+    )
+
+    for kind in ("fire_shield", "death_ward", "mirror_image", "sanctuary"):
+        assert kind in EFFECT_KINDS
+    for kind in ("death_ward", "mirror_image", "sanctuary"):
+        assert effect_modifiers_for(kind) == EffectModifiers()
+    assert set(CHOICE_KINDS["fire_shield"]) == {"cold", "fire"}
+    assert effect_modifiers_for("fire_shield", "cold").damage_resistances == (
+        frozenset({"cold"})
+    )
+    assert effect_modifiers_for("fire_shield", "fire").damage_resistances == (
+        frozenset({"fire"})
+    )
+    assert FIRE_SHIELD_RETALIATION_TYPE == {"cold": "fire", "fire": "cold"}

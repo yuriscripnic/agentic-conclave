@@ -20,6 +20,7 @@ from domain.events.events import (
     DamageApplied,
     DeathSaveFailed,
     DroppedUnconscious,
+    SpellEffectApplied,
 )
 from domain.rules.conditions import ActiveCondition, ConditionType, effects_for
 from domain.rules.damage import resisted_amount
@@ -66,7 +67,20 @@ def apply_damage_and_drop(
         immunities=effects.damage_immunities | active.damage_immunities,
     )
     hp_before = target.hit_points.current
-    target.apply_damage(applied)
+    # Death ward (design §5): the first time damage would drop the target to
+    # 0 hp, it instead drops to 1 hp and the spell ends. The effective damage
+    # is clamped to what the target can lose before the ward fires, and a
+    # ward on an already-0-hp target does not trigger (it did not drop).
+    death_ward = None
+    if applied > 0 and hp_before > 0 and applied >= hp_before:
+        death_ward = next(
+            iter(effects_of_kind(combat, target.id, "death_ward")), None
+        )
+    if death_ward is not None:
+        applied = hp_before - 1
+        target.apply_damage(applied)
+    else:
+        target.apply_damage(applied)
     collector.record(
         DamageApplied(
             character_id=target.id,
@@ -76,6 +90,15 @@ def apply_damage_and_drop(
             damage_type=damage_type or "",
         )
     )
+    if death_ward is not None:
+        remove_effect_entry(combat, target.id, death_ward)
+        collector.record(
+            SpellEffectApplied(
+                character_id=target.id,
+                spell_id=death_ward.spell_id,
+                kind="death_ward_triggered",
+            )
+        )
     # Warding bond (design §5): a bond whose target is beyond 60 ft ends at
     # damage time; while in range the caster takes the same amount of
     # damage (untyped) that the target just took.
