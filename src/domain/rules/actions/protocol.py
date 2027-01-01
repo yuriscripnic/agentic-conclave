@@ -41,6 +41,7 @@ def validate_turn(
     category: ActionCategory | None = None,
     *,
     reaction: bool = False,
+    allow_self_target: bool = False,
 ) -> ValidationResult:
     """Shared pre-check every resolver runs first (R3 spec §2).
 
@@ -65,7 +66,8 @@ def validate_turn(
         return ValidationResult.reject("actor cannot act", "not_your_turn")
     if reaction:
         mover_id = getattr(proposal, "target_id", None)
-        if mover_id is not None and mover_id == actor.id:
+        self_target = allow_self_target and mover_id == actor.id
+        if mover_id is not None and mover_id == actor.id and not self_target:
             return ValidationResult.reject(
                 "a combatant cannot react against itself", "invalid_target"
             )
@@ -82,6 +84,7 @@ def validate_turn(
             mover_id is not None
             and mover_id in game.characters
             and game.side_of(mover_id) == game.side_of(proposal.actor_id)
+            and not self_target
         ):
             return ValidationResult.reject(
                 "cannot react against a member of your own side", "invalid_target"

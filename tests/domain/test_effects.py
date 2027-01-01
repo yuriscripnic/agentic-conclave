@@ -26,11 +26,13 @@ from domain.rules.effects import (
     add_effect,
     combine_modifiers,
     effect_modifiers_for,
+    expire_turn_start_effects,
     modifiers_for,
     remove_effect,
     remove_effects_of_caster,
     speed_bonus,
     speed_doubled,
+    tick_duration_effects,
 )
 from domain.world.game import Game
 from infrastructure.rules.loader import load_ruleset
@@ -1023,3 +1025,72 @@ def test_reactive_effect_kinds_and_fire_shield_choice_rows() -> None:
 def test_granted_action_and_movement_effect_kinds() -> None:
     assert EFFECT_KINDS["jump"] == EffectModifiers()
     assert EFFECT_KINDS["dragons_breath"] == EffectModifiers()
+
+
+def test_shield_buff_kind_lives_in_effect_kinds() -> None:
+    assert EFFECT_KINDS["shield"] == EffectModifiers(ac_bonus=5)
+    assert effect_modifiers_for("shield").ac_bonus == 5
+    assert effect_modifiers_for("shield") == EffectModifiers(ac_bonus=5)
+
+
+def test_until_turn_start_effects_expire_at_turn_start_and_skip_tick() -> None:
+    combat = _combat()
+    target = _character("Target")
+    other = _character("Other")
+    shield = ActiveEffect(
+        spell_id="shield",
+        caster_id=target.id,
+        target_id=target.id,
+        kind="shield",
+        modifiers=EFFECT_KINDS["shield"],
+        until_turn_start=True,
+    )
+    timed = ActiveEffect(
+        spell_id="longstrider",
+        caster_id=target.id,
+        target_id=target.id,
+        kind="speed",
+        modifiers=EFFECT_KINDS["speed"],
+        value=10,
+        rounds_remaining=2,
+    )
+    other_shield = ActiveEffect(
+        spell_id="shield",
+        caster_id=other.id,
+        target_id=other.id,
+        kind="shield",
+        modifiers=EFFECT_KINDS["shield"],
+        until_turn_start=True,
+    )
+    add_effect(combat, shield)
+    add_effect(combat, timed)
+    add_effect(combat, other_shield)
+
+    # End-of-turn tick skips until_turn_start effects entirely.
+    ticked = tick_duration_effects(combat, target.id)
+    assert ticked == []
+    assert timed.rounds_remaining == 1
+    assert shield in active_effects(combat, target.id)
+    assert shield.rounds_remaining is None
+
+    # Turn start removes only the actor's until_turn_start effects.
+    expired = expire_turn_start_effects(combat, target.id)
+    assert expired == [shield]
+    assert active_effects(combat, target.id) == [timed]
+    assert active_effects(combat, other.id) == [other_shield]
+
+    # A tick with an explicit duration on an until_turn_start effect is a
+    # no-op too (the flag owns its expiry).
+    forced = ActiveEffect(
+        spell_id="shield",
+        caster_id=target.id,
+        target_id=target.id,
+        kind="shield",
+        modifiers=EFFECT_KINDS["shield"],
+        rounds_remaining=1,
+        until_turn_start=True,
+    )
+    add_effect(combat, forced)
+    assert tick_duration_effects(combat, target.id) == [timed]
+    assert forced.rounds_remaining == 1
+    assert forced in active_effects(combat, target.id)

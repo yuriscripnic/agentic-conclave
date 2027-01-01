@@ -2113,3 +2113,255 @@ def test_shipped_vitality_rows_are_active() -> None:
     assert aid.hp_bonus_per_slot == 5 and aid.duration_rounds == 4800
     assert aid.classes == ("cleric",)
     assert aid.concentration is False
+
+
+# --- reaction-cast spells (reaction-economy Task 3) ---------------------------
+
+
+def _reaction_buff_fields(**overrides: object) -> dict[str, object]:
+    fields: dict[str, object] = {
+        "spell_id": '"test_shield"',
+        "name": '"Test Shield"',
+        "level": 1,
+        "classes": '["fighter"]',
+        "casting_time": '"reaction"',
+        "range_ft": 0,
+        "aoe": '""',
+        "concentration": "false",
+        "ritual": "false",
+        "effect": '"buff"',
+        "damage_die_count": 0,
+        "damage_die_size": 0,
+        "damage_type": '""',
+        "scaling": '"none"',
+        "save_ability": '""',
+        "save_success": '""',
+        "condition": '""',
+        "duration_rounds": 0,
+        "buff_kind": '"shield"',
+        "buff_value": 0,
+        "until_turn_start": "true",
+        "status": '"active"',
+    }
+    fields.update(overrides)
+    return fields
+
+
+def _counter_spell_fields(**overrides: object) -> dict[str, object]:
+    fields: dict[str, object] = {
+        "spell_id": '"test_counterspell"',
+        "name": '"Test Counterspell"',
+        "level": 3,
+        "classes": '["fighter"]',
+        "casting_time": '"reaction"',
+        "range_ft": 60,
+        "aoe": '""',
+        "concentration": "false",
+        "ritual": "false",
+        "effect": '"counter_spell"',
+        "damage_die_count": 0,
+        "damage_die_size": 0,
+        "damage_type": '""',
+        "scaling": '"none"',
+        "save_ability": '""',
+        "save_success": '""',
+        "condition": '""',
+        "duration_rounds": 0,
+        "status": '"active"',
+    }
+    fields.update(overrides)
+    return fields
+
+
+def _slow_fall_fields(**overrides: object) -> dict[str, object]:
+    fields: dict[str, object] = {
+        "spell_id": '"test_feather_fall"',
+        "name": '"Test Feather Fall"',
+        "level": 1,
+        "classes": '["fighter"]',
+        "casting_time": '"reaction"',
+        "range_ft": 60,
+        "aoe": '""',
+        "concentration": "false",
+        "ritual": "false",
+        "effect": '"slow_fall"',
+        "damage_die_count": 0,
+        "damage_die_size": 0,
+        "damage_type": '""',
+        "scaling": '"none"',
+        "save_ability": '""',
+        "save_success": '""',
+        "condition": '""',
+        "duration_rounds": 10,
+        "max_targets": 5,
+        "status": '"active"',
+    }
+    fields.update(overrides)
+    return fields
+
+
+def _load_spell(tmp_path: Path, name: str, fields: dict[str, object]):
+    directory = tmp_path / name
+    directory.mkdir()
+    return load_ruleset(
+        _minimal_ruleset(directory, {"spells.toml": _spell_row(fields)})
+    )
+
+
+def test_reaction_casting_time_requires_reaction_effect_shape(tmp_path: Path) -> None:
+    shield = _load_spell(tmp_path, "shield", _reaction_buff_fields()).spell(
+        "test_shield"
+    )
+    assert shield.casting_time == "reaction"
+    assert shield.effect == "buff" and shield.until_turn_start is True
+
+    counterspell = _load_spell(
+        tmp_path, "counterspell", _counter_spell_fields()
+    ).spell("test_counterspell")
+    assert counterspell.casting_time == "reaction"
+    assert counterspell.effect == "counter_spell"
+
+    feather_fall = _load_spell(
+        tmp_path, "feather-fall", _slow_fall_fields()
+    ).spell("test_feather_fall")
+    assert feather_fall.casting_time == "reaction"
+    assert feather_fall.effect == "slow_fall"
+
+    invalid = (
+        _utility_fields(casting_time='"reaction"'),
+        _heal_fields(casting_time='"reaction"'),
+        _counter_spell_fields(casting_time='"action"'),
+        _slow_fall_fields(casting_time='"action"'),
+    )
+    for index, fields in enumerate(invalid):
+        directory = tmp_path / f"bad-reaction-shape-{index}"
+        directory.mkdir()
+        with pytest.raises(RulesetError, match="reaction"):
+            load_ruleset(
+                _minimal_ruleset(
+                    directory, {"spells.toml": _spell_row(fields)}
+                )
+            )
+
+
+def test_until_turn_start_requires_nonconcentration_zero_duration_buff(
+    tmp_path: Path,
+) -> None:
+    valid = _load_spell(tmp_path, "valid", _reaction_buff_fields())
+    assert valid.spell("test_shield").until_turn_start is True
+
+    invalid = (
+        (_reaction_buff_fields(duration_rounds=10), "until_turn_start"),
+        (_reaction_buff_fields(concentration="true"), "until_turn_start"),
+        (_slow_fall_fields(until_turn_start="true"), "until_turn_start"),
+        (_save_buff_fields(until_turn_start="true"), "until_turn_start"),
+        (_reaction_buff_fields(until_turn_start='"yes"'), "until_turn_start"),
+        (_reaction_buff_fields(until_turn_start="false"), "duration_rounds"),
+        (_reaction_buff_fields(until_turn_start=None), "duration_rounds"),
+    )
+    for index, (fields, match) in enumerate(invalid):
+        directory = tmp_path / f"bad-until-turn-start-{index}"
+        directory.mkdir()
+        with pytest.raises(RulesetError, match=match):
+            load_ruleset(
+                _minimal_ruleset(
+                    directory, {"spells.toml": _spell_row(fields)}
+                )
+            )
+
+
+def test_slow_fall_requires_duration_and_max_targets(tmp_path: Path) -> None:
+    valid = _load_spell(tmp_path, "valid", _slow_fall_fields()).spell(
+        "test_feather_fall"
+    )
+    assert valid.effect == "slow_fall"
+    assert valid.duration_rounds == 10 and valid.max_targets == 5
+    assert valid.targets_count == 1
+
+    invalid = (
+        (_slow_fall_fields(duration_rounds=0), "duration_rounds"),
+        (_slow_fall_fields(max_targets=0), "max_targets"),
+        (_slow_fall_fields(max_targets=-1), "max_targets"),
+        (_slow_fall_fields(max_targets='"five"'), "max_targets"),
+        (_slow_fall_fields(targets_count=2), "targets_count"),
+        (
+            _slow_fall_fields(
+                damage_die_count=1,
+                damage_die_size=6,
+                damage_type='"bludgeoning"',
+            ),
+            "damage dice",
+        ),
+        (_slow_fall_fields(save_ability='"dex"'), "save_ability"),
+        (_slow_fall_fields(condition='"prone"'), "condition"),
+        (_slow_fall_fields(buff_kind='"shield"'), "buff_kind"),
+    )
+    for index, (fields, match) in enumerate(invalid):
+        directory = tmp_path / f"bad-slow-fall-{index}"
+        directory.mkdir()
+        with pytest.raises(RulesetError, match=match):
+            load_ruleset(
+                _minimal_ruleset(
+                    directory, {"spells.toml": _spell_row(fields)}
+                )
+            )
+
+
+def test_counter_spell_rejects_extra_fields(tmp_path: Path) -> None:
+    valid = _load_spell(
+        tmp_path, "valid", _counter_spell_fields()
+    ).spell("test_counterspell")
+    assert valid.effect == "counter_spell"
+    assert valid.level == 3 and valid.range_ft == 60
+    assert valid.duration_rounds == 0 and valid.casting_time == "reaction"
+
+    invalid = (
+        (_counter_spell_fields(level=2), "level"),
+        (_counter_spell_fields(range_ft=30), "range_ft"),
+        (_counter_spell_fields(duration_rounds=10), "duration_rounds"),
+        (
+            _counter_spell_fields(
+                damage_die_count=1,
+                damage_die_size=6,
+                damage_type='"force"',
+            ),
+            "damage dice",
+        ),
+        (_counter_spell_fields(save_ability='"con"'), "save_ability"),
+        (_counter_spell_fields(save_success='"half"'), "save_success"),
+        (_counter_spell_fields(condition='"stunned"'), "condition"),
+        (_counter_spell_fields(buff_kind='"shield"'), "buff_kind"),
+        (_counter_spell_fields(buff_value=2), "buff_value"),
+        (_counter_spell_fields(max_targets=2), "max_targets"),
+        (_counter_spell_fields(choices='["shield"]'), "choices"),
+        (_counter_spell_fields(until_turn_start="true"), "until_turn_start"),
+        (_counter_spell_fields(flat_heal=5), "flat_heal"),
+        (_counter_spell_fields(ends_conditions='["blinded"]'), "ends_conditions"),
+    )
+    for index, (fields, match) in enumerate(invalid):
+        directory = tmp_path / f"bad-counter-spell-{index}"
+        directory.mkdir()
+        with pytest.raises(RulesetError, match=match):
+            load_ruleset(
+                _minimal_ruleset(
+                    directory, {"spells.toml": _spell_row(fields)}
+                )
+            )
+
+
+def test_shipped_reaction_spell_rows_are_active() -> None:
+    ruleset = load_ruleset(SHIPPED)
+    for spell_id in ("feather_fall", "shield", "counterspell"):
+        spell = ruleset.spell(spell_id)
+        assert not spell.is_deferred, spell_id
+        assert spell.status == "active", spell_id
+        assert spell.casting_time == "reaction", spell_id
+        assert set(spell.classes) == {"wizard"}, spell_id
+        assert spell.ritual is False and spell.concentration is False, spell_id
+    assert ruleset.spell("shield").until_turn_start is True
+    assert ruleset.spell("shield").buff_kind == "shield"
+    assert ruleset.spell("feather_fall").until_turn_start is False
+    assert ruleset.spell("feather_fall").max_targets == 5
+    assert ruleset.spell("feather_fall").duration_rounds == 10
+    assert ruleset.spell("counterspell").range_ft == 60
+    assert ruleset.spell("counterspell").level == 3

@@ -72,6 +72,9 @@ _CONDITION_EFFECTS = frozenset(
 _MULTI_TARGET_EFFECTS = frozenset(
     {"heal", "spell_attack_damage", "save_damage", "save_buff"}
 )
+# Reaction-cast spells (reaction-economy design §3.2): the closed set of
+# effects an active casting_time = "reaction" row may use.
+_REACTION_EFFECTS = frozenset({"buff", "counter_spell", "slow_fall"})
 
 
 def _condition_only_aoe(row: dict[str, Any]) -> bool:
@@ -613,6 +616,7 @@ def _spell(row: dict[str, Any], where: str, spell_id: str) -> SpellData:
     effect = _effect(row, where)
     concentration = _bool(row, "concentration", where)
     duration_rounds = _non_negative(row, "duration_rounds", where, default=0)
+    until_turn_start = _bool(row, "until_turn_start", where)
     scaling = _scaling(row, where, level)
     targets_count = _targets_count(row, where, effect, aoe)
     max_targets = _max_targets(row, where, effect, targets_count)
@@ -640,7 +644,21 @@ def _spell(row: dict[str, Any], where: str, spell_id: str) -> SpellData:
     buff_kind = _buff_kind(row, where, spell_id, effect)
     buff_value = _buff_value(row, where, effect, buff_kind)
     choices = _choices(row, where, effect, buff_kind)
-    _buff_duration(where, effect, concentration, duration_rounds)
+    _buff_duration(
+        where, effect, concentration, duration_rounds, until_turn_start
+    )
+    _until_turn_start_shape(
+        where, effect, concentration, duration_rounds, until_turn_start
+    )
+    casting_time = _casting_time(row, where)
+    _reaction_shape(
+        where,
+        casting_time,
+        effect,
+        level,
+        range_ft,
+        duration_rounds,
+    )
     repeat_save = _repeat_save(row, where, effect)
     (
         initial_condition,
@@ -652,7 +670,7 @@ def _spell(row: dict[str, Any], where: str, spell_id: str) -> SpellData:
         name=_string(row, "name", where),
         level=level,
         classes=classes,
-        casting_time=_casting_time(row, where),
+        casting_time=casting_time,
         range_ft=range_ft,
         aoe=aoe,
         concentration=concentration,
@@ -691,6 +709,7 @@ def _spell(row: dict[str, Any], where: str, spell_id: str) -> SpellData:
         stage_fail_threshold=stage_fail_threshold,
         stage_success_threshold=stage_success_threshold,
         repeat_save=repeat_save,
+        until_turn_start=until_turn_start,
         status=status,
     )
 
@@ -795,16 +814,86 @@ def _choices(
 
 
 def _buff_duration(
-    where: str, effect: str, concentration: bool, duration_rounds: int
+    where: str,
+    effect: str,
+    concentration: bool,
+    duration_rounds: int,
+    until_turn_start: bool,
 ) -> None:
     if (
         effect in {"buff", "save_buff"}
         and not concentration
         and duration_rounds == 0
+        and not until_turn_start
     ):
         raise RulesetError(
-            f"{where} buff row requires duration_rounds > 0 or "
-            f"concentration = true"
+            f"{where} buff row requires duration_rounds > 0, "
+            f"concentration = true or until_turn_start = true"
+        )
+
+
+def _until_turn_start_shape(
+    where: str,
+    effect: str,
+    concentration: bool,
+    duration_rounds: int,
+    until_turn_start: bool,
+) -> None:
+    """until_turn_start is only legal on a non-concentration zero-round buff."""
+    if not until_turn_start:
+        return
+    if effect != "buff":
+        raise RulesetError(
+            f"{where} until_turn_start is only valid on buff rows, "
+            f"got effect {effect!r}"
+        )
+    if concentration:
+        raise RulesetError(
+            f"{where} until_turn_start requires concentration = false"
+        )
+    if duration_rounds != 0:
+        raise RulesetError(
+            f"{where} until_turn_start requires duration_rounds = 0, "
+            f"got {duration_rounds}"
+        )
+
+
+def _reaction_shape(
+    where: str,
+    casting_time: str,
+    effect: str,
+    level: int,
+    range_ft: int,
+    duration_rounds: int,
+) -> None:
+    """Reaction-cast spell shapes (reaction-economy design §3.2)."""
+    if casting_time == "reaction" and effect not in _REACTION_EFFECTS:
+        raise RulesetError(
+            f"{where} reaction casting_time requires effect in "
+            f"{sorted(_REACTION_EFFECTS)}, got {effect!r}"
+        )
+    if effect in {"counter_spell", "slow_fall"} and casting_time != "reaction":
+        raise RulesetError(
+            f"{where} effect {effect!r} requires casting_time = 'reaction'"
+        )
+    if effect == "counter_spell":
+        if level != 3:
+            raise RulesetError(
+                f"{where} counter_spell requires level 3, got {level}"
+            )
+        if range_ft != 60:
+            raise RulesetError(
+                f"{where} counter_spell requires range_ft 60, got {range_ft}"
+            )
+        if duration_rounds != 0:
+            raise RulesetError(
+                f"{where} counter_spell requires duration_rounds = 0, "
+                f"got {duration_rounds}"
+            )
+    if effect == "slow_fall" and duration_rounds < 1:
+        raise RulesetError(
+            f"{where} slow_fall requires duration_rounds >= 1, got "
+            f"{duration_rounds}"
         )
 
 
@@ -922,8 +1011,9 @@ def _max_targets(
 ) -> int:
     """Variable-target count (restoration-life-effects design §3).
 
-    Valid only on heal and hp_bonus rows; -1 means unbounded, >= 1 means at
-    most N. When set, the fixed ``targets_count`` must stay 1.
+    Valid on heal and hp_bonus rows (-1 unbounded or >= 1 at most N) and on
+    slow_fall rows (>= 1 required, reaction-economy §3.2). When set, the
+    fixed ``targets_count`` must stay 1.
     """
     value = row.get("max_targets", 0)
     if not isinstance(value, int) or isinstance(value, bool):
@@ -932,6 +1022,17 @@ def _max_targets(
         raise RulesetError(
             f"{where} max_targets must be -1 or >= 1, got {value}"
         )
+    if effect == "slow_fall":
+        if value < 1:
+            raise RulesetError(
+                f"{where} slow_fall requires max_targets >= 1, got {value}"
+            )
+        if targets_count != 1:
+            raise RulesetError(
+                f"{where} max_targets requires targets_count == 1, got "
+                f"{targets_count}"
+            )
+        return value
     if value == 0:
         return 0
     if effect not in {"heal", "hp_bonus"}:

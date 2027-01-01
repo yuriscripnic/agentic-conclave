@@ -67,7 +67,7 @@ progression conformance cases).
 
 ## Spells
 
-The registry holds 98 active and 187 deferred spells (285 total); the SRD 5.2 wizard/cleric list is the only spell data shipped. Deferred spells are uncastable; each carries
+The registry holds 101 active and 184 deferred spells (285 total); the SRD 5.2 wizard/cleric list is the only spell data shipped. Deferred spells are uncastable; each carries
 a `deferred_reason` naming the engine vocabulary gap it waits on.
 
 Deferred spells by first deferred reason:
@@ -76,12 +76,11 @@ Deferred spells by first deferred reason:
 |---|---|---|
 | bespoke spell semantics are not in implemented vocabulary | 4 | the spell's bespoke semantics need a dedicated resolver |
 | condition or forced behavior is not in implemented vocabulary | 25 | the condition or forced behavior it applies is outside the condition registry |
-| effect is not in implemented vocabulary | 58 | the spell's mechanical effect has no implemented effect verb |
+| effect is not in implemented vocabulary | 56 | the spell's mechanical effect has no implemented effect verb |
 | effect not in implemented vocabulary | 1 | the spell's mechanical effect has no implemented effect verb |
 | multi-area template placement is not in implemented vocabulary | 2 | no single cast placing multiple AoE templates |
 | out-of-combat or ritual utility is not in implemented vocabulary | 10 | no out-of-combat or ritual utility effect |
 | raising or creating undead is not in implemented vocabulary | 2 | no undead creation (a summoning gap plus an NPC-spawning gap) |
-| reaction cast is not in implemented vocabulary | 1 | no reaction-triggered casting |
 | summoning a creature or object is not in implemented vocabulary | 14 | no runtime creature/object summoning |
 | sustained effect is not in implemented vocabulary | 10 | no round-over-round sustained effect (repositioning or re-resolution) |
 | sustained illusion is not in implemented vocabulary | 4 | no sustained, controllable illusion |

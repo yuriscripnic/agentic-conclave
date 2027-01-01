@@ -101,7 +101,18 @@ class ReadiedActionTrigger:
     target_id: CharacterId
 
 
-ReactionTrigger = OpportunityAttackTrigger | ReadiedActionTrigger
+@dataclass(frozen=True)
+class ReactionSpellTrigger:
+    """A caster may answer with a reaction-cast spell (reaction-economy §2.1)."""
+
+    actor_id: CharacterId
+    spell_id: str
+    source_id: CharacterId | None = None
+    source_spell_id: str = ""
+    falling_ids: tuple[CharacterId, ...] = ()
+
+
+ReactionTrigger = OpportunityAttackTrigger | ReadiedActionTrigger | ReactionSpellTrigger
 
 
 @dataclass
@@ -165,6 +176,7 @@ class ActiveEffect:
     save_ability: AbilityType | None = None
     save_dc: int = 0
     concentration: bool = False
+    until_turn_start: bool = False
 
 
 @dataclass

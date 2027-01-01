@@ -90,17 +90,17 @@ DEVIATIONS = (
 # Deferred-reason buckets after the spell-vocabulary-growth activations,
 # the Task 4 reason refresh, flesh_to_stone's activation in the
 # petrified-condition row, the effect-modifier layer's activation of the
-# 27 buff/debuff spells, and the restoration-life-effects row's 14
-# activations (98 active / 187 deferred of 285).
+# 27 buff/debuff spells, the restoration-life-effects row's 14
+# activations, and the reaction-economy row's 3 reaction-cast activations
+# (101 active / 184 deferred of 285).
 DEFERRED_BUCKETS = {
     "bespoke spell semantics are not in implemented vocabulary": 4,
     "condition or forced behavior is not in implemented vocabulary": 25,
-    "effect is not in implemented vocabulary": 58,
+    "effect is not in implemented vocabulary": 56,
     "effect not in implemented vocabulary": 1,
     "multi-area template placement is not in implemented vocabulary": 2,
     "out-of-combat or ritual utility is not in implemented vocabulary": 10,
     "raising or creating undead is not in implemented vocabulary": 2,
-    "reaction cast is not in implemented vocabulary": 1,
     "summoning a creature or object is not in implemented vocabulary": 14,
     "sustained effect is not in implemented vocabulary": 10,
     "sustained illusion is not in implemented vocabulary": 4,
@@ -194,7 +194,7 @@ def test_report_spells_section_pins_deferred_reason_buckets() -> None:
     ruleset = _ruleset()
     report = build_coverage_report(ruleset)
     assert "unmapped vocabulary gap" not in report
-    assert sum(DEFERRED_BUCKETS.values()) == 187
+    assert sum(DEFERRED_BUCKETS.values()) == 184
     buckets: dict[str, int] = {}
     for line in report.splitlines():
         if line.startswith("| ") and line.endswith(" |") and " | " in line:

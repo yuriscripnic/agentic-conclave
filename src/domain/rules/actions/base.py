@@ -184,6 +184,21 @@ class SpellCastProposal:
 
 
 @dataclass(frozen=True)
+class ReactionSpellProposal(SpellCastProposal):
+    """A reaction-cast spell triggered by another creature's action (§2.3).
+
+    ``action_type`` stays ``CAST_SPELL`` so slot validation and spell lookup
+    are reused; the engine routes it through the reaction casting path.
+    ``trigger_kind`` is the closed trigger token (``shield`` /
+    ``counterspell`` / ``feather_fall``) and ``source_spell_id`` carries the
+    countered spell for counterspell triggers.
+    """
+
+    trigger_kind: str = ""
+    source_spell_id: str = ""
+
+
+@dataclass(frozen=True)
 class BreathWeaponProposal:
     """A granted Dragon's Breath exhalation (effect-modifier design §4).
 

@@ -46,6 +46,8 @@ SPELL_EFFECTS: frozenset[str] = frozenset(
         "revive",
         "temp_hp",
         "hp_bonus",
+        "counter_spell",
+        "slow_fall",
     }
 )
 
@@ -148,6 +150,9 @@ class SpellData:
     # Maximum-HP bonus verb (aid): flat bonus plus per-slot scaling.
     hp_bonus: int = 0
     hp_bonus_per_slot: int = 0
+    # Reaction-economy: a buff that lasts until the start of the caster's
+    # next turn (shield) instead of a round count.
+    until_turn_start: bool = False
 
     @property
     def is_deferred(self) -> bool:

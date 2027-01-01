@@ -12,6 +12,7 @@ from domain.combat.healing import heal_and_wake
 from domain.combat.state import (
     Combat,
     CombatStatus,
+    ReactionSpellTrigger,
     StagedCondition,
     roll_initiative,
 )
@@ -24,6 +25,7 @@ from domain.events.events import (
     ConditionRemoved,
     DeathSaveResolved,
     InitiativeRolled,
+    ReactionSpellTriggered,
     RecoverySaveRequested,
     RecoverySaveResolved,
     SpellEffectApplied,
@@ -47,6 +49,7 @@ from domain.rules.actions import (
     HideResolver,
     MoveProposal,
     MoveResolver,
+    ReactionSpellProposal,
     ReadyResolver,
     SpellCastProposal,
     SpellCastResolver,
@@ -64,6 +67,10 @@ from domain.rules.actions.contests import (
     GrappleResolver,
     ShoveResolver,
 )
+from domain.rules.actions.reaction_spells import (
+    reaction_spell_available,
+    within_spell_range,
+)
 from domain.rules.actions.stabilize import StabilizeResolver
 from domain.rules.checks import CheckResolver
 from domain.rules.conditions import (
@@ -74,6 +81,7 @@ from domain.rules.conditions import (
 )
 from domain.rules.dice import DiceRoller, RollMode
 from domain.rules.effects import (
+    expire_turn_start_effects,
     modifiers_for,
     remove_effect_entry,
     speed_bonus,
@@ -88,6 +96,9 @@ from domain.world.game import Game
 
 #: The only reasons a condition may be removed under (R4 spec §5).
 CONDITION_REMOVAL_REASONS = frozenset({"removed", "recovered", "defeated"})
+
+#: Feather fall's SRD 5.2 range (60 feet).
+_FEATHER_FALL_RANGE_FT = 60
 
 
 def _positions_for(
@@ -146,6 +157,7 @@ class CombatEngine:
         self._dice = dice
         self._checks = CheckResolver(dice)
         self._diagonal_rule = diagonal_rule
+        self._ruleset = ruleset
         self._resolvers: dict[ActionType, ActionResolver] = {}
         self._register(AttackResolver(dice, diagonal_rule=diagonal_rule))
         # Opportunity attack (reaction-economy Task 1): no new resolver class;
@@ -225,6 +237,10 @@ class CombatEngine:
             and isinstance(resolver, AttackResolver)
         ):
             return resolver.validate(game, combat, proposal, reaction=True)
+        if isinstance(proposal, ReactionSpellProposal) and isinstance(
+            resolver, SpellCastResolver
+        ):
+            return resolver.validate(game, combat, proposal, reaction=True)
         return resolver.validate(game, combat, proposal)
 
     def resolve(
@@ -252,6 +268,12 @@ class CombatEngine:
                 # valid resolution; a rejected one leaves it held (§4.3).
                 combat.readied.pop(proposal.actor_id, None)
             return result
+        if isinstance(proposal, ReactionSpellProposal) and isinstance(
+            resolver, SpellCastResolver
+        ):
+            return resolver.resolve(
+                game, combat, proposal, collector, reaction=True
+            )
         return resolver.resolve(game, combat, proposal, collector)
 
     def start(
@@ -378,12 +400,64 @@ class CombatEngine:
                 speed += speed_bonus(combat, candidate)
             combat.economy = ActionEconomy(movement_budget_ft=speed)
             combat.clear_turn_effects(candidate)
+            # Effects lasting until the start of their owner's next turn
+            # (shield) expire here, not at end-of-turn tick (§3.1).
+            expire_turn_start_effects(combat, candidate)
             # A combatant's reaction returns at the start of their own turn.
             combat.reaction_used.discard(candidate)
             collector.record(
                 TurnStarted(round_number=combat.round_number, actor_id=candidate)
             )
             return
+
+    def raise_fall_trigger(
+        self,
+        game: Game,
+        combat: Combat,
+        collector: EventCollector,
+        falling_ids: Sequence[CharacterId],
+    ) -> tuple[ReactionSpellTrigger, ...]:
+        """Offer feather fall to every eligible viewer (reaction-economy §3.6).
+
+        The only trigger producer for feather fall today (no rule calls it;
+        vertical movement in a later row may). Viewers are scanned in
+        initiative order; a viewer is offered the trigger when they can cast
+        feather fall and either they are among the falling creatures or
+        some falling creature is within 60 ft with line of sight (no board:
+        range cannot be measured, so any falling creature is visible).
+        """
+        falling = tuple(falling_ids)
+        triggers: list[ReactionSpellTrigger] = []
+        if not falling:
+            return ()
+        for entry in combat.entries:
+            viewer_id = entry.character_id
+            if not reaction_spell_available(
+                self._ruleset, game, combat, viewer_id, "feather_fall"
+            ):
+                continue
+            if viewer_id not in falling and not any(
+                within_spell_range(
+                    combat, viewer_id, falling_id, _FEATHER_FALL_RANGE_FT
+                )
+                for falling_id in falling
+            ):
+                continue
+            trigger = ReactionSpellTrigger(
+                actor_id=viewer_id,
+                spell_id="feather_fall",
+                falling_ids=falling,
+            )
+            combat.pending_reactions.append(trigger)
+            collector.record(
+                ReactionSpellTriggered(
+                    actor_id=viewer_id,
+                    spell_id="feather_fall",
+                    source_id=None,
+                )
+            )
+            triggers.append(trigger)
+        return tuple(triggers)
 
     def _auto_clear_grapple(
         self,

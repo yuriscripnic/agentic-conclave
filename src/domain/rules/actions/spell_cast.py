@@ -73,6 +73,7 @@ from domain.rules.actions.attack import (
 from domain.rules.actions.base import (
     ActionCategory,
     ActionType,
+    ReactionSpellProposal,
     SpellCastProposal,
     ValidationResult,
 )
@@ -171,9 +172,11 @@ _TARGETED_EFFECTS: frozenset[str] = frozenset(
     }
 )
 
-#: Casting times the engine can spend today (9c added the bonus action).
-#: ``reaction`` waits for a reaction pool; ``ritual_note`` is data-only.
-_CASTABLE_CASTING_TIMES: frozenset[str] = frozenset({"action", "bonus_action"})
+#: Casting times the engine can spend today (9c added the bonus action;
+#: reaction-economy added the reaction cast). ``ritual_note`` is data-only.
+_CASTABLE_CASTING_TIMES: frozenset[str] = frozenset(
+    {"action", "bonus_action", "reaction"}
+)
 
 
 class SpellCastResolver:
@@ -193,7 +196,11 @@ class SpellCastResolver:
     # -- validation (spec §5 order) ------------------------------------------------
 
     def validate(
-        self, game: Game, combat: Combat, proposal: SpellCastProposal
+        self,
+        game: Game,
+        combat: Combat,
+        proposal: SpellCastProposal,
+        reaction: bool = False,
     ) -> ValidationResult:
         # The spell is loaded first so validate_turn can check the right
         # economy pool: a bonus-action cast spends the bonus-action pool
@@ -201,12 +208,29 @@ class SpellCastResolver:
         spell = self._spell(proposal)
         if isinstance(spell, ValidationResult):
             return spell
+        is_reaction = reaction or isinstance(proposal, ReactionSpellProposal)
+        if spell.casting_time == "reaction" and not is_reaction:
+            return ValidationResult.reject(
+                "a reaction spell needs a reaction proposal", "invalid_action"
+            )
+        if is_reaction and spell.casting_time != "reaction":
+            return ValidationResult.reject(
+                "only a reaction-time spell can be cast as a reaction",
+                "invalid_action",
+            )
         category = (
             ActionCategory.BONUS_ACTION
             if spell.casting_time == "bonus_action"
             else None
         )
-        early = validate_turn(game, combat, proposal, category=category)
+        early = validate_turn(
+            game,
+            combat,
+            proposal,
+            category=category,
+            reaction=is_reaction,
+            allow_self_target=is_reaction,
+        )
         if not early.valid:
             return early
         actor = game.characters[proposal.actor_id]
@@ -505,6 +529,8 @@ class SpellCastResolver:
             # Revival spells require a genuinely dead target; a dying 0-hp
             # creature is not dead, and no side restriction applies.
             identity = self._revive_target_check(game, proposal)
+        elif spell.effect == "slow_fall":
+            identity = self._slow_fall_target_check(game, proposal)
         else:
             identity = self._identity_check(game, combat, proposal)
         if identity is not None:
@@ -621,6 +647,15 @@ class SpellCastResolver:
             )
         return None
 
+    def _slow_fall_target_check(
+        self, game: Game, proposal: SpellCastProposal
+    ) -> ValidationResult | None:
+        """Feather fall names living creatures; any side and the caster."""
+        target = game.characters.get(proposal.target_id)
+        if target is None or target.is_dead():
+            return ValidationResult.reject("invalid target", "invalid_target")
+        return None
+
     def _restore_condition_check(
         self, game: Game, spell: SpellData, proposal: SpellCastProposal
     ) -> ValidationResult | None:
@@ -658,8 +693,9 @@ class SpellCastResolver:
         combat: Combat,
         proposal: SpellCastProposal,
         collector: EventCollector,
+        reaction: bool = False,
     ) -> ValidationResult:
-        result = self.validate(game, combat, proposal)
+        result = self.validate(game, combat, proposal, reaction=reaction)
         if not result.valid:
             collector.record(
                 ActionRejected(
@@ -688,9 +724,13 @@ class SpellCastResolver:
         )
         # An invisible caster's invisibility ends when they cast a spell.
         end_invisibility_on_action(game, combat, collector, actor)
-        # A bonus-action cast spends the bonus pool (9c); everything else
+        # A reaction cast spends the combatant's reaction pool, never the
+        # turn's action/bonus-action pool (reaction-economy §3.1). A
+        # bonus-action cast spends the bonus pool (9c); everything else
         # spends the main action through the category table.
-        if spell.casting_time == "bonus_action":
+        if reaction or isinstance(proposal, ReactionSpellProposal):
+            combat.spend_reaction(actor.id)
+        elif spell.casting_time == "bonus_action":
             combat.economy.use_bonus_action()
         else:
             combat.economy.use(ActionType.CAST_SPELL)
@@ -813,6 +853,8 @@ class SpellCastResolver:
             self._save_buff(game, combat, collector, actor, target, spell, proposal)
         elif spell.effect == "heal":
             self._heal(game, combat, collector, actor, target, spell, proposal)
+        elif spell.effect == "slow_fall":
+            self._slow_fall(combat, collector, actor, target, spell)
         elif spell.effect == "restore_condition":
             self._restore_condition(collector, target, spell, proposal)
         elif spell.effect == "remove_curse":
@@ -942,9 +984,10 @@ class SpellCastResolver:
                 choice=proposal.choice,
                 rounds_remaining=(
                     None
-                    if spell.concentration
+                    if spell.concentration or spell.until_turn_start
                     else (spell.duration_rounds or None)
                 ),
+                until_turn_start=spell.until_turn_start,
                 # Sanctuary and dragons_breath store the caster's spell DC
                 # (save_ability stays None so no end-of-turn repeat save is
                 # rolled); sanctuary reads it for the attacker's WIS save,
@@ -1346,6 +1389,37 @@ class SpellCastResolver:
         collector.record(
             SpellEffectApplied(
                 character_id=actor.id,
+                spell_id=spell.spell_id,
+                kind="utility",
+            )
+        )
+
+    def _slow_fall(
+        self,
+        combat: Combat,
+        collector: EventCollector,
+        actor,
+        target,
+        spell: SpellData,
+    ) -> None:
+        """Feather fall: store a duration marker per falling creature (§3.6).
+
+        The marker is a pure duration effect (no modifier); it ticks down at
+        the target's end of turn like any non-concentration row.
+        """
+        add_effect(
+            combat,
+            ActiveEffect(
+                spell_id=spell.spell_id,
+                caster_id=actor.id,
+                target_id=target.id,
+                kind="feather_fall",
+                rounds_remaining=spell.duration_rounds or None,
+            ),
+        )
+        collector.record(
+            SpellEffectApplied(
+                character_id=target.id,
                 spell_id=spell.spell_id,
                 kind="utility",
             )

@@ -192,6 +192,9 @@ EFFECT_KINDS: dict[str, EffectModifiers] = {
     # riders are read from the effect kind at the movement/action sites.
     "jump": EffectModifiers(),
     "dragons_breath": EffectModifiers(),
+    # Reaction-economy: shield's +5 AC until the start of the caster's next
+    # turn.
+    "shield": EffectModifiers(ac_bonus=5),
 }
 
 #: fire_shield choice (the resisted type) -> the other type the retaliation
@@ -482,12 +485,42 @@ def tick_duration_effects(
     expired: list[ActiveEffect] = []
     kept: list[ActiveEffect] = []
     for effect in current:
+        if effect.until_turn_start:
+            # Turn-start effects are owned by expire_turn_start_effects;
+            # they never tick down at end of turn.
+            kept.append(effect)
+            continue
         if not effect.concentration and effect.rounds_remaining is not None:
             effect.rounds_remaining -= 1
             if effect.rounds_remaining <= 0:
                 expired.append(effect)
                 continue
         kept.append(effect)
+    if kept:
+        combat.effects[character_id] = kept
+    else:
+        del combat.effects[character_id]
+    return expired
+
+
+def expire_turn_start_effects(
+    combat: Combat, character_id: CharacterId
+) -> list[ActiveEffect]:
+    """Remove effects on ``character_id`` that last until its turn starts.
+
+    Called at the start of the owner's turn (reaction-economy §3.1): shield's
+    +5 AC expires exactly at the start of the caster's next turn.
+    """
+    current = combat.effects.get(character_id)
+    if not current:
+        return []
+    expired: list[ActiveEffect] = []
+    kept: list[ActiveEffect] = []
+    for effect in current:
+        if effect.until_turn_start:
+            expired.append(effect)
+        else:
+            kept.append(effect)
     if kept:
         combat.effects[character_id] = kept
     else:

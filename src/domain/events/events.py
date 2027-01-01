@@ -244,6 +244,33 @@ class ReadiedActionDeclined(BaseEvent):
 
 
 @dataclass(frozen=True)
+class ReactionSpellTriggered(BaseEvent):
+    """A reaction-cast spell window opened for a caster (reaction-economy §3.7)."""
+
+    actor_id: CharacterId
+    spell_id: str
+    source_id: CharacterId | None = None
+
+
+@dataclass(frozen=True)
+class ReactionSpellDeclined(BaseEvent):
+    """A caster declined to answer a reaction-spell trigger."""
+
+    actor_id: CharacterId
+    spell_id: str
+    source_id: CharacterId | None = None
+
+
+@dataclass(frozen=True)
+class SpellCountered(BaseEvent):
+    """A counterspell made a spell dissipate with no effect (reaction-economy §3.7)."""
+
+    caster_id: CharacterId
+    spell_id: str
+    counterspeller_id: CharacterId
+
+
+@dataclass(frozen=True)
 class SearchRequested(BaseEvent):
     character_id: CharacterId
 
