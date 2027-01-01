@@ -91,9 +91,9 @@ tests/domain/... / tests/infrastructure/rules/test_ruleset_loader.py / tests/con
 
 **Interfaces:** fire_shield retaliates 2d8 other type on melee hit within 5 ft and resists the chosen type; death_ward intercepts drop-to-0 in `apply_damage_and_drop` (HP 1, effect removed, `SpellEffectApplied(kind="death_ward_triggered")`); mirror_image redirects a hit on d6 >= 3 per remaining duplicate, decrements `value`, ends at 0; sanctuary forces a WIS save vs caster DC before an attack roll targeting the warded creature (failure → attack lost, action consumed, event recorded). Loader validates rows.
 
-- [ ] **Step 1: failing tests** — `test_fire_shield_resists_chosen_type_and_retaliates_on_melee_hit`; `test_death_ward_drops_to_one_hp_once`; `test_mirror_image_redirects_hits_and_ends_at_zero`; `test_sanctuary_blocks_attacks_on_failed_save`; loader tests.
-- [ ] **Step 2: FAIL** → **Step 3: implement** → **Step 4: PASS**
-- [ ] **Step 5: full suite + commit** — `feat(rules): reactive buff spells`.
+- [x] **Step 1: failing tests** — `test_fire_shield_resists_chosen_type_and_retaliates_on_melee_hit`; `test_death_ward_drops_to_one_hp_once`; `test_mirror_image_redirects_hits_and_ends_at_zero`; `test_sanctuary_blocks_attacks_on_failed_save`; loader tests.
+- [x] **Step 2: FAIL** → **Step 3: implement** → **Step 4: PASS**
+- [x] **Step 5: full suite + commit** — `feat(rules): reactive buff spells`.
 
 ### Task 5: Granted actions and movement (3)
 
