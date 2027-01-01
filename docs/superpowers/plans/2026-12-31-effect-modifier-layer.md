@@ -111,9 +111,9 @@ tests/domain/... / tests/infrastructure/rules/test_ruleset_loader.py / tests/con
 
 **Files:** Modify `src/infrastructure/rules/coverage_report.py`, `tests/docs/test_rules_coverage.py`, `tests/conformance/test_spell_conformance.py`; Regenerate `docs/rules-coverage.md`.
 
-- [ ] **Step 1: update the report** — active/deferred counts and every touched reason bucket shrink in lockstep (27 spells active; verify from the generated report); action list includes `breath_weapon` (20 actions); add the spec §5 deviations (invisibility/greater caveats, enlarge_reduce size, dragons_breath cone-only, protection_from_evil condition check, contest checks, weapon-only damage riders, etc.); extend conformance with one seeded case per new verb/field.
-- [ ] **Step 2: regenerate** `docs/rules-coverage.md`; freshness gate byte-for-byte.
-- [ ] **Step 3: full suite + commit** — `docs(rules): record the effect modifier layer in the coverage report`.
+- [x] **Step 1: update the report** — active/deferred counts and every touched reason bucket shrink in lockstep (27 spells active; verify from the generated report); action list includes `breath_weapon` (20 actions); add the spec §5 deviations (invisibility/greater caveats, enlarge_reduce size, dragons_breath cone-only, protection_from_evil condition check, contest checks, weapon-only damage riders, etc.); extend conformance with one seeded case per new verb/field.
+- [x] **Step 2: regenerate** `docs/rules-coverage.md`; freshness gate byte-for-byte.
+- [x] **Step 3: full suite + commit** — `docs(rules): record the effect modifier layer in the coverage report`.
 
 ## Self-Review Checklist
 
