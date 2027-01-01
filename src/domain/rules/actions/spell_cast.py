@@ -46,7 +46,14 @@ from domain.combat.concentration import (
 from domain.combat.conditions import apply_condition
 from domain.combat.damage import apply_damage_and_drop
 from domain.combat.healing import heal_and_wake, wake_on_stand_up
-from domain.combat.state import ActiveEffect, ActiveHitPointBonus, StagedCondition
+from domain.combat.state import (
+    ActiveEffect,
+    ActiveHitPointBonus,
+    ReactionSpellTrigger,
+    StagedCondition,
+    SuspendedAttackRoll,
+    SuspendedSpellCast,
+)
 from domain.common.errors import ValidationError
 from domain.common.ids import CharacterId
 from domain.events.collector import EventCollector
@@ -59,8 +66,10 @@ from domain.events.events import (
     ConditionRemoved,
     HealingApplied,
     Moved,
+    ReactionSpellTriggered,
     SlotSpent,
     SpellCast,
+    SpellCountered,
     SpellEffectApplied,
     SpellSaveResolved,
     Stabilized,
@@ -78,6 +87,10 @@ from domain.rules.actions.base import (
     ValidationResult,
 )
 from domain.rules.actions.protocol import validate_turn
+from domain.rules.actions.reaction_spells import (
+    counterspell_available,
+    reaction_spell_available,
+)
 from domain.rules.checks import CheckResolver
 from domain.rules.conditions import (
     ActiveCondition,
@@ -728,12 +741,61 @@ class SpellCastResolver:
         # turn's action/bonus-action pool (reaction-economy §3.1). A
         # bonus-action cast spends the bonus pool (9c); everything else
         # spends the main action through the category table.
-        if reaction or isinstance(proposal, ReactionSpellProposal):
+        is_reaction = reaction or isinstance(proposal, ReactionSpellProposal)
+        if is_reaction:
             combat.spend_reaction(actor.id)
         elif spell.casting_time == "bonus_action":
             combat.economy.use_bonus_action()
         else:
             combat.economy.use(ActionType.CAST_SPELL)
+        # Counterspell window (reaction-economy §3.5): a non-reaction cast
+        # pauses before its slot is spent so a countered spell expends no
+        # slot (its action/bonus action is already spent and stays wasted).
+        if not is_reaction:
+            candidates = self._counterspell_candidates(game, combat, actor)
+            if candidates:
+                triggers: list[ReactionSpellTrigger] = []
+                for candidate_id in candidates:
+                    trigger = ReactionSpellTrigger(
+                        actor_id=candidate_id,
+                        spell_id="counterspell",
+                        source_id=actor.id,
+                        source_spell_id=spell.spell_id,
+                    )
+                    combat.raise_reaction(trigger)
+                    collector.record(
+                        ReactionSpellTriggered(
+                            actor_id=candidate_id,
+                            spell_id="counterspell",
+                            source_id=actor.id,
+                        )
+                    )
+                    triggers.append(trigger)
+                combat.suspended_resolution = SuspendedSpellCast(
+                    proposal=proposal,
+                    targets=tuple(targets),
+                    squares=squares,
+                    phase="counterspell",
+                    triggers=tuple(triggers),
+                )
+                return result
+        self._finish_cast(
+            game, combat, collector, actor, spell, proposal, targets, squares
+        )
+        return result
+
+    def _finish_cast(
+        self,
+        game: Game,
+        combat: Combat,
+        collector: EventCollector,
+        actor,
+        spell: SpellData,
+        proposal: SpellCastProposal,
+        targets,
+        squares: tuple[Square, ...] | None,
+    ) -> None:
+        """Spend the slot and dispatch effects (after the counterspell window)."""
         remaining = self._spend_slot(actor, spell, proposal)
         if remaining is not None:
             collector.record(
@@ -743,7 +805,6 @@ class SpellCastResolver:
                     remaining=remaining,
                 )
             )
-
         if spell.concentration and spell.effect in {
             "staged_condition",
             "save_buff",
@@ -754,15 +815,49 @@ class SpellCastResolver:
             # this cast's fresh ones (the same ordering concern the
             # concentration buffs handle).
             break_concentration(actor, collector, "new_spell", combat, game)
-        if spell.effect == "heal" and spell.heal_pool > 0:
-            # mass_heal: one shared pool allocated across the named targets
-            # in proposal order (restoration-life-effects design §4).
-            self._heal_pool(game, combat, collector, targets, spell)
-        elif spell.targets_count > 1 or spell.max_targets != 0:
-            # Multi-target cast: the effect resolves per named target in
-            # proposal order (validation guaranteed the count and targets).
-            for target_id in targets:
-                self._dispatch_effect(
+        self._dispatch_cast(
+            game, combat, collector, actor, spell, proposal, targets, squares
+        )
+        if combat.suspended_resolution is not None:
+            return
+        self._finish_concentration(
+            game, combat, collector, actor, spell, proposal, targets
+        )
+
+    def _finish_concentration(
+        self,
+        game: Game,
+        combat: Combat,
+        collector: EventCollector,
+        actor,
+        spell: SpellData,
+        proposal: SpellCastProposal,
+        targets,
+    ) -> None:
+        if not spell.concentration:
+            return
+        buff_target_ids = (
+            self._buff_target_ids(game, combat, actor, spell, targets)
+            if spell.effect == "buff"
+            else []
+        )
+        targets_for_concentration = (
+            tuple(buff_target_ids) if spell.effect == "buff" else ()
+        )
+        self._start_concentration(
+            game,
+            combat,
+            actor,
+            collector,
+            spell.spell_id,
+            targets_for_concentration,
+        )
+        if spell.effect == "buff":
+            # Stored after the old concentration is broken so a recast
+            # of the same spell never clears its own fresh buff.
+            named = set(targets)
+            for target_id in buff_target_ids:
+                self._apply_buff(
                     game,
                     combat,
                     collector,
@@ -770,11 +865,98 @@ class SpellCastResolver:
                     game.characters[target_id],
                     spell,
                     proposal,
-                    squares,
                 )
-        else:
-            target = game.characters[targets[0]] if targets else None
-            if target is None and spell.effect in _TARGETED_EFFECTS:
+                if target_id not in named:
+                    collector.record(
+                        SpellEffectApplied(
+                            character_id=target_id,
+                            spell_id=spell.spell_id,
+                            kind="buff",
+                        )
+                    )
+
+    def _counterspell_candidates(
+        self, game: Game, combat: Combat, actor
+    ) -> list[CharacterId]:
+        """Eligible opposing-side counterspellers in initiative order (§3.5)."""
+        candidates: list[CharacterId] = []
+        for entry in combat.entries:
+            candidate_id = entry.character_id
+            if candidate_id == actor.id:
+                continue
+            if counterspell_available(
+                self._ruleset, game, combat, candidate_id, actor.id
+            ):
+                candidates.append(candidate_id)
+        return candidates
+
+    def _open_spell_shield_window(
+        self,
+        combat: Combat,
+        collector: EventCollector,
+        *,
+        actor_id: CharacterId,
+        target_id: CharacterId,
+        proposal: SpellCastProposal,
+        targets: tuple[CharacterId, ...],
+        squares: tuple[Square, ...] | None,
+        target_index: int,
+        attack: SuspendedAttackRoll | None,
+    ) -> None:
+        """Append the shield trigger, record it, and store the suspension."""
+        trigger = ReactionSpellTrigger(
+            actor_id=target_id,
+            spell_id="shield",
+            source_id=actor_id,
+        )
+        combat.raise_reaction(trigger)
+        collector.record(
+            ReactionSpellTriggered(
+                actor_id=target_id,
+                spell_id="shield",
+                source_id=actor_id,
+            )
+        )
+        combat.suspended_resolution = SuspendedSpellCast(
+            proposal=proposal,
+            targets=targets,
+            squares=squares,
+            phase="shield",
+            triggers=(trigger,),
+            attack=attack,
+            attack_target=target_id,
+            target_index=target_index,
+        )
+
+    def _dispatch_cast(
+        self,
+        game: Game,
+        combat: Combat,
+        collector: EventCollector,
+        actor,
+        spell: SpellData,
+        proposal: SpellCastProposal,
+        targets,
+        squares: tuple[Square, ...] | None,
+        start_index: int = 0,
+    ) -> None:
+        """Dispatch the cast's effects in target order, stopping if suspended."""
+        if spell.effect == "heal" and spell.heal_pool > 0:
+            # mass_heal: one shared pool allocated across the named targets
+            # in proposal order (restoration-life-effects design §4).
+            self._heal_pool(game, combat, collector, targets, spell)
+            return
+        target_tuple = tuple(targets)
+        if spell.effect == "aoe_save_damage":
+            # The aoe effect handler loops the affected creatures itself; it
+            # is dispatched once (R9's original dispatch path).
+            target = game.characters[target_tuple[0]] if target_tuple else None
+            self._dispatch_effect(
+                game, combat, collector, actor, target, spell, proposal, squares
+            )
+            return
+        if not target_tuple:
+            if spell.effect in _TARGETED_EFFECTS:
                 # Targeted effects always name a target in validated data; a
                 # row that slips through validation would otherwise crash
                 # below, so this is a data-programming defect guard.
@@ -782,48 +964,25 @@ class SpellCastResolver:
                     f"spell {spell.spell_id!r} effect {spell.effect!r} needs a target"
                 )
             self._dispatch_effect(
-                game, combat, collector, actor, target, spell, proposal, squares
+                game, combat, collector, actor, None, spell, proposal, squares
             )
-        if spell.concentration:
-            buff_target_ids = (
-                self._buff_target_ids(game, combat, actor, spell, targets)
-                if spell.effect == "buff"
-                else []
-            )
-            targets_for_concentration = (
-                tuple(buff_target_ids) if spell.effect == "buff" else ()
-            )
-            self._start_concentration(
+            return
+        for index in range(start_index, len(target_tuple)):
+            target = game.characters[target_tuple[index]]
+            self._dispatch_effect(
                 game,
                 combat,
-                actor,
                 collector,
-                spell.spell_id,
-                targets_for_concentration,
+                actor,
+                target,
+                spell,
+                proposal,
+                squares,
+                target_index=index,
+                targets=target_tuple,
             )
-            if spell.effect == "buff":
-                # Stored after the old concentration is broken so a recast
-                # of the same spell never clears its own fresh buff.
-                named = set(targets)
-                for target_id in buff_target_ids:
-                    self._apply_buff(
-                        game,
-                        combat,
-                        collector,
-                        actor,
-                        game.characters[target_id],
-                        spell,
-                        proposal,
-                    )
-                    if target_id not in named:
-                        collector.record(
-                            SpellEffectApplied(
-                                character_id=target_id,
-                                spell_id=spell.spell_id,
-                                kind="buff",
-                            )
-                        )
-        return result
+            if combat.suspended_resolution is not None:
+                return
 
     def _dispatch_effect(
         self,
@@ -835,14 +994,42 @@ class SpellCastResolver:
         spell: SpellData,
         proposal,
         squares,
+        target_index: int = 0,
+        targets: tuple[CharacterId, ...] = (),
     ) -> None:
         """Resolve one target through the effect's resolver."""
         if spell.effect == "spell_attack_damage":
-            self._spell_attack_damage(game, combat, collector, actor, target, spell, proposal)
+            self._spell_attack_damage(
+                game,
+                combat,
+                collector,
+                actor,
+                target,
+                spell,
+                proposal,
+                target_index=target_index,
+                targets=targets,
+                squares=squares,
+            )
         elif spell.effect == "save_damage":
             self._save_damage(game, combat, collector, actor, target, spell, proposal)
         elif spell.effect == "auto_damage":
-            self._auto_damage(game, combat, collector, actor, target, spell, proposal)
+            self._auto_damage(
+                game,
+                combat,
+                collector,
+                actor,
+                target,
+                spell,
+                proposal,
+                target_index=target_index,
+                targets=targets,
+                squares=squares,
+            )
+        elif spell.effect == "counter_spell":
+            self._counter_spell(
+                game, combat, collector, actor, target, spell, proposal
+            )
         elif spell.effect == "save_condition":
             self._save_condition(game, combat, collector, actor, target, spell)
         elif spell.effect == "staged_condition":
@@ -1595,21 +1782,78 @@ class SpellCastResolver:
             target_ac,
             mode=self._attack_mode(game, combat, proposal, target.id),
         )
+        snapshot = SuspendedAttackRoll(
+            roll=roll.roll,
+            recorded_bonus=roll.attack_bonus,
+            total=roll.total,
+            target_ac=roll.target_ac,
+            critical=roll.is_critical,
+            mode=roll.mode,
+        )
+        if roll.hit and reaction_spell_available(
+            self._ruleset, game, combat, target.id, "shield"
+        ):
+            self._open_spell_shield_window(
+                combat,
+                collector,
+                actor_id=actor.id,
+                target_id=target.id,
+                proposal=proposal,
+                targets=(target.id,),
+                squares=None,
+                target_index=0,
+                attack=snapshot,
+            )
+            return
+        self._finish_weapon_attack_spell(
+            game,
+            combat,
+            collector,
+            actor,
+            target,
+            spell,
+            proposal,
+            snapshot,
+            final_ac=roll.target_ac,
+        )
+
+    def _finish_weapon_attack_spell(
+        self,
+        game,
+        combat,
+        collector,
+        actor,
+        target,
+        spell: SpellData,
+        proposal,
+        snapshot: SuspendedAttackRoll,
+        *,
+        final_ac: int,
+    ) -> None:
+        """Finish True Strike's weapon attack from its roll snapshot."""
+        weapon = actor.equipped_weapon
+        if weapon is None:  # pragma: no cover - validate guarantees a weapon
+            return
+        hit = snapshot.critical or (
+            snapshot.roll != 1 and snapshot.total >= final_ac
+        )
+        is_critical = snapshot.critical
         redirected_effect = None
-        if roll.hit:
+        if hit:
             redirected_effect = consume_mirror_image_hit(
                 self._dice, combat, target
             )
-        hit = roll.hit and redirected_effect is None
-        is_critical = roll.is_critical and redirected_effect is None
+            if redirected_effect is not None:
+                hit = False
+                is_critical = False
         collector.record(
             AttackResolved(
                 attacker_id=actor.id,
                 target_id=target.id,
-                roll=roll.roll,
-                attack_bonus=roll.attack_bonus,
-                total=roll.total,
-                target_ac=roll.target_ac,
+                roll=snapshot.roll,
+                attack_bonus=snapshot.recorded_bonus,
+                total=snapshot.total,
+                target_ac=final_ac,
                 hit=hit,
                 critical=is_critical,
             )
@@ -1674,7 +1918,18 @@ class SpellCastResolver:
         )
 
     def _spell_attack_damage(
-        self, game, combat, collector, actor, target, spell: SpellData, proposal
+        self,
+        game,
+        combat,
+        collector,
+        actor,
+        target,
+        spell: SpellData,
+        proposal,
+        *,
+        target_index: int = 0,
+        targets: tuple[CharacterId, ...] = (),
+        squares: tuple[Square, ...] | None = None,
     ) -> None:
         """Attack roll vs AC with the spell attack bonus; crit doubles dice."""
         # Sanctuary (design §5): a spell attack targeting the warded creature
@@ -1710,23 +1965,98 @@ class SpellCastResolver:
             target_ac,
             mode=self._attack_mode(game, combat, proposal, target.id),
         )
+        snapshot = SuspendedAttackRoll(
+            roll=roll.roll,
+            recorded_bonus=roll.attack_bonus,
+            total=roll.total,
+            target_ac=roll.target_ac,
+            critical=roll.is_critical,
+            mode=roll.mode,
+        )
+        # Shield window (reaction-economy §3.4): a provisional hit against a
+        # shield-eligible target pauses the spell attack before its
+        # resolution; resuming re-reads the AC (shield's +5 applies).
+        if roll.hit and reaction_spell_available(
+            self._ruleset, game, combat, target.id, "shield"
+        ):
+            self._open_spell_shield_window(
+                combat,
+                collector,
+                actor_id=actor.id,
+                target_id=target.id,
+                proposal=proposal,
+                targets=tuple(targets) or (target.id,),
+                squares=squares,
+                target_index=target_index,
+                attack=snapshot,
+            )
+            return
+        self._finish_spell_attack(
+            game,
+            combat,
+            collector,
+            actor,
+            target,
+            spell,
+            proposal,
+            snapshot,
+            final_ac=roll.target_ac,
+        )
+
+    def _spell_attack_ac(self, combat, actor, target) -> int:
+        """The spell attack's target AC at resume time (effective AC + cover)."""
+        target_ac = effective_ac(
+            target,
+            modifiers=modifiers_for(combat, target.id),
+        )
+        if combat.board is not None:
+            cover = cover_between(
+                combat.board,
+                combat.positions[actor.id],
+                combat.positions[target.id],
+            )
+            if cover is CoverLevel.HALF:
+                target_ac += 2
+            elif cover is CoverLevel.THREE_QUARTERS:
+                target_ac += 5
+        return target_ac
+
+    def _finish_spell_attack(
+        self,
+        game,
+        combat,
+        collector,
+        actor,
+        target,
+        spell: SpellData,
+        proposal,
+        snapshot: SuspendedAttackRoll,
+        *,
+        final_ac: int,
+    ) -> None:
+        """Resolve a spell attack from its roll snapshot (no new d20 roll)."""
+        hit = snapshot.critical or (
+            snapshot.roll != 1 and snapshot.total >= final_ac
+        )
+        is_critical = snapshot.critical
         # Mirror image (design §5): the d6s are rolled after a hit and
         # before damage, redirecting the hit to a duplicate on a 3+.
         redirected_effect = None
-        if roll.hit:
+        if hit:
             redirected_effect = consume_mirror_image_hit(
                 self._dice, combat, target
             )
-        hit = roll.hit and redirected_effect is None
-        is_critical = roll.is_critical and redirected_effect is None
+            if redirected_effect is not None:
+                hit = False
+                is_critical = False
         collector.record(
             AttackResolved(
                 attacker_id=actor.id,
                 target_id=target.id,
-                roll=roll.roll,
-                attack_bonus=roll.attack_bonus,
-                total=roll.total,
-                target_ac=roll.target_ac,
+                roll=snapshot.roll,
+                attack_bonus=snapshot.recorded_bonus,
+                total=snapshot.total,
+                target_ac=final_ac,
                 hit=hit,
                 critical=is_critical,
             )
@@ -2181,9 +2511,46 @@ class SpellCastResolver:
             )
 
     def _auto_damage(
-        self, game, combat, collector, actor, target, spell: SpellData, proposal
+        self,
+        game,
+        combat,
+        collector,
+        actor,
+        target,
+        spell: SpellData,
+        proposal,
+        *,
+        target_index: int = 0,
+        targets: tuple[CharacterId, ...] = (),
+        squares: tuple[Square, ...] | None = None,
     ) -> None:
         """No roll: the effect's dice hit the target deterministically."""
+        # Shield window (reaction-economy §3.4): Magic Missile opens the
+        # reaction before damage; taking shield negates this cast's damage
+        # to the warded target.
+        if spell.spell_id == "magic_missile" and reaction_spell_available(
+            self._ruleset, game, combat, target.id, "shield"
+        ):
+            self._open_spell_shield_window(
+                combat,
+                collector,
+                actor_id=actor.id,
+                target_id=target.id,
+                proposal=proposal,
+                targets=tuple(targets) or (target.id,),
+                squares=squares,
+                target_index=target_index,
+                attack=None,
+            )
+            return
+        self._apply_auto_damage(
+            game, combat, collector, actor, target, spell, proposal
+        )
+
+    def _apply_auto_damage(
+        self, game, combat, collector, actor, target, spell: SpellData, proposal
+    ) -> None:
+        """Roll and apply an auto-damage spell's dice (no shield window)."""
         count, size = self._damage_dice(spell, proposal.slot_level, actor)
         damage = max(
             0, self._dice.roll(count, size).total + spell.damage_bonus
@@ -2196,6 +2563,153 @@ class SpellCastResolver:
             damage,
             dice=self._dice,
             damage_type=spell.damage_type,
+        )
+
+    def _counter_spell(
+        self, game, combat, collector, actor, target, spell: SpellData, proposal
+    ) -> None:
+        """Counterspell's Constitution save and dissipation (reaction-economy §3.5).
+
+        The countered caster makes a Constitution saving throw against the
+        counterspeller's spell save DC. On a failure the spell dissipates
+        with no effect: the suspension and its remaining counterspell
+        triggers are cleared, and the countered cast's slot was never spent
+        (it is spent only on resume). On a success the cast remains
+        suspended for any further counterspeller, or resumes otherwise.
+        """
+        ability = AbilityType.CONSTITUTION
+        dc = self._dc(actor)
+        modifier = target.ability_scores.modifier(ability)
+        check = self._saving_throw(
+            game, combat, target, ability, dc, modifier
+        )
+        collector.record(
+            SpellSaveResolved(
+                character_id=target.id,
+                spell_id="counterspell",
+                ability="con",
+                total=check.total,
+                dc=check.dc,
+                success=check.success,
+            )
+        )
+        if check.success:
+            return
+        suspension = combat.suspended_resolution
+        source_spell_id = getattr(proposal, "source_spell_id", "")
+        if not source_spell_id and (
+            isinstance(suspension, SuspendedSpellCast)
+            and suspension.phase == "counterspell"
+        ):
+            source_spell_id = suspension.proposal.spell_id
+        collector.record(
+            SpellCountered(
+                caster_id=target.id,
+                spell_id=source_spell_id,
+                counterspeller_id=actor.id,
+            )
+        )
+        if (
+            isinstance(suspension, SuspendedSpellCast)
+            and suspension.phase == "counterspell"
+        ):
+            for trigger in suspension.triggers:
+                combat.remove_reaction(trigger)
+            combat.suspended_resolution = None
+
+    def resume_spell_cast(
+        self,
+        game: Game,
+        combat: Combat,
+        collector: EventCollector,
+        suspension: SuspendedSpellCast,
+        *,
+        reaction_taken: bool,
+    ) -> None:
+        """Finish a spell cast paused by a counterspell or shield window."""
+        spell = self._ruleset.spell(suspension.proposal.spell_id)
+        actor = game.characters[suspension.proposal.actor_id]
+        targets = list(suspension.targets)
+        squares = suspension.squares
+        if suspension.phase == "counterspell":
+            self._finish_cast(
+                game,
+                combat,
+                collector,
+                actor,
+                spell,
+                suspension.proposal,
+                targets,
+                squares,
+            )
+            return
+        if suspension.phase != "shield":
+            return
+        target_index = suspension.target_index
+        target_id = suspension.attack_target
+        if target_id is None and target_index < len(targets):
+            target_id = targets[target_index]
+        target = game.characters.get(target_id) if target_id is not None else None
+        if suspension.attack is not None:
+            if target is not None:
+                final_ac = self._spell_attack_ac(combat, actor, target)
+                if spell.effect == "weapon_attack":
+                    self._finish_weapon_attack_spell(
+                        game,
+                        combat,
+                        collector,
+                        actor,
+                        target,
+                        spell,
+                        suspension.proposal,
+                        suspension.attack,
+                        final_ac=final_ac,
+                    )
+                else:
+                    self._finish_spell_attack(
+                        game,
+                        combat,
+                        collector,
+                        actor,
+                        target,
+                        spell,
+                        suspension.proposal,
+                        suspension.attack,
+                        final_ac=final_ac,
+                    )
+        elif target is not None and not reaction_taken:
+            # A taken shield skips Magic Missile's damage to the warded
+            # target entirely; a declined/rejected one applies it normally.
+            self._apply_auto_damage(
+                game,
+                combat,
+                collector,
+                actor,
+                target,
+                spell,
+                suspension.proposal,
+            )
+        self._dispatch_cast(
+            game,
+            combat,
+            collector,
+            actor,
+            spell,
+            suspension.proposal,
+            targets,
+            squares,
+            start_index=target_index + 1,
+        )
+        if combat.suspended_resolution is not None:
+            return
+        self._finish_concentration(
+            game,
+            combat,
+            collector,
+            actor,
+            spell,
+            suspension.proposal,
+            targets,
         )
 
     def _identity_check(

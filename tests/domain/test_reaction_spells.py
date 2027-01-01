@@ -12,7 +12,12 @@ from domain.character.character import Character, CharacterClass, CharacterType
 from domain.character.vitals import HitPoints
 from domain.character.weapon import Weapon
 from domain.combat.engine import CombatEngine
-from domain.combat.state import ReactionSpellTrigger
+from domain.combat.state import (
+    ActiveEffect,
+    ReactionSpellTrigger,
+    SuspendedSpellCast,
+    SuspendedWeaponAttack,
+)
 from domain.common.ids import CampaignId, CharacterId, GameId
 from domain.events.collector import EventCollector
 from domain.events.events import (
@@ -23,6 +28,7 @@ from domain.events.events import (
 from domain.rules.actions.base import (
     ActionEconomy,
     ActionType,
+    AttackProposal,
     ReactionSpellProposal,
     SpellCastProposal,
 )
@@ -38,6 +44,7 @@ from domain.rules.effects import (
     EFFECT_KINDS,
     EffectModifiers,
     active_effects,
+    add_effect,
     modifiers_for,
 )
 from domain.space.board import Board, Spawns
@@ -198,6 +205,44 @@ def _payloads(collector: EventCollector, event_type: str) -> list[dict]:
 
 def _types(collector: EventCollector) -> list[str]:
     return [event.event_type for event in collector.events]
+
+
+def _seed_after_init(prefix: int, rolls: list[int]) -> int:
+    for seed in range(100_000):
+        roller = DiceRoller(seed=seed)
+        for _ in range(prefix):
+            roller.roll_d20()
+        if [roller.roll_d20().natural for _ in rolls] == rolls:
+            return seed
+    raise AssertionError("no seed produced the requested post-initiative rolls")
+
+
+def _enemy(character: Character) -> Character:
+    character.character_type = CharacterType.MONSTER
+    return character
+
+
+def _counterspell_scene(
+    ruleset,
+    seed: int,
+    *,
+    caster_level: int = 5,
+    counterspeller_level: int = 5,
+):
+    caster = _wizard("Caster", prepared=("magic_missile",), level=caster_level)
+    counterspeller = _enemy(
+        _wizard("Counter", prepared=("counterspell",), level=counterspeller_level)
+    )
+    goblin = _goblin("Target", hp=30)
+    game, engine, combat, collector = _scene(
+        ruleset,
+        seed,
+        caster,
+        counterspeller,
+        goblin,
+        order=[caster.id, counterspeller.id, goblin.id],
+    )
+    return caster, counterspeller, goblin, game, engine, combat, collector
 
 
 # --- data ------------------------------------------------------------------------
@@ -789,3 +834,628 @@ def test_slow_fall_targets_must_be_within_range_and_line_of_sight(ruleset) -> No
             trigger_kind="feather_fall",
         ),
     ).valid
+
+
+# --- shield and counterspell windows (Task 4) ------------------------------------
+
+
+def test_shield_turns_a_hit_into_a_miss(ruleset) -> None:
+    wizard = _wizard(prepared=("shield",))
+    goblin = _goblin()
+    seed = _seed_after_init(2, [13])  # initiative x2, then a hitting attack roll
+    game, engine, combat, collector = _scene(
+        ruleset, seed, wizard, goblin, order=[goblin.id, wizard.id]
+    )
+    result = engine.resolve(
+        game,
+        combat,
+        AttackProposal(actor_id=goblin.id, target_id=wizard.id),
+        collector,
+    )
+    assert result.valid, result.reason
+    assert isinstance(combat.suspended_resolution, SuspendedWeaponAttack)
+    assert combat.pending_reactions == [
+        ReactionSpellTrigger(
+            actor_id=wizard.id, spell_id="shield", source_id=goblin.id
+        )
+    ]
+    assert _payloads(collector, "reaction_spell_triggered") == [
+        {
+            "actor_id": str(wizard.id),
+            "spell_id": "shield",
+            "source_id": str(goblin.id),
+        }
+    ]
+    # The attack is paused before AttackResolved/damage; the attacker's action
+    # was already spent.
+    assert _payloads(collector, "attack_resolved") == []
+    assert _payloads(collector, "damage_applied") == []
+    assert combat.economy.action_taken is True
+    assert wizard.hit_points.current == 10
+
+    trigger = combat.pending_reactions[0]
+    answer = engine.answer_reaction(
+        game,
+        combat,
+        trigger,
+        collector,
+        take=True,
+        proposal=build_reaction_proposal(trigger, ruleset),
+    )
+    assert answer.valid, answer.reason
+    assert combat.suspended_resolution is None
+    assert combat.pending_reactions == []
+    assert combat.can_take_reaction(wizard.id) is False
+    assert wizard.spell_slots_used[0] == 1
+    resolved = _payloads(collector, "attack_resolved")
+    assert len(resolved) == 1
+    assert resolved[0] == {
+        "attacker_id": str(goblin.id),
+        "target_id": str(wizard.id),
+        "roll": 13,
+        "attack_bonus": 1,
+        "total": 14,
+        "target_ac": 17,
+        "hit": False,
+        "critical": False,
+    }
+    assert _payloads(collector, "damage_applied") == []
+    assert wizard.hit_points.current == 10
+    assert modifiers_for(combat, wizard.id).ac_bonus == 5
+
+
+def test_shield_does_not_negate_natural_twenty(ruleset) -> None:
+    wizard = _wizard(prepared=("shield",))
+    goblin = _goblin()
+    seed = _seed_after_init(2, [20])
+    game, engine, combat, collector = _scene(
+        ruleset, seed, wizard, goblin, order=[goblin.id, wizard.id]
+    )
+    assert engine.resolve(
+        game,
+        combat,
+        AttackProposal(actor_id=goblin.id, target_id=wizard.id),
+        collector,
+    ).valid
+    assert isinstance(combat.suspended_resolution, SuspendedWeaponAttack)
+    trigger = combat.pending_reactions[0]
+    answer = engine.answer_reaction(
+        game,
+        combat,
+        trigger,
+        collector,
+        take=True,
+        proposal=build_reaction_proposal(trigger, ruleset),
+    )
+    assert answer.valid, answer.reason
+    resolved = _payloads(collector, "attack_resolved")
+    assert len(resolved) == 1
+    assert resolved[0]["roll"] == 20
+    assert resolved[0]["target_ac"] == 17
+    assert resolved[0]["hit"] is True
+    assert resolved[0]["critical"] is True
+    assert len(_payloads(collector, "damage_applied")) == 1
+    assert wizard.hit_points.current < 10
+
+
+def test_shield_negates_magic_missile_damage(ruleset) -> None:
+    caster = _wizard("Caster", prepared=("magic_missile",))
+    target = _enemy(_wizard("Shielded", prepared=("shield",)))
+    game, engine, combat, collector = _scene(
+        ruleset, 0, caster, target, order=[caster.id, target.id]
+    )
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=caster.id,
+            spell_id="magic_missile",
+            slot_level=1,
+            target_id=target.id,
+        ),
+        collector,
+    )
+    assert result.valid, result.reason
+    suspension = combat.suspended_resolution
+    assert isinstance(suspension, SuspendedSpellCast)
+    assert suspension.phase == "shield"
+    assert suspension.attack is None
+    assert suspension.attack_target == target.id
+    assert combat.pending_reactions == [
+        ReactionSpellTrigger(
+            actor_id=target.id, spell_id="shield", source_id=caster.id
+        )
+    ]
+    assert _payloads(collector, "damage_applied") == []
+    assert target.hit_points.current == 10
+    # The magic missile's slot was spent at cast time; the shield reaction
+    # only cancels the damage.
+    assert caster.spell_slots_used[0] == 1
+    assert combat.economy.action_taken is True
+
+    trigger = combat.pending_reactions[0]
+    answer = engine.answer_reaction(
+        game,
+        combat,
+        trigger,
+        collector,
+        take=True,
+        proposal=build_reaction_proposal(trigger, ruleset),
+    )
+    assert answer.valid, answer.reason
+    assert combat.suspended_resolution is None
+    assert _payloads(collector, "damage_applied") == []
+    assert target.hit_points.current == 10
+    assert combat.can_take_reaction(target.id) is False
+    assert target.spell_slots_used[0] == 1
+    assert modifiers_for(combat, target.id).ac_bonus == 5
+
+
+def test_shield_window_not_offered_when_effect_already_active(ruleset) -> None:
+    wizard = _wizard(prepared=("shield",))
+    goblin = _goblin(hp=12)
+    seed = _seed_after_init(2, [18])
+    game, engine, combat, collector = _scene(
+        ruleset, seed, wizard, goblin, order=[goblin.id, wizard.id]
+    )
+    add_effect(
+        combat,
+        ActiveEffect(
+            spell_id="shield",
+            caster_id=wizard.id,
+            target_id=wizard.id,
+            kind="shield",
+            modifiers=EFFECT_KINDS["shield"],
+            until_turn_start=True,
+        ),
+    )
+    result = engine.resolve(
+        game,
+        combat,
+        AttackProposal(actor_id=goblin.id, target_id=wizard.id),
+        collector,
+    )
+    assert result.valid, result.reason
+    assert combat.suspended_resolution is None
+    assert combat.pending_reactions == []
+    assert _payloads(collector, "reaction_spell_triggered") == []
+    resolved = _payloads(collector, "attack_resolved")
+    assert len(resolved) == 1
+    assert resolved[0]["target_ac"] == 17
+    assert resolved[0]["hit"] is True
+    assert combat.can_take_reaction(wizard.id) is True
+    assert wizard.spell_slots_used == (0,) * 9
+
+
+def test_shield_decline_records_event_and_resumes_attack(ruleset) -> None:
+    wizard = _wizard(prepared=("shield",))
+    goblin = _goblin()
+    seed = _seed_after_init(2, [13])
+    game, engine, combat, collector = _scene(
+        ruleset, seed, wizard, goblin, order=[goblin.id, wizard.id]
+    )
+    assert engine.resolve(
+        game,
+        combat,
+        AttackProposal(actor_id=goblin.id, target_id=wizard.id),
+        collector,
+    ).valid
+    trigger = combat.pending_reactions[0]
+    answer = engine.answer_reaction(
+        game, combat, trigger, collector, take=False
+    )
+    assert answer.valid
+    assert _payloads(collector, "reaction_spell_declined") == [
+        {
+            "actor_id": str(wizard.id),
+            "spell_id": "shield",
+            "source_id": str(goblin.id),
+        }
+    ]
+    assert combat.can_take_reaction(wizard.id) is True
+    assert wizard.spell_slots_used == (0,) * 9
+    assert active_effects(combat, wizard.id) == []
+    assert combat.suspended_resolution is None
+    resolved = _payloads(collector, "attack_resolved")
+    assert len(resolved) == 1
+    assert resolved[0]["target_ac"] == 12
+    assert resolved[0]["hit"] is True
+    assert len(_payloads(collector, "damage_applied")) == 1
+
+
+def test_counterspell_failed_save_counters_without_spending_slot(ruleset) -> None:
+    seed = _seed_after_init(3, [5])  # caster CON save fails vs DC 14
+    caster, counter, goblin, game, engine, combat, collector = (
+        _counterspell_scene(ruleset, seed)
+    )
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=caster.id,
+            spell_id="magic_missile",
+            slot_level=1,
+            target_id=goblin.id,
+        ),
+        collector,
+    )
+    assert result.valid, result.reason
+    suspension = combat.suspended_resolution
+    assert isinstance(suspension, SuspendedSpellCast)
+    assert suspension.phase == "counterspell"
+    assert combat.economy.action_taken is True
+    assert caster.spell_slots_used == (0,) * 9
+    assert combat.pending_reactions == [
+        ReactionSpellTrigger(
+            actor_id=counter.id,
+            spell_id="counterspell",
+            source_id=caster.id,
+            source_spell_id="magic_missile",
+        )
+    ]
+    assert _payloads(collector, "reaction_spell_triggered") == [
+        {
+            "actor_id": str(counter.id),
+            "spell_id": "counterspell",
+            "source_id": str(caster.id),
+        }
+    ]
+    assert [
+        entry["spell_id"] for entry in _payloads(collector, "spell_cast")
+    ] == ["magic_missile"]
+    assert _payloads(collector, "slot_spent") == []
+
+    trigger = combat.pending_reactions[0]
+    answer = engine.answer_reaction(
+        game,
+        combat,
+        trigger,
+        collector,
+        take=True,
+        proposal=build_reaction_proposal(trigger, ruleset),
+    )
+    assert answer.valid, answer.reason
+    assert combat.suspended_resolution is None
+    assert combat.pending_reactions == []
+    # The countered cast spends no slot; its action stays wasted.
+    assert caster.spell_slots_used == (0,) * 9
+    assert combat.economy.action_taken is True
+    assert goblin.hit_points.current == goblin.hit_points.maximum
+    assert _payloads(collector, "damage_applied") == []
+    assert [
+        entry["spell_id"] for entry in _payloads(collector, "spell_cast")
+    ] == ["magic_missile", "counterspell"]
+    assert _payloads(collector, "spell_effect_applied") == []
+    assert _payloads(collector, "spell_save_resolved") == [
+        {
+            "character_id": str(caster.id),
+            "spell_id": "counterspell",
+            "ability": "con",
+            "total": 6,
+            "dc": 14,
+            "success": False,
+        }
+    ]
+    assert _payloads(collector, "spell_countered") == [
+        {
+            "caster_id": str(caster.id),
+            "spell_id": "magic_missile",
+            "counterspeller_id": str(counter.id),
+        }
+    ]
+    assert _payloads(collector, "slot_spent") == [
+        {"character_id": str(counter.id), "level": 3, "remaining": 1}
+    ]
+
+
+def test_counterspell_successful_save_lets_spell_resolve(ruleset) -> None:
+    seed = _seed_after_init(3, [18])  # caster CON save succeeds
+    caster, counter, goblin, game, engine, combat, collector = (
+        _counterspell_scene(ruleset, seed)
+    )
+    assert engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=caster.id,
+            spell_id="magic_missile",
+            slot_level=1,
+            target_id=goblin.id,
+        ),
+        collector,
+    ).valid
+    trigger = combat.pending_reactions[0]
+    answer = engine.answer_reaction(
+        game,
+        combat,
+        trigger,
+        collector,
+        take=True,
+        proposal=build_reaction_proposal(trigger, ruleset),
+    )
+    assert answer.valid, answer.reason
+    assert combat.suspended_resolution is None
+    assert combat.pending_reactions == []
+    saves = _payloads(collector, "spell_save_resolved")
+    assert len(saves) == 1
+    assert saves[0]["spell_id"] == "counterspell"
+    assert saves[0]["success"] is True
+    assert _payloads(collector, "spell_countered") == []
+    # The countered spell now spends its slot and resolves its effect; the
+    # counterspell's reaction and level-3 slot stayed spent.
+    assert caster.spell_slots_used[0] == 1
+    assert counter.spell_slots_used[2] == 1
+    assert combat.can_take_reaction(counter.id) is False
+    damage = _payloads(collector, "damage_applied")
+    assert len(damage) == 1
+    assert damage[0]["character_id"] == str(goblin.id)
+    assert goblin.hit_points.current < goblin.hit_points.maximum
+
+
+def test_counterspell_spends_reaction_and_third_level_slot(ruleset) -> None:
+    seed = _seed_after_init(3, [5])
+    caster, counter, goblin, game, engine, combat, collector = (
+        _counterspell_scene(ruleset, seed)
+    )
+    assert combat.can_take_reaction(counter.id) is True
+    assert counter.spell_slots_used == (0,) * 9
+    assert engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=caster.id,
+            spell_id="magic_missile",
+            slot_level=1,
+            target_id=goblin.id,
+        ),
+        collector,
+    ).valid
+    trigger = combat.pending_reactions[0]
+    answer = engine.answer_reaction(
+        game,
+        combat,
+        trigger,
+        collector,
+        take=True,
+        proposal=build_reaction_proposal(trigger, ruleset),
+    )
+    assert answer.valid, answer.reason
+    assert combat.can_take_reaction(counter.id) is False
+    assert counter.id in combat.reaction_used
+    assert counter.spell_slots_used[2] == 1
+    assert counter.spell_slots_used[0] == 0
+    assert counter.spell_slots_used[1] == 0
+    assert _payloads(collector, "slot_spent") == [
+        {"character_id": str(counter.id), "level": 3, "remaining": 1}
+    ]
+
+
+def test_counterspell_window_only_for_opposing_side_within_sixty_feet(
+    ruleset,
+) -> None:
+    caster = _wizard("Caster", prepared=("magic_missile",), level=5)
+    ally = _wizard("Ally", prepared=("counterspell",), level=5)
+    near = _enemy(_wizard("Near", prepared=("counterspell",), level=5))
+    far = _enemy(_wizard("Far", prepared=("counterspell",), level=5))
+    walled = _enemy(_wizard("Walled", prepared=("counterspell",), level=5))
+    board = Board(width=20, height=5, walls=frozenset({Square(0, 2)}))
+    game, engine, combat, collector = _scene(
+        ruleset,
+        0,
+        caster,
+        ally,
+        near,
+        far,
+        walled,
+        order=[caster.id, ally.id, near.id, far.id, walled.id],
+        board=board,
+        party_spawns=(Square(0, 0), Square(1, 0)),
+        enemy_spawns=(Square(12, 0), Square(13, 0), Square(0, 3)),
+    )
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=caster.id,
+            spell_id="magic_missile",
+            slot_level=1,
+            target_id=near.id,
+        ),
+        collector,
+    )
+    assert result.valid, result.reason
+    suspension = combat.suspended_resolution
+    assert isinstance(suspension, SuspendedSpellCast)
+    assert suspension.phase == "counterspell"
+    expected = (
+        ReactionSpellTrigger(
+            actor_id=near.id,
+            spell_id="counterspell",
+            source_id=caster.id,
+            source_spell_id="magic_missile",
+        ),
+    )
+    assert suspension.triggers == expected
+    assert combat.pending_reactions == list(expected)
+    assert _payloads(collector, "reaction_spell_triggered") == [
+        {
+            "actor_id": str(near.id),
+            "spell_id": "counterspell",
+            "source_id": str(caster.id),
+        }
+    ]
+
+
+def test_counterspell_not_opened_for_reaction_casts(ruleset) -> None:
+    caster = _wizard("Caster", prepared=("shield",), level=5)
+    counter = _enemy(_wizard("Counter", prepared=("counterspell",), level=5))
+    game, engine, combat, collector = _scene(
+        ruleset, 0, caster, counter, order=[caster.id, counter.id]
+    )
+    result = engine.resolve(
+        game,
+        combat,
+        ReactionSpellProposal(
+            actor_id=caster.id,
+            spell_id="shield",
+            slot_level=1,
+            target_id=caster.id,
+            trigger_kind="shield",
+        ),
+        collector,
+    )
+    assert result.valid, result.reason
+    assert combat.suspended_resolution is None
+    assert combat.pending_reactions == []
+    assert _payloads(collector, "reaction_spell_triggered") == []
+    assert _payloads(collector, "spell_countered") == []
+    assert caster.spell_slots_used[0] == 1
+    assert combat.can_take_reaction(counter.id) is True
+    assert counter.spell_slots_used == (0,) * 9
+    assert modifiers_for(combat, caster.id).ac_bonus == 5
+
+
+def test_rejected_reaction_spends_nothing(ruleset) -> None:
+    # A rejected shield cast spends no reaction or slot, records
+    # ActionRejected, and resumes the attack without the +5 AC.
+    wizard = _wizard(prepared=("shield",))
+    goblin = _goblin()
+    seed = _seed_after_init(2, [13])
+    game, engine, combat, collector = _scene(
+        ruleset, seed, wizard, goblin, order=[goblin.id, wizard.id]
+    )
+    assert engine.resolve(
+        game,
+        combat,
+        AttackProposal(actor_id=goblin.id, target_id=wizard.id),
+        collector,
+    ).valid
+    trigger = combat.pending_reactions[0]
+    proposal = build_reaction_proposal(trigger, ruleset)
+    wizard.spell_slots_used = (2, 0, 0, 0, 0, 0, 0, 0, 0)
+    answer = engine.answer_reaction(
+        game, combat, trigger, collector, take=True, proposal=proposal
+    )
+    assert (answer.valid, answer.error_code) == (False, "invalid_action")
+    assert combat.suspended_resolution is None
+    assert combat.pending_reactions == []
+    assert combat.can_take_reaction(wizard.id) is True
+    assert wizard.id not in combat.reaction_used
+    assert wizard.spell_slots_used == (2, 0, 0, 0, 0, 0, 0, 0, 0)
+    assert active_effects(combat, wizard.id) == []
+    assert _payloads(collector, "action_rejected")[-1]["action_type"] == "cast_spell"
+    assert _payloads(collector, "reaction_spell_declined") == []
+    resolved = _payloads(collector, "attack_resolved")
+    assert len(resolved) == 1
+    assert resolved[0]["hit"] is True
+    assert resolved[0]["target_ac"] == 12
+    assert len(_payloads(collector, "damage_applied")) == 1
+
+    # A rejected counterspell spends nothing and lets the cast resolve.
+    caster, counter, target, game2, engine2, combat2, collector2 = (
+        _counterspell_scene(ruleset, 0)
+    )
+    assert engine2.resolve(
+        game2,
+        combat2,
+        SpellCastProposal(
+            actor_id=caster.id,
+            spell_id="magic_missile",
+            slot_level=1,
+            target_id=target.id,
+        ),
+        collector2,
+    ).valid
+    trigger2 = combat2.pending_reactions[0]
+    proposal2 = build_reaction_proposal(trigger2, ruleset)
+    counter.spell_slots_used = (4, 3, 2, 0, 0, 0, 0, 0, 0)
+    answer2 = engine2.answer_reaction(
+        game2, combat2, trigger2, collector2, take=True, proposal=proposal2
+    )
+    assert (answer2.valid, answer2.error_code) == (False, "invalid_action")
+    assert combat2.suspended_resolution is None
+    assert combat2.pending_reactions == []
+    assert combat2.can_take_reaction(counter.id) is True
+    assert counter.spell_slots_used == (4, 3, 2, 0, 0, 0, 0, 0, 0)
+    assert _payloads(collector2, "spell_countered") == []
+    assert _payloads(collector2, "action_rejected")[-1]["action_type"] == "cast_spell"
+    assert caster.spell_slots_used[0] == 1
+    assert _payloads(collector2, "damage_applied") != []
+
+
+def test_shield_turns_a_spell_attack_hit_into_a_miss(ruleset) -> None:
+    caster = _wizard("Caster", prepared=())
+    target = _enemy(_wizard("Shielded", prepared=("shield",)))
+    # Spell attack +5 vs AC 12/17: d20 7 -> 12 (hits AC 12, misses AC 17).
+    seed = _seed_after_init(2, [7])
+    game, engine, combat, collector = _scene(
+        ruleset, seed, caster, target, order=[caster.id, target.id]
+    )
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=caster.id,
+            spell_id="fire_bolt",
+            slot_level=0,
+            target_id=target.id,
+        ),
+        collector,
+    )
+    assert result.valid, result.reason
+    suspension = combat.suspended_resolution
+    assert isinstance(suspension, SuspendedSpellCast)
+    assert suspension.phase == "shield"
+    assert suspension.attack is not None
+    assert suspension.attack.roll == 7
+    assert suspension.attack_target == target.id
+    assert _payloads(collector, "attack_resolved") == []
+    assert _payloads(collector, "damage_applied") == []
+
+    trigger = combat.pending_reactions[0]
+    answer = engine.answer_reaction(
+        game,
+        combat,
+        trigger,
+        collector,
+        take=True,
+        proposal=build_reaction_proposal(trigger, ruleset),
+    )
+    assert answer.valid, answer.reason
+    assert combat.suspended_resolution is None
+    resolved = _payloads(collector, "attack_resolved")
+    assert len(resolved) == 1
+    assert resolved[0]["roll"] == 7
+    assert resolved[0]["target_ac"] == 17
+    assert resolved[0]["hit"] is False
+    assert resolved[0]["critical"] is False
+    assert _payloads(collector, "damage_applied") == []
+    assert target.hit_points.current == 10
+
+
+def test_shield_declined_does_not_negate_magic_missile_damage(ruleset) -> None:
+    caster = _wizard("Caster", prepared=("magic_missile",))
+    target = _enemy(_wizard("Shielded", prepared=("shield",)))
+    game, engine, combat, collector = _scene(
+        ruleset, 0, caster, target, order=[caster.id, target.id]
+    )
+    assert engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=caster.id,
+            spell_id="magic_missile",
+            slot_level=1,
+            target_id=target.id,
+        ),
+        collector,
+    ).valid
+    trigger = combat.pending_reactions[0]
+    answer = engine.answer_reaction(
+        game, combat, trigger, collector, take=False
+    )
+    assert answer.valid
+    assert combat.suspended_resolution is None
+    assert _payloads(collector, "damage_applied") != []
+    assert target.hit_points.current < target.hit_points.maximum
+    assert active_effects(combat, target.id) == []

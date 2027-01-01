@@ -57,6 +57,11 @@ def validate_turn(
     resolved = category if category is not None else ACTION_CATEGORY[proposal.action_type]
     if combat.status is not CombatStatus.ACTIVE:
         return ValidationResult.reject("combat is not active", "combat_not_active")
+    if combat.suspended_resolution is not None and not reaction:
+        return ValidationResult.reject(
+            "a reaction is pending before actions can resume",
+            "reaction_pending",
+        )
     if not reaction and proposal.actor_id != combat.active_actor():
         return ValidationResult.reject(
             f"it is not {proposal.actor_id}'s turn", "not_your_turn"

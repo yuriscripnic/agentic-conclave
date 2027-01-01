@@ -10,9 +10,13 @@ from domain.character.abilities import AbilityType
 from domain.character.character import Character
 from domain.common.errors import ActionNotAvailableError, ValidationError
 from domain.common.ids import CharacterId
-from domain.rules.actions.base import ActionEconomy
+from domain.rules.actions.base import (
+    ActionEconomy,
+    AttackProposal,
+    SpellCastProposal,
+)
 from domain.rules.conditions import ConditionType
-from domain.rules.dice import DiceRoller
+from domain.rules.dice import DiceRoller, RollMode
 from domain.rules.effects import EffectModifiers
 from domain.space.board import Board
 from domain.space.square import Square
@@ -115,6 +119,50 @@ class ReactionSpellTrigger:
 ReactionTrigger = OpportunityAttackTrigger | ReadiedActionTrigger | ReactionSpellTrigger
 
 
+@dataclass(frozen=True)
+class SuspendedAttackRoll:
+    """An attack-roll snapshot held across a reaction window (§2.2).
+
+    ``roll`` is the natural d20 (0 for an auto-crit, which consumes no die);
+    ``recorded_bonus`` and ``total`` are the values recorded on
+    ``AttackResolved``; ``target_ac`` is the AC at roll time (cover included,
+    before reactions).
+    """
+
+    roll: int
+    recorded_bonus: int
+    total: int
+    target_ac: int
+    critical: bool
+    mode: RollMode
+
+
+@dataclass(frozen=True)
+class SuspendedWeaponAttack:
+    """A weapon attack paused by a shield window (reaction-economy §2.2)."""
+
+    proposal: AttackProposal
+    attack_bonus: int
+    roll: SuspendedAttackRoll
+    target_square: Square | None
+    attacks_remaining: int
+    trigger: ReactionSpellTrigger
+
+
+@dataclass(frozen=True)
+class SuspendedSpellCast:
+    """A spell cast paused by a counterspell or shield window (§2.2)."""
+
+    proposal: SpellCastProposal
+    targets: tuple[CharacterId, ...]
+    squares: tuple[Square, ...] | None
+    phase: str  # "counterspell" | "shield"
+    triggers: tuple[ReactionSpellTrigger, ...] = ()
+    attack: SuspendedAttackRoll | None = None
+    attack_target: CharacterId | None = None
+    target_index: int = 0
+
+
 @dataclass
 class StagedCondition:
     """A repeated-save condition progression (petrified-condition spec §5).
@@ -207,6 +255,10 @@ class Combat:
     # per combatant, restored at the start of that combatant's own turn.
     reaction_used: set[CharacterId] = field(default_factory=set)
     pending_reactions: list[ReactionTrigger] = field(default_factory=list)
+    # A resolution paused on a shield/counterspell reaction window (§2.2).
+    suspended_resolution: (
+        SuspendedWeaponAttack | SuspendedSpellCast | None
+    ) = None
     # Active effects keyed by target (effect-modifier design §2): multiple
     # effects coexist; the same (target, spell) replaces the old one.
     effects: dict[CharacterId, list[ActiveEffect]] = field(default_factory=dict)
@@ -237,6 +289,18 @@ class Combat:
         if not self.can_take_reaction(character_id):
             raise ActionNotAvailableError("reaction already spent")
         self.reaction_used.add(character_id)
+
+    def raise_reaction(self, trigger: ReactionTrigger) -> ReactionTrigger:
+        """Append a pending reaction trigger and return the stored object."""
+        self.pending_reactions.append(trigger)
+        return trigger
+
+    def remove_reaction(self, trigger: ReactionTrigger) -> None:
+        """Remove a pending trigger by object identity (§2.1)."""
+        for index, existing in enumerate(self.pending_reactions):
+            if existing is trigger:
+                del self.pending_reactions[index]
+                return
 
     def clear_turn_effects(self, actor_id: CharacterId) -> None:
         """Drop every turn-scoped effect created by or for ``actor_id``.

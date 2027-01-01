@@ -39,12 +39,6 @@ def reaction_spell_available(
     """
     if ruleset is None:
         return False
-    try:
-        spell = ruleset.spell(spell_id)
-    except (RulesetError, KeyError):
-        return False
-    if spell.is_deferred or spell.casting_time != "reaction":
-        return False
     actor = game.characters.get(actor_id)
     if actor is None or actor.is_defeated():
         return False
@@ -55,6 +49,14 @@ def reaction_spell_available(
     if not actor.knows_spell(spell_id):
         return False
     if actor.character_class is None:
+        return False
+    if spell_id == "shield" and effects_of_kind(combat, actor_id, "shield"):
+        return False
+    try:
+        spell = ruleset.spell(spell_id)
+    except (RulesetError, KeyError):
+        return False
+    if spell.is_deferred or spell.casting_time != "reaction":
         return False
     try:
         class_data = ruleset.character_class(actor.character_class.value)
@@ -67,9 +69,37 @@ def reaction_spell_available(
                 return False
     except (RulesetError, KeyError, IndexError):
         return False
-    if spell_id == "shield" and effects_of_kind(combat, actor_id, "shield"):
-        return False
     return True
+
+
+def counterspell_available(
+    ruleset: Ruleset | None,
+    game: Game,
+    combat: Combat,
+    actor_id: CharacterId,
+    caster_id: CharacterId,
+) -> bool:
+    """True when ``actor_id`` may counterspell ``caster_id``'s cast (§3.5).
+
+    Requires the shared reaction-spell eligibility on the opposing side plus
+    the counterspell row's range (60 ft) and line of sight when a board
+    exists (without a board range cannot be measured, so it is allowed).
+    """
+    if ruleset is None:
+        return False
+    if actor_id not in game.characters or caster_id not in game.characters:
+        return False
+    if game.side_of(actor_id) == game.side_of(caster_id):
+        return False
+    if not reaction_spell_available(
+        ruleset, game, combat, actor_id, "counterspell"
+    ):
+        return False
+    try:
+        range_ft = ruleset.spell("counterspell").range_ft
+    except (RulesetError, KeyError):
+        return False
+    return within_spell_range(combat, actor_id, caster_id, range_ft)
 
 
 def within_spell_range(

@@ -5,27 +5,36 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from domain.character.character import Character
-from domain.combat.conditions import apply_condition
 from domain.combat.concentration import remove_effect_conditions
+from domain.combat.conditions import apply_condition
 from domain.combat.death import confirm_death
 from domain.combat.healing import heal_and_wake
 from domain.combat.state import (
     Combat,
     CombatStatus,
+    OpportunityAttackTrigger,
     ReactionSpellTrigger,
+    ReactionTrigger,
+    ReadiedActionTrigger,
     StagedCondition,
+    SuspendedSpellCast,
+    SuspendedWeaponAttack,
     roll_initiative,
 )
 from domain.common.errors import ValidationError
 from domain.common.ids import CharacterId
 from domain.events.collector import EventCollector
 from domain.events.events import (
+    ActionRejected,
     CombatEnded,
     CombatStarted,
     ConditionRemoved,
     DeathSaveResolved,
     InitiativeRolled,
+    OpportunityAttackDeclined,
+    ReactionSpellDeclined,
     ReactionSpellTriggered,
+    ReadiedActionDeclined,
     RecoverySaveRequested,
     RecoverySaveResolved,
     SpellEffectApplied,
@@ -49,7 +58,9 @@ from domain.rules.actions import (
     HideResolver,
     MoveProposal,
     MoveResolver,
+    OpportunityAttackProposal,
     ReactionSpellProposal,
+    ReadiedAttackProposal,
     ReadyResolver,
     SpellCastProposal,
     SpellCastResolver,
@@ -159,7 +170,11 @@ class CombatEngine:
         self._diagonal_rule = diagonal_rule
         self._ruleset = ruleset
         self._resolvers: dict[ActionType, ActionResolver] = {}
-        self._register(AttackResolver(dice, diagonal_rule=diagonal_rule))
+        self._register(
+            AttackResolver(
+                dice, diagonal_rule=diagonal_rule, ruleset=ruleset
+            )
+        )
         # Opportunity attack (reaction-economy Task 1): no new resolver class;
         # the same AttackResolver instance handles it (design spec §2.2).
         self._resolvers[ActionType.OPPORTUNITY_ATTACK] = self._resolvers[
@@ -358,6 +373,9 @@ class CombatEngine:
     ) -> None:
         if combat.status is not CombatStatus.ACTIVE:
             return
+        if combat.suspended_resolution is not None:
+            # A reaction window owns the resolution until answered (§2.2).
+            return
         actor_id = combat.active_actor()
         actor = game.characters[actor_id]
         if actor_id in combat.dying and not actor.is_dead():
@@ -458,6 +476,190 @@ class CombatEngine:
             )
             triggers.append(trigger)
         return tuple(triggers)
+
+    @staticmethod
+    def _trigger_actor(trigger: ReactionTrigger) -> CharacterId:
+        if isinstance(trigger, OpportunityAttackTrigger):
+            return trigger.enemy_id
+        return trigger.actor_id
+
+    @staticmethod
+    def _proposal_matches_trigger(
+        trigger: ReactionTrigger,
+        proposal: AttackProposal | ReactionSpellProposal,
+    ) -> bool:
+        if isinstance(trigger, OpportunityAttackTrigger):
+            return (
+                isinstance(proposal, OpportunityAttackProposal)
+                and proposal.actor_id == trigger.enemy_id
+                and proposal.target_id == trigger.mover_id
+            )
+        if isinstance(trigger, ReadiedActionTrigger):
+            return (
+                isinstance(proposal, ReadiedAttackProposal)
+                and proposal.actor_id == trigger.actor_id
+                and proposal.target_id == trigger.target_id
+            )
+        if isinstance(trigger, ReactionSpellTrigger):
+            return (
+                isinstance(proposal, ReactionSpellProposal)
+                and proposal.actor_id == trigger.actor_id
+                and proposal.spell_id == trigger.spell_id
+            )
+        return False
+
+    @staticmethod
+    def _record_reaction_declined(
+        trigger: ReactionTrigger, collector: EventCollector
+    ) -> None:
+        if isinstance(trigger, OpportunityAttackTrigger):
+            collector.record(
+                OpportunityAttackDeclined(
+                    enemy_id=trigger.enemy_id, mover_id=trigger.mover_id
+                )
+            )
+        elif isinstance(trigger, ReadiedActionTrigger):
+            collector.record(
+                ReadiedActionDeclined(
+                    actor_id=trigger.actor_id,
+                    trigger=trigger.trigger,
+                    target_id=trigger.target_id,
+                )
+            )
+        elif isinstance(trigger, ReactionSpellTrigger):
+            collector.record(
+                ReactionSpellDeclined(
+                    actor_id=trigger.actor_id,
+                    spell_id=trigger.spell_id,
+                    source_id=trigger.source_id,
+                )
+            )
+
+    def answer_reaction(
+        self,
+        game: Game,
+        combat: Combat,
+        trigger: ReactionTrigger,
+        collector: EventCollector,
+        *,
+        take: bool,
+        proposal: AttackProposal | ReactionSpellProposal | None = None,
+    ) -> ValidationResult:
+        """Answer the oldest pending reaction trigger (reaction-economy §6.1).
+
+        Pops the head trigger only when identity matches; resolves ``take``
+        through the normal engine path (a rejected proposal spends nothing
+        and mutates nothing beyond the pop), or records the kind's decline
+        event. Finishes a suspended resolution when this was its last
+        relevant trigger. Never advances the turn.
+        """
+        if (
+            not combat.pending_reactions
+            or combat.pending_reactions[0] is not trigger
+        ):
+            return ValidationResult.reject(
+                "reaction trigger is not the oldest pending trigger",
+                "invalid_action",
+            )
+        combat.pending_reactions.pop(0)
+        if take:
+            if proposal is None or not self._proposal_matches_trigger(
+                trigger, proposal
+            ):
+                reason = "the reaction proposal does not answer this trigger"
+                action_type = (
+                    proposal.action_type.value
+                    if proposal is not None
+                    else "reaction"
+                )
+                collector.record(
+                    ActionRejected(
+                        actor_id=self._trigger_actor(trigger),
+                        action_type=action_type,
+                        reason=reason,
+                    )
+                )
+                result = ValidationResult.reject(reason, "invalid_action")
+            else:
+                result = self.resolve(game, combat, proposal, collector)
+                if result.valid and isinstance(trigger, ReadiedActionTrigger):
+                    combat.readied.pop(trigger.actor_id, None)
+        else:
+            self._record_reaction_declined(trigger, collector)
+            result = ValidationResult.ok()
+        taken = take and result.valid
+        self._maybe_resume_after_reaction(
+            game, combat, trigger, collector, taken
+        )
+        return result
+
+    def resume_suspended(
+        self,
+        game: Game,
+        combat: Combat,
+        collector: EventCollector,
+        *,
+        reaction_taken: bool,
+    ) -> ValidationResult:
+        """Clear the suspension and finish the paused resolution (§2.2)."""
+        suspension = combat.suspended_resolution
+        if suspension is None:
+            return ValidationResult.ok()
+        combat.suspended_resolution = None
+        if isinstance(suspension, SuspendedWeaponAttack):
+            resolver = self._resolvers.get(ActionType.ATTACK)
+            if isinstance(resolver, AttackResolver):
+                resolver.resume_weapon_attack(
+                    game, combat, collector, suspension
+                )
+            return ValidationResult.ok()
+        if isinstance(suspension, SuspendedSpellCast):
+            resolver = self._resolvers.get(ActionType.CAST_SPELL)
+            if isinstance(resolver, SpellCastResolver):
+                resolver.resume_spell_cast(
+                    game,
+                    combat,
+                    collector,
+                    suspension,
+                    reaction_taken=reaction_taken,
+                )
+            return ValidationResult.ok()
+        return ValidationResult.ok()
+
+    def _maybe_resume_after_reaction(
+        self,
+        game: Game,
+        combat: Combat,
+        trigger: ReactionTrigger,
+        collector: EventCollector,
+        reaction_taken: bool,
+    ) -> None:
+        suspension = combat.suspended_resolution
+        if suspension is None:
+            return
+        if isinstance(suspension, SuspendedWeaponAttack):
+            if suspension.trigger is trigger:
+                self.resume_suspended(
+                    game, combat, collector, reaction_taken=reaction_taken
+                )
+            return
+        if not any(candidate is trigger for candidate in suspension.triggers):
+            return
+        if suspension.phase == "shield":
+            self.resume_suspended(
+                game, combat, collector, reaction_taken=reaction_taken
+            )
+            return
+        # Counterspell phase: wait until no unanswered trigger remains.
+        still_pending = any(
+            candidate is pending
+            for candidate in suspension.triggers
+            for pending in combat.pending_reactions
+        )
+        if not still_pending:
+            self.resume_suspended(
+                game, combat, collector, reaction_taken=reaction_taken
+            )
 
     def _auto_clear_grapple(
         self,

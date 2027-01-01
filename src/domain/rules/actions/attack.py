@@ -7,22 +7,31 @@ from domain.character.character import Character, CharacterClass
 from domain.character.weapon import Weapon
 from domain.combat.concentration import end_invisibility_on_action
 from domain.combat.damage import apply_damage_and_drop
-from domain.combat.state import ActiveEffect, Combat
+from domain.combat.state import (
+    ActiveEffect,
+    Combat,
+    ReactionSpellTrigger,
+    SuspendedAttackRoll,
+    SuspendedWeaponAttack,
+)
 from domain.events.collector import EventCollector
 from domain.events.events import (
     ActionRejected,
     AttackRequested,
     AttackResolved,
+    ReactionSpellTriggered,
     SneakAttackApplied,
     SpellEffectApplied,
     SpellSaveResolved,
 )
 from domain.rules.actions.base import (
     ActionType,
+    AttackProposal,
     OpportunityAttackProposal,
     ValidationResult,
 )
 from domain.rules.actions.protocol import validate_turn
+from domain.rules.actions.reaction_spells import reaction_spell_available
 from domain.rules.checks import CheckResolver
 from domain.rules.conditions import (
     ConditionType,
@@ -47,6 +56,7 @@ from domain.rules.effects import (
     target_attack_roll_mode,
 )
 from domain.rules.progression import proficiency_bonus
+from domain.rules.ruleset import Ruleset
 from domain.rules.spells import bless_d4_bonus
 from domain.space.board import CoverLevel
 from domain.space.geometry import cover_between, distance_ft, line_of_sight
@@ -220,9 +230,15 @@ def retaliate_fire_shield(
 class AttackResolver:
     action_type = ActionType.ATTACK
 
-    def __init__(self, dice: DiceRoller, diagonal_rule: str = "5_10_5") -> None:
+    def __init__(
+        self,
+        dice: DiceRoller,
+        diagonal_rule: str = "5_10_5",
+        ruleset: Ruleset | None = None,
+    ) -> None:
         self._dice = dice
         self._diagonal_rule = diagonal_rule
+        self._ruleset = ruleset
         self._checks = CheckResolver(dice)
 
     def _target_square(self, combat, proposal) -> Square | None:
@@ -507,13 +523,17 @@ class AttackResolver:
                 actor,
                 target,
                 weapon,
+                proposal=proposal,
                 attack_bonus=attack_bonus,
                 target_ac=target_ac,
                 mode=mode,
                 consume_action=index == 0,
                 target_square=target_square,
                 reaction=reaction,
+                attacks_remaining=attacks - index - 1,
             )
+            if combat.suspended_resolution is not None:
+                break
         return result
 
     def _extra_attack_count(self, actor: Character) -> int:
@@ -553,6 +573,35 @@ class AttackResolver:
         )
         return amount
 
+    def _shield_window_eligible(
+        self, game: Game, combat: Combat, target: Character
+    ) -> bool:
+        """True when the target can answer a hit with shield (§3.4)."""
+        return reaction_spell_available(
+            self._ruleset, game, combat, target.id, "shield"
+        )
+
+    def _final_target_ac(
+        self,
+        combat: Combat,
+        actor: Character,
+        target: Character,
+        target_square: Square | None,
+    ) -> int:
+        """AC read at resume time: the target's current AC plus cover."""
+        target_ac = effective_ac(
+            target, modifiers=modifiers_for(combat, target.id)
+        )
+        if combat.board is not None and target_square is not None:
+            cover = cover_between(
+                combat.board, combat.positions[actor.id], target_square
+            )
+            if cover is CoverLevel.HALF:
+                target_ac += 2
+            elif cover is CoverLevel.THREE_QUARTERS:
+                target_ac += 5
+        return target_ac
+
     def _resolve_single_attack(
         self,
         game: Game,
@@ -561,12 +610,15 @@ class AttackResolver:
         actor: Character,
         target: Character,
         weapon: Weapon,
+        *,
+        proposal: AttackProposal,
         attack_bonus: int,
         target_ac: int,
         mode: RollMode,
         consume_action: bool,
         target_square: Square | None = None,
         reaction: bool = False,
+        attacks_remaining: int = 0,
     ) -> None:
         """One attack roll plus its damage and drop/death paths."""
         modifiers = modifiers_for(combat, actor.id)
@@ -590,6 +642,85 @@ class AttackResolver:
             total = roll.total
             hit = roll.hit
             is_critical = roll.is_critical
+        snapshot = SuspendedAttackRoll(
+            roll=natural,
+            recorded_bonus=recorded_bonus,
+            total=total,
+            target_ac=target_ac,
+            critical=is_critical,
+            mode=mode,
+        )
+        # Shield (reaction-economy §3.4): a provisional hit against a
+        # shield-eligible target opens the reaction window before mirror
+        # image, AttackResolved, and damage. The action/reaction is already
+        # spent; Extra Attack repeats are recorded on the suspension.
+        if hit and self._shield_window_eligible(game, combat, target):
+            if consume_action:
+                if reaction:
+                    combat.spend_reaction(actor.id)
+                else:
+                    combat.economy.use(ActionType.ATTACK)
+            trigger = ReactionSpellTrigger(
+                actor_id=target.id,
+                spell_id="shield",
+                source_id=actor.id,
+            )
+            combat.raise_reaction(trigger)
+            collector.record(
+                ReactionSpellTriggered(
+                    actor_id=target.id,
+                    spell_id="shield",
+                    source_id=actor.id,
+                )
+            )
+            combat.suspended_resolution = SuspendedWeaponAttack(
+                proposal=proposal,
+                attack_bonus=attack_bonus,
+                roll=snapshot,
+                target_square=target_square,
+                attacks_remaining=attacks_remaining,
+                trigger=trigger,
+            )
+            return
+        self._finish_attack_from_snapshot(
+            game,
+            combat,
+            collector,
+            actor,
+            target,
+            weapon,
+            snapshot,
+            final_ac=target_ac,
+            target_square=target_square,
+            consume_action=consume_action,
+            reaction=reaction,
+        )
+
+    def _finish_attack_from_snapshot(
+        self,
+        game: Game,
+        combat: Combat,
+        collector: EventCollector,
+        actor: Character,
+        target: Character,
+        weapon: Weapon,
+        snapshot: SuspendedAttackRoll,
+        *,
+        final_ac: int,
+        target_square: Square | None,
+        consume_action: bool,
+        reaction: bool,
+    ) -> None:
+        """Record AttackResolved and apply damage/drop paths from a snapshot.
+
+        ``final_ac`` is the AC the hit is judged against: the snapshot AC on
+        a normal path, or the re-read ``effective_ac`` + cover after a
+        reaction window. No d20 is rolled here.
+        """
+        hit = snapshot.critical or (
+            snapshot.roll != 1 and snapshot.total >= final_ac
+        )
+        is_critical = snapshot.critical
         # Mirror image (design §5): a hit against the warded target rolls a
         # d6 per remaining duplicate after the attack roll and before any
         # damage dice; a 3+ redirects the hit to a duplicate (a miss), even
@@ -606,10 +737,10 @@ class AttackResolver:
             AttackResolved(
                 attacker_id=actor.id,
                 target_id=target.id,
-                roll=natural,
-                attack_bonus=recorded_bonus,
-                total=total,
-                target_ac=target_ac,
+                roll=snapshot.roll,
+                attack_bonus=snapshot.recorded_bonus,
+                total=snapshot.total,
+                target_ac=final_ac,
                 hit=hit,
                 critical=is_critical,
             )
@@ -631,7 +762,33 @@ class AttackResolver:
                 combat.economy.use(ActionType.ATTACK)
         if not hit:
             return
+        self._apply_weapon_damage(
+            game,
+            combat,
+            collector,
+            actor,
+            target,
+            weapon,
+            is_critical=is_critical,
+            mode=snapshot.mode,
+            target_square=target_square,
+        )
 
+    def _apply_weapon_damage(
+        self,
+        game: Game,
+        combat: Combat,
+        collector: EventCollector,
+        actor: Character,
+        target: Character,
+        weapon: Weapon,
+        *,
+        is_critical: bool,
+        mode: RollMode,
+        target_square: Square | None,
+    ) -> None:
+        """Roll weapon damage, apply the drop path, and fire shield."""
+        modifiers = modifiers_for(combat, actor.id)
         die_count = (
             weapon.damage_die_count * 2 if is_critical else weapon.damage_die_count
         )
@@ -671,3 +828,73 @@ class AttackResolver:
             diagonal_rule=self._diagonal_rule,
             target_square=target_square,
         )
+
+    def resume_weapon_attack(
+        self,
+        game: Game,
+        combat: Combat,
+        collector: EventCollector,
+        suspension: SuspendedWeaponAttack,
+    ) -> None:
+        """Finish a weapon attack paused by a shield window (§2.2).
+
+        The AC is re-read from ``effective_ac`` + cover (shield's +5 applies
+        to the triggering attack); the snapshot's d20 is reused with no new
+        roll. A natural 20/critical always hits and a natural 1 always
+        misses. Any Extra Attack repeats then continue normally.
+        """
+        proposal = suspension.proposal
+        actor = game.characters.get(proposal.actor_id)
+        target = game.characters.get(proposal.target_id)
+        if actor is None or target is None:
+            return
+        weapon = actor.equipped_weapon
+        if weapon is None:
+            return
+        final_ac = self._final_target_ac(
+            combat, actor, target, suspension.target_square
+        )
+        self._finish_attack_from_snapshot(
+            game,
+            combat,
+            collector,
+            actor,
+            target,
+            weapon,
+            suspension.roll,
+            final_ac=final_ac,
+            target_square=suspension.target_square,
+            consume_action=False,
+            reaction=False,
+        )
+        remaining = suspension.attacks_remaining
+        if remaining <= 0:
+            return
+        reaction = proposal.action_type in (
+            ActionType.OPPORTUNITY_ATTACK,
+            ActionType.READIED_ATTACK,
+        )
+        for offset in range(remaining):
+            if combat.suspended_resolution is not None:
+                break
+            if target.is_dead() or actor.is_defeated():
+                break
+            target_ac = self._final_target_ac(
+                combat, actor, target, suspension.target_square
+            )
+            self._resolve_single_attack(
+                game,
+                combat,
+                collector,
+                actor,
+                target,
+                weapon,
+                proposal=proposal,
+                attack_bonus=suspension.attack_bonus,
+                target_ac=target_ac,
+                mode=suspension.roll.mode,
+                consume_action=False,
+                target_square=suspension.target_square,
+                reaction=reaction,
+                attacks_remaining=remaining - offset - 1,
+            )
