@@ -170,7 +170,7 @@ levels 1-20, and the reaction economy finished. Programme design:
 |---|-----------|--------|--------|
 | 32 | `2026-12-31-petrified-condition.md` | Petrified condition, damage resistance/immunity layer, condition immunity, staged-save tracker, `flesh_to_stone` | Complete |
 | 33 | `2026-12-31-effect-modifier-layer.md` | Generalised active-effect modifier layer + defensive/offensive buffs and debuffs: 27 spells | Complete |
-| 34 | `2026-12-31-restoration-life-effects.md` | Heal/revive/remove-condition/temp-HP/max-HP vocabulary: 14 spells | Planned |
+| 34 | `2026-12-31-restoration-life-effects.md` | Heal/revive/remove-condition/temp-HP/max-HP vocabulary: 14 spells | Complete |
 | 35 | `2026-12-31-reaction-economy-completion.md` | Readied-action triggers, reaction-cast spells (`feather_fall`, `shield`, `counterspell`), weapon reach, factory/UI wiring | Planned |
 | 36 | `2026-12-31-mobility-and-teleport.md` | Movement modes and teleport primitives: 11 spells | Planned |
 | 37 | `2026-12-31-vision-light-detection.md` | Vision/sense effects and light/obscurity: 17 spells | Planned |
@@ -229,6 +229,25 @@ and registered the death-save bane, concentration-duration, stabilize-Medicina
 and breath-origin deviations. Controller full suite at 797d916: 1641 passed,
 3 deselected, 1 warning; after fix wave 9162cdc: 1642 passed (implementer).
 Parked minors in the plan ledger; none block the roadmap.
+
+Row 34 completion note: all six tasks shipped and reviewed clean (code commits
+ce3473c, f9f1401, 07d7f49, ed321af, b593da3, 9c7fba0; final-review fix wave
+97f8422; tick commits through 1170e4e). 14 spells are active: extended `heal`
+(heal, mass_heal, power_word_heal, regenerate), condition restoration with
+`condition_choice` (lesser_restoration, greater_restoration, remove_curse),
+`stabilize`/`revive` (spare_the_dying, revivify, resurrection,
+true_resurrection, raise_dead), and `temp_hp`/`hp_bonus` (false_life, aid).
+`HitPoints.temporary`, max-HP increase/decrease, `Character.revive`, and the
+`DamageApplied` temp fields (omitted when zero) landed; `Combat.hp_bonuses`
+reverts at turn tick, recast and combat end; long rest clears temporary HP.
+Final whole-plan review found one Important (aid on a dying/0-HP ally left the
+dying tracker and UNCONSCIOUS behind) — fixed by extracting `wake_on_stand_up`
+and calling it from `_hp_bonus`, with two new tests. Coverage: 98 active / 187
+deferred (285 total), 16 deviation lines registered; controller full suite at
+1170e4e: 1708 passed, 3 deselected, 1 warning; after fix wave 1710 passed
+(implementer). Parked minors in the plan ledger; none block the roadmap. Noted
+for later API work: HTTP `ActionRequest` has no `target_ids` field (pre-existing;
+multi-target casts are not expressible over HTTP).
 
 ## Known documentation gaps (resolve before the corresponding plan)
 
