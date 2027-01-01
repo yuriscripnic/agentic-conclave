@@ -118,6 +118,7 @@ from domain.rules.effects import (
 )
 from domain.rules.errors import UnknownRuleEntry
 from domain.rules.mobility import (
+    TELEKINESIS_MOVE_FT,
     carried_landing_square,
     teleport_destination_error,
 )
@@ -180,6 +181,7 @@ _TARGETED_EFFECTS: frozenset[str] = frozenset(
         "heal",
         "buff",
         "save_buff",
+        "telekinesis",
         "staged_condition",
         "weapon_attack",
         "restore_condition",
@@ -644,12 +646,14 @@ class SpellCastResolver:
             condition = self._restore_condition_check(game, spell, proposal)
             if condition is not None:
                 return condition
-        if spell.condition:
+        if spell.condition or spell.effect == "telekinesis":
             # A condition cannot land on a creature that is down (R4's
             # apply_condition would refuse it after the slot was spent).
             # Gated on the spell carrying a condition rather than on the
             # effect name, so future targeted effects inherit the right
-            # rule without copying save_condition's special case.
+            # rule without copying save_condition's special case. Telekinesis
+            # always applies RESTRAINED on a failed save, so it shares the
+            # pre-slot rule.
             target = game.characters[proposal.target_id]
             if target.is_defeated():
                 return ValidationResult.reject(
@@ -906,12 +910,13 @@ class SpellCastResolver:
             "staged_condition",
             "save_buff",
             "aoe_save_buff",
+            "telekinesis",
         }:
-            # A staged tracker, save_buff or aoe_save_buff effect is stored
-            # during effect dispatch; break any concentration held before
-            # that so the new_spell cleanup frees the OLD cast's target
-            # effects, never this cast's fresh ones (the same ordering
-            # concern the concentration buffs handle).
+            # A staged tracker, save_buff, aoe_save_buff or telekinesis
+            # effect is stored during effect dispatch; break any
+            # concentration held before that so the new_spell cleanup frees
+            # the OLD cast's target effects, never this cast's fresh ones
+            # (the same ordering concern the concentration buffs handle).
             break_concentration(actor, collector, "new_spell", combat, game)
         self._dispatch_cast(
             game, combat, collector, actor, spell, proposal, targets, squares
@@ -1144,6 +1149,8 @@ class SpellCastResolver:
             self._buff(game, combat, collector, actor, target, spell, proposal)
         elif spell.effect == "save_buff":
             self._save_buff(game, combat, collector, actor, target, spell, proposal)
+        elif spell.effect == "telekinesis":
+            self._telekinesis(game, combat, collector, actor, target, spell)
         elif spell.effect == "heal":
             self._heal(game, combat, collector, actor, target, spell, proposal)
         elif spell.effect == "slow_fall":
@@ -1384,6 +1391,72 @@ class SpellCastResolver:
                 character_id=target.id,
                 spell_id=spell.spell_id,
                 kind="buff",
+            )
+        )
+
+    def _telekinesis(
+        self,
+        game,
+        combat,
+        collector,
+        actor,
+        target,
+        spell: SpellData,
+    ) -> None:
+        """STR save, then push up to 30 ft and restrain the failed saver (§2.6).
+
+        A successful save lands nothing (the slot was already spent by
+        ``resolve``). On a failure the target is pushed directly away from
+        the caster through the shared collision-clipped ``_push`` ray, the
+        concentration ``telekinesis`` effect is stored on it, and RESTRAINED
+        is applied sourced to the caster so a concentration break strips only
+        this caster's restraint.
+        """
+        check = self._target_save(game, combat, collector, actor, target, spell)
+        if check.success:
+            return
+        actor_square = combat.positions.get(actor.id)
+        if actor_square is not None:
+            self._push(
+                game,
+                combat,
+                collector,
+                target.id,
+                actor_square,
+                self._diagonal_rule,
+                max_feet=TELEKINESIS_MOVE_FT,
+            )
+        add_effect(
+            combat,
+            ActiveEffect(
+                spell_id=spell.spell_id,
+                caster_id=actor.id,
+                target_id=target.id,
+                kind="telekinesis",
+                modifiers=effect_modifiers_for("telekinesis"),
+                concentration=True,
+            ),
+        )
+        applied = apply_condition(
+            game,
+            combat,
+            collector,
+            target.id,
+            ActiveCondition(
+                type=ConditionType.RESTRAINED,
+                source_id=actor.id,
+            ),
+        )
+        if not applied.valid:
+            raise ValidationError(
+                f"condition for {spell.spell_id!r} could not be applied: "
+                f"{applied.reason}"
+            )
+        collector.record(
+            SpellEffectApplied(
+                character_id=target.id,
+                spell_id=spell.spell_id,
+                kind="telekinesis",
             )
         )
 
@@ -2418,18 +2491,22 @@ class SpellCastResolver:
         creature_id: CharacterId,
         origin: Square,
         diagonal_rule: str,
+        max_feet: int = 10,
     ) -> None:
         """Push a failed saver directly away from the origin (C3d).
 
         Walk the straight squares from the creature's square directly away
-        from the origin, up to 10 ft under the ruleset's diagonal rule, and
-        land on the last open square before the first blocked one (out of
-        bounds, wall, or occupied); a blocked first square means no push at
-        all — the deterministic ruling for a case SRD 5.2 leaves to the
-        table. The move is recorded as ``Moved`` and updates
-        ``combat.positions`` directly: it costs no movement and no action.
+        from the origin, up to ``max_feet`` under the ruleset's diagonal rule
+        (thunderwave's 10 ft default; telekinesis's 30 ft), and land on the
+        last open square before the first blocked one (out of bounds, wall,
+        or occupied); a blocked first square means no push at all — the
+        deterministic ruling for a case SRD 5.2 leaves to the table. The
+        move is recorded as ``Moved`` and updates ``combat.positions``
+        directly: it costs no movement and no action.
         """
         board = combat.board
+        if creature_id not in combat.positions:
+            return
         start = combat.positions[creature_id]
         step = Square(
             x=(start.x > origin.x) - (start.x < origin.x),
@@ -2439,7 +2516,7 @@ class SpellCastResolver:
             return  # no map, or the creature stands on the origin itself
         destination = start
         feet = 0
-        for count in (1, 2):  # 10 ft = two 5-ft squares along the ray
+        for count in range(1, max_feet // 5 + 1):
             candidate = Square(x=start.x + step.x * count, y=start.y + step.y * count)
             if (
                 not board.in_bounds(candidate)
@@ -2448,7 +2525,7 @@ class SpellCastResolver:
             ):
                 break
             candidate_feet = distance_ft(start, candidate, diagonal_rule=diagonal_rule)
-            if candidate_feet > 10:
+            if candidate_feet > max_feet:
                 break
             destination, feet = candidate, candidate_feet
         if destination == start:

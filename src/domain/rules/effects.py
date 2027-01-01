@@ -207,6 +207,7 @@ EFFECT_KINDS: dict[str, EffectModifiers] = {
     ),
     "blink": EffectModifiers(),
     "reverse_gravity": EffectModifiers(speed_zero=True),
+    "telekinesis": EffectModifiers(),
 }
 
 #: fire_shield choice (the resisted type) -> the other type the retaliation
@@ -273,6 +274,10 @@ RANGE_CHECKED_KINDS: dict[str, int] = {
 INVISIBILITY_KINDS: frozenset[str] = frozenset(
     {"invisibility", "greater_invisibility"}
 )
+
+#: Effect kinds that grant the RESTRAINED condition (stripped with the effect
+#: only when the condition's source is the effect's caster).
+RESTRAINED_KINDS: frozenset[str] = frozenset({"telekinesis"})
 
 #: SRD 5.2 protection_from_evil protected creature types.
 PROTECTION_FROM_EVIL_TYPES: frozenset[str] = frozenset(

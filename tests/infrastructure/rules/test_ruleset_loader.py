@@ -2785,3 +2785,101 @@ def _core_heal_row_with_kind() -> dict[str, object]:
         "buff_kind": '"reverse_gravity"',
         "status": '"active"',
     }
+
+
+# --- mobility Task 5: telekinesis rows ----------------------------------------
+
+
+def _telekinesis_fields(**overrides: object) -> dict[str, object]:
+    fields: dict[str, object] = {
+        "spell_id": '"test_telekinesis"',
+        "name": '"Test Telekinesis"',
+        "level": 5,
+        "classes": '["fighter"]',
+        "casting_time": '"action"',
+        "range_ft": 60,
+        "aoe": '""',
+        "concentration": "true",
+        "ritual": "false",
+        "effect": '"telekinesis"',
+        "damage_die_count": 0,
+        "damage_die_size": 0,
+        "damage_type": '""',
+        "scaling": '"none"',
+        "save_ability": '"str"',
+        "save_success": '"none"',
+        "condition": '""',
+        "duration_rounds": 100,
+        "status": '"active"',
+    }
+    fields.update(overrides)
+    return fields
+
+
+def test_telekinesis_requires_str_save_conc_and_range(tmp_path: Path) -> None:
+    spell = _load_spell(
+        tmp_path, "telekinesis", _telekinesis_fields()
+    ).spell("test_telekinesis")
+    assert spell.effect == "telekinesis"
+    assert spell.range_ft == 60 and spell.aoe == ""
+    assert spell.concentration is True and spell.duration_rounds == 100
+    assert spell.save_ability == "str" and spell.save_success == "none"
+    assert spell.targets_count == 1
+    assert spell.damage_die_count == 0 and spell.damage_die_size == 0
+    assert spell.damage_type == "" and spell.scaling == "none"
+    assert spell.condition == ""
+
+    cases = {
+        "zero-range": ({"range_ft": 0}, "range_ft"),
+        "missing-range": ({"range_ft": None}, "range_ft"),
+        "area": ({"aoe": '"sphere(20)"'}, "aoe"),
+        "non-concentration": ({"concentration": "false"}, "concentration"),
+        "zero-duration": ({"duration_rounds": 0}, "duration_rounds"),
+        "missing-ability": ({"save_ability": '""'}, "save_ability"),
+        "bad-ability": ({"save_ability": '"dex"'}, "save_ability"),
+        "unknown-ability": ({"save_ability": '"luck"'}, "save_ability"),
+        "missing-success": ({"save_success": '""'}, "save_success"),
+        "half-success": ({"save_success": '"half"'}, "save_success"),
+        "targets-count": ({"targets_count": 2}, "targets_count"),
+        "zero-targets": ({"targets_count": 0}, "targets_count"),
+        "condition": ({"condition": '"prone"'}, "condition"),
+        "dice": (
+            {"damage_die_count": 1, "damage_die_size": 6},
+            "damage dice",
+        ),
+        "dice-size": ({"damage_die_size": 6}, "damage dice"),
+        "damage-type": ({"damage_type": '"force"'}, "damage_type"),
+        "damage-bonus": ({"damage_bonus": 1}, "damage_bonus"),
+        "buff-kind": ({"buff_kind": '"fly"'}, "buff_kind"),
+        "buff-value": ({"buff_value": 1}, "buff_value"),
+        "repeat-save": ({"repeat_save": "true"}, "repeat_save"),
+        "max-targets": ({"max_targets": 2}, "max_targets"),
+        "teleport-range": ({"teleport_range_ft": 30}, "teleport_range_ft"),
+        "teleport-sight": (
+            {"teleport_requires_sight": "true"},
+            "teleport_requires_sight",
+        ),
+        "until-turn-start": ({"until_turn_start": "true"}, "until_turn_start"),
+    }
+    for name, (overrides, match) in cases.items():
+        with pytest.raises(RulesetError, match=match):
+            _load_spell(
+                tmp_path,
+                f"bad-{name}",
+                _telekinesis_fields(**overrides),
+            )
+
+    shipped = load_ruleset(SHIPPED).spell("telekinesis")
+    assert shipped.status == "active" and not shipped.is_deferred
+    assert shipped.name == "Telekinesis"
+    assert shipped.level == 5 and shipped.casting_time == "action"
+    assert shipped.range_ft == 60 and shipped.aoe == ""
+    assert shipped.concentration is True and shipped.ritual is False
+    assert shipped.duration_rounds == 100
+    assert shipped.effect == "telekinesis"
+    assert shipped.save_ability == "str" and shipped.save_success == "none"
+    assert shipped.condition == ""
+    assert shipped.damage_die_count == 0 and shipped.damage_die_size == 0
+    assert shipped.damage_type == "" and shipped.scaling == "none"
+    assert shipped.targets_count == 1
+    assert set(shipped.classes) == {"wizard"}

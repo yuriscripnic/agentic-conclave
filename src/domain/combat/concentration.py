@@ -25,10 +25,11 @@ from domain.events.events import (
     SavingThrowResolved,
 )
 from domain.rules.checks import CheckResolver
-from domain.rules.conditions import ConditionType
+from domain.rules.conditions import ConditionType, find
 from domain.rules.dice import DiceRoller, RollMode
 from domain.rules.effects import (
     INVISIBILITY_KINDS,
+    RESTRAINED_KINDS,
     modifiers_for,
     remove_effect,
     remove_effect_holding,
@@ -54,23 +55,42 @@ def remove_effect_conditions(
     collector: EventCollector | None,
     effects: list[ActiveEffect],
 ) -> None:
-    """Strip the INVISIBLE condition granted by removed invisibility effects."""
+    """Strip conditions granted by removed effects.
+
+    Invisibility kinds strip INVISIBLE. ``RESTRAINED_KINDS`` strip RESTRAINED
+    only when its source is the effect's own caster, so another source's
+    restraint survives the break.
+    """
     if game is None or collector is None:
         return
     for effect in effects:
-        if effect.kind not in INVISIBILITY_KINDS:
-            continue
-        target = game.characters.get(effect.target_id)
-        if target is None or not target.has_condition(ConditionType.INVISIBLE):
-            continue
-        target.remove_condition(ConditionType.INVISIBLE)
-        collector.record(
-            ConditionRemoved(
-                character_id=target.id,
-                condition_type=ConditionType.INVISIBLE.value,
-                reason="removed",
+        if effect.kind in INVISIBILITY_KINDS:
+            target = game.characters.get(effect.target_id)
+            if target is None or not target.has_condition(ConditionType.INVISIBLE):
+                continue
+            target.remove_condition(ConditionType.INVISIBLE)
+            collector.record(
+                ConditionRemoved(
+                    character_id=target.id,
+                    condition_type=ConditionType.INVISIBLE.value,
+                    reason="removed",
+                )
             )
-        )
+        elif effect.kind in RESTRAINED_KINDS:
+            target = game.characters.get(effect.target_id)
+            if target is None:
+                continue
+            condition = find(target, ConditionType.RESTRAINED)
+            if condition is None or condition.source_id != effect.caster_id:
+                continue
+            target.remove_condition(ConditionType.RESTRAINED)
+            collector.record(
+                ConditionRemoved(
+                    character_id=target.id,
+                    condition_type=ConditionType.RESTRAINED.value,
+                    reason="removed",
+                )
+            )
 
 
 def end_invisibility_on_action(

@@ -7401,3 +7401,214 @@ def test_reverse_gravity_concentration_break_restores_movement(ruleset):
         assert active_effects(combat, target.id) == []
         assert effective_speed_ft(combat, target) == target.speed_ft
         assert movement_modes(combat, target.id) == frozenset({"walk"})
+
+
+# --- mobility and teleport Task 5: telekinesis (STR save, push, restrain) -------
+
+
+def _telekinesis_wizard(level: int = 9) -> Character:
+    """A wizard with one 5th-level slot: INT 16, level 9 -> DC 15."""
+    wizard = Character(
+        id=CharacterId.generate(),
+        name="Wex",
+        character_type=CharacterType.PLAYER_CHARACTER,
+        character_class=CharacterClass.WIZARD,
+        level=level,
+        ability_scores=AbilityScores(
+            strength=8,
+            dexterity=13,
+            constitution=12,
+            intelligence=16,
+            wisdom=10,
+            charisma=10,
+        ),
+        armor_class=12,
+        speed_ft=30,
+        hit_points=HitPoints(current=10 * level, maximum=10 * level),
+    )
+    wizard.prepare_spells(
+        cantrips=("fire_bolt",),
+        prepared=("telekinesis",),
+    )
+    return wizard
+
+
+def test_telekinesis_moves_and_restrains_failed_strength_saver(ruleset):
+    wizard = _telekinesis_wizard(level=9)
+    board = Board(width=12, height=4)
+    spawns = Spawns(party=(Square(0, 1),), enemies=(Square(2, 1),))
+    # Two initiative rolls (wizard, goblin), then a natural 1 on the STR save:
+    # 1 - 1 = 0 < DC 15, so the save fails.
+    seed = _seed_after(2, [1])
+    engine, combat, collector, game, goblin = _mobility_scene(
+        ruleset, seed, wizard, board=board, spawns=spawns
+    )
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=wizard.id,
+            spell_id="telekinesis",
+            slot_level=5,
+            target_id=goblin.id,
+        ),
+        collector,
+    )
+    assert result.valid, result.reason
+    assert wizard.spell_slots_used[4] == 1
+    assert combat.economy.action_taken is True
+    assert wizard.concentrating_on == "telekinesis"
+
+    saves = _payloads(collector, "spell_save_resolved")
+    assert len(saves) == 1
+    assert saves[0]["character_id"] == str(goblin.id)
+    assert saves[0]["spell_id"] == "telekinesis"
+    assert saves[0]["ability"] == "str"
+    assert saves[0]["total"] == 0 and saves[0]["dc"] == 15
+    assert saves[0]["success"] is False
+
+    # The failed saver is pushed 30 ft directly away from the caster along
+    # the east ray: (2, 1) -> (8, 1), six 5-ft squares.
+    assert combat.positions[goblin.id] == Square(8, 1)
+    assert _payloads(collector, "moved") == [
+        {
+            "character_id": str(goblin.id),
+            "to_square": {"x": 8, "y": 1},
+            "feet": 30,
+        }
+    ]
+    assert _payloads(collector, "condition_applied") == [
+        {
+            "character_id": str(goblin.id),
+            "condition_type": "restrained",
+            "source_id": str(wizard.id),
+        }
+    ]
+    condition = find(goblin, ConditionType.RESTRAINED)
+    assert condition is not None and condition.source_id == wizard.id
+
+    effects = active_effects(combat, goblin.id)
+    assert len(effects) == 1
+    effect = effects[0]
+    assert effect.spell_id == "telekinesis"
+    assert effect.caster_id == wizard.id
+    assert effect.target_id == goblin.id
+    assert effect.kind == "telekinesis"
+    assert effect.modifiers == EFFECT_KINDS["telekinesis"]
+    assert effect.concentration is True
+    assert effect.rounds_remaining is None
+    assert _payloads(collector, "spell_effect_applied") == [
+        {
+            "character_id": str(goblin.id),
+            "spell_id": "telekinesis",
+            "kind": "telekinesis",
+        }
+    ]
+    types = _types(collector)
+    assert types.index("spell_save_resolved") < types.index("moved")
+    assert types.index("moved") < types.index("condition_applied")
+    assert types.index("condition_applied") < types.index("spell_effect_applied")
+    assert types.index("spell_effect_applied") < types.index("concentration_started")
+
+    # A successful save (natural 20: 20 - 1 = 19 >= DC 15) does nothing: no
+    # push, no RESTRAINED, no effect. The slot and action are still spent.
+    success_wizard = _telekinesis_wizard(level=9)
+    success_seed = _seed_after(2, [20])
+    engine2, combat2, collector2, game2, goblin2 = _mobility_scene(
+        ruleset,
+        success_seed,
+        success_wizard,
+        board=Board(width=12, height=4),
+        spawns=Spawns(party=(Square(0, 1),), enemies=(Square(2, 1),)),
+    )
+    success = engine2.resolve(
+        game2,
+        combat2,
+        SpellCastProposal(
+            actor_id=success_wizard.id,
+            spell_id="telekinesis",
+            slot_level=5,
+            target_id=goblin2.id,
+        ),
+        collector2,
+    )
+    assert success.valid, success.reason
+    assert success_wizard.spell_slots_used[4] == 1
+    assert combat2.economy.action_taken is True
+    assert success_wizard.concentrating_on == "telekinesis"
+    saves2 = _payloads(collector2, "spell_save_resolved")
+    assert len(saves2) == 1 and saves2[0]["success"] is True
+    assert saves2[0]["ability"] == "str"
+    assert combat2.positions[goblin2.id] == Square(2, 1)
+    assert _payloads(collector2, "moved") == []
+    assert _payloads(collector2, "condition_applied") == []
+    assert _payloads(collector2, "spell_effect_applied") == []
+    assert not goblin2.has_condition(ConditionType.RESTRAINED)
+    assert active_effects(combat2, goblin2.id) == []
+
+
+def test_telekinesis_push_stops_at_walls_and_occupants(ruleset):
+    # A wall five squares along the ray stops the 30-ft push on the last
+    # open square: (2, 0) -> (4, 0), 10 ft.
+    wizard = _telekinesis_wizard(level=9)
+    board = Board(width=10, height=4, walls=frozenset({Square(5, 0)}))
+    spawns = Spawns(party=(Square(0, 0),), enemies=(Square(2, 0),))
+    seed = _seed_after(2, [1])
+    engine, combat, collector, game, goblin = _mobility_scene(
+        ruleset, seed, wizard, board=board, spawns=spawns
+    )
+    cast = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=wizard.id,
+            spell_id="telekinesis",
+            slot_level=5,
+            target_id=goblin.id,
+        ),
+        collector,
+    )
+    assert cast.valid, cast.reason
+    assert combat.positions[goblin.id] == Square(4, 0)
+    assert _payloads(collector, "moved") == [
+        {
+            "character_id": str(goblin.id),
+            "to_square": {"x": 4, "y": 0},
+            "feet": 10,
+        }
+    ]
+
+    # An occupant on the ray clips the push one square earlier: (2, 0) ->
+    # (3, 0), 5 ft; the ally does not move.
+    wizard2 = _telekinesis_wizard(level=9)
+    ally = _buff_ally()
+    board2 = Board(width=10, height=4)
+    spawns2 = Spawns(
+        party=(Square(0, 0), Square(4, 0)), enemies=(Square(2, 0),)
+    )
+    # Three initiative rolls (wizard, ally, goblin), then the failed save.
+    seed2 = _seed_after(3, [1])
+    engine2, combat2, collector2, game2, goblin2 = _mobility_scene(
+        ruleset, seed2, wizard2, ally, board=board2, spawns=spawns2
+    )
+    cast2 = engine2.resolve(
+        game2,
+        combat2,
+        SpellCastProposal(
+            actor_id=wizard2.id,
+            spell_id="telekinesis",
+            slot_level=5,
+            target_id=goblin2.id,
+        ),
+        collector2,
+    )
+    assert cast2.valid, cast2.reason
+    assert combat2.positions[goblin2.id] == Square(3, 0)
+    assert combat2.positions[ally.id] == Square(4, 0)
+    assert _payloads(collector2, "moved") == [
+        {
+            "character_id": str(goblin2.id),
+            "to_square": {"x": 3, "y": 0},
+            "feet": 5,
+        }
+    ]

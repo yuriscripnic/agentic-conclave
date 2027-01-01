@@ -28,6 +28,9 @@ if TYPE_CHECKING:
 #: Closed movement-mode vocabulary (design §2.1).
 MOVEMENT_MODES: frozenset[str] = frozenset({"walk", "fly", "climb", "levitate"})
 
+#: Telekinesis's push distance in feet (design §2.6).
+TELEKINESIS_MOVE_FT = 30
+
 
 def movement_modes(
     combat: Combat,

@@ -57,6 +57,7 @@ _SAVE_EFFECTS = frozenset(
         "staged_condition",
         "save_buff",
         "aoe_save_buff",
+        "telekinesis",
     }
 )
 _CONDITION_EFFECTS = frozenset(
@@ -656,6 +657,16 @@ def _spell(row: dict[str, Any], where: str, spell_id: str) -> SpellData:
         where, effect, concentration, duration_rounds, until_turn_start
     )
     _aoe_save_buff_shape(where, effect, aoe, concentration, duration_rounds)
+    _telekinesis_shape(
+        row,
+        where,
+        effect,
+        range_ft,
+        aoe,
+        concentration,
+        duration_rounds,
+        targets_count,
+    )
     _until_turn_start_shape(
         where, effect, concentration, duration_rounds, until_turn_start
     )
@@ -942,6 +953,55 @@ def _aoe_save_buff_shape(
         raise RulesetError(
             f"{where} aoe_save_buff row requires duration_rounds >= 1, "
             f"got {duration_rounds}"
+        )
+
+
+def _telekinesis_shape(
+    row: dict[str, Any],
+    where: str,
+    effect: str,
+    range_ft: int,
+    aoe: str,
+    concentration: bool,
+    duration_rounds: int,
+    targets_count: int,
+) -> None:
+    """Telekinesis rows (mobility row 36): STR save, range, concentration."""
+    if effect != "telekinesis":
+        return
+    if range_ft < 1:
+        raise RulesetError(
+            f"{where} telekinesis row requires range_ft >= 1, got {range_ft}"
+        )
+    if aoe:
+        raise RulesetError(
+            f"{where} telekinesis row requires an empty aoe, got {aoe!r}"
+        )
+    if not concentration:
+        raise RulesetError(
+            f"{where} telekinesis row requires concentration = true"
+        )
+    if duration_rounds < 1:
+        raise RulesetError(
+            f"{where} telekinesis row requires duration_rounds >= 1, "
+            f"got {duration_rounds}"
+        )
+    save_ability = _optional_string(row, "save_ability", where)
+    if save_ability != "str":
+        raise RulesetError(
+            f"{where} telekinesis row requires save_ability = 'str', "
+            f"got {save_ability!r}"
+        )
+    save_success = _optional_string(row, "save_success", where)
+    if save_success != "none":
+        raise RulesetError(
+            f"{where} telekinesis row requires save_success = 'none', "
+            f"got {save_success!r}"
+        )
+    if targets_count != 1:
+        raise RulesetError(
+            f"{where} telekinesis row requires targets_count = 1, "
+            f"got {targets_count}"
         )
 
 

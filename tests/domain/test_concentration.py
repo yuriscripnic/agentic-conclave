@@ -28,13 +28,15 @@ from domain.combat.engine import CombatEngine
 from domain.common.ids import CampaignId, CharacterId, GameId
 from domain.events.collector import EventCollector
 from domain.rules.actions.base import (
+    ActionEconomy,
     ActionType,
     AttackProposal,
     GenericActionProposal,
     SpellCastProposal,
 )
-from domain.rules.conditions import ActiveCondition, ConditionType
+from domain.rules.conditions import ActiveCondition, ConditionType, find
 from domain.rules.dice import DiceRoller
+from domain.rules.effects import active_effects
 from domain.rules.spells import active_blessed
 from domain.world.game import Game
 from infrastructure.rules.loader import load_ruleset
@@ -665,3 +667,148 @@ def test_death_breaks_concentration(ruleset):
     assert broken[0]["reason"] == "incapacitated"
     assert broken[0]["spell_id"] == "bless"
     assert cleric.concentrating_on is None
+
+
+# -- telekinesis RESTRAINED stripping on concentration break (row 36 Task 5) ----
+
+
+def _seed_after_two_initiative(roll: int) -> int:
+    """A seed whose third d20 (the telekinesis STR save) is ``roll``."""
+    for seed in range(1_000_000):
+        roller = DiceRoller(seed=seed)
+        roller.roll_d20()
+        roller.roll_d20()
+        if roller.roll_d20().natural == roll:
+            return seed
+    raise AssertionError("no seed pins the post-initiative d20")
+
+
+def _telekinesis_scene(ruleset, seed: int):
+    """Level-9 wizard + goblin, wizard seated first (DC 15, one 5th slot)."""
+    wizard = Character(
+        id=CharacterId.generate(),
+        name="Wex",
+        character_type=CharacterType.PLAYER_CHARACTER,
+        character_class=CharacterClass.WIZARD,
+        level=9,
+        ability_scores=AbilityScores(
+            strength=8,
+            dexterity=13,
+            constitution=12,
+            intelligence=16,
+            wisdom=10,
+            charisma=10,
+        ),
+        armor_class=12,
+        speed_ft=30,
+        hit_points=HitPoints(current=90, maximum=90),
+    )
+    wizard.prepare_spells(
+        cantrips=("fire_bolt",), prepared=("telekinesis",)
+    )
+    goblin = _goblin()
+    game = _game(wizard, goblin)
+    engine = CombatEngine(DiceRoller(seed=seed), ruleset=ruleset)
+    collector = EventCollector(game_id=game.game_id)
+    combat = engine.start(game, (*game.party_ids, *game.enemy_ids), collector)
+    index = next(
+        i for i, entry in enumerate(combat.entries)
+        if entry.character_id == wizard.id
+    )
+    combat.entries.insert(0, combat.entries.pop(index))
+    combat.turn_index = 0
+    combat.economy = ActionEconomy(movement_budget_ft=wizard.speed_ft)
+    collector.drain()
+    return engine, combat, collector, game, wizard, goblin
+
+
+def _telekinesis_proposal(wizard, goblin) -> SpellCastProposal:
+    return SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="telekinesis",
+        slot_level=5,
+        target_id=goblin.id,
+    )
+
+
+def test_telekinesis_restrained_stripped_only_for_its_caster_on_break(ruleset):
+    # A RESTRAINED condition sourced by the spell's caster is stripped when
+    # the concentration breaks, alongside its telekinesis effect.
+    seed = _seed_after_two_initiative(1)
+    engine, combat, collector, game, wizard, goblin = _telekinesis_scene(
+        ruleset, seed
+    )
+    cast = engine.resolve(
+        game, combat, _telekinesis_proposal(wizard, goblin), collector
+    )
+    assert cast.valid, cast.reason
+    restrained = find(goblin, ConditionType.RESTRAINED)
+    assert restrained is not None and restrained.source_id == wizard.id
+    assert [effect.kind for effect in active_effects(combat, goblin.id)] == [
+        "telekinesis"
+    ]
+    collector.drain()
+
+    stunned = engine.apply_condition(
+        game,
+        combat,
+        collector,
+        wizard.id,
+        ActiveCondition(type=ConditionType.STUNNED),
+    )
+    assert stunned.valid
+    assert wizard.concentrating_on is None
+    assert not goblin.has_condition(ConditionType.RESTRAINED)
+    assert active_effects(combat, goblin.id) == []
+    removed = [
+        payload
+        for payload in _payloads(collector, "condition_removed")
+        if payload["condition_type"] == "restrained"
+    ]
+    assert removed == [
+        {
+            "character_id": str(goblin.id),
+            "condition_type": "restrained",
+            "reason": "removed",
+        }
+    ]
+
+    # Another source's RESTRAINED condition survives the same break while
+    # the caster's telekinesis effect is still removed.
+    other_source = CharacterId.generate()
+    seed2 = _seed_after_two_initiative(1)
+    engine2, combat2, collector2, game2, wizard2, goblin2 = _telekinesis_scene(
+        ruleset, seed2
+    )
+    goblin2.add_condition(
+        ActiveCondition(
+            type=ConditionType.RESTRAINED, source_id=other_source
+        )
+    )
+    cast2 = engine2.resolve(
+        game2, combat2, _telekinesis_proposal(wizard2, goblin2), collector2
+    )
+    assert cast2.valid, cast2.reason
+    condition = find(goblin2, ConditionType.RESTRAINED)
+    assert condition is not None and condition.source_id == other_source
+    assert [effect.kind for effect in active_effects(combat2, goblin2.id)] == [
+        "telekinesis"
+    ]
+    collector2.drain()
+
+    stunned2 = engine2.apply_condition(
+        game2,
+        combat2,
+        collector2,
+        wizard2.id,
+        ActiveCondition(type=ConditionType.STUNNED),
+    )
+    assert stunned2.valid
+    assert active_effects(combat2, goblin2.id) == []
+    condition = find(goblin2, ConditionType.RESTRAINED)
+    assert condition is not None and condition.source_id == other_source
+    assert [
+        payload
+        for payload in _payloads(collector2, "condition_removed")
+        if payload["condition_type"] == "restrained"
+    ] == []

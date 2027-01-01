@@ -2892,8 +2892,21 @@ spell_id = "telekinesis"
 name = "Telekinesis"
 level = 5
 classes = ["wizard"]
-status = "deferred"
-deferred_reason = "effect is not in implemented vocabulary"
+casting_time = "action"
+range_ft = 60
+aoe = ""
+concentration = true
+ritual = false
+effect = "telekinesis"
+damage_die_count = 0
+damage_die_size = 0
+damage_type = ""
+scaling = "none"
+save_ability = "str"
+save_success = "none"
+condition = ""
+duration_rounds = 100
+status = "active"
 
 [[spell]]
 spell_id = "telepathic_bond"

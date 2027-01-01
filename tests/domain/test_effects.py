@@ -21,6 +21,7 @@ from domain.rules.dice import DiceRoller, RollMode
 from domain.rules.effects import (
     CHOICE_KINDS,
     EFFECT_KINDS,
+    RESTRAINED_KINDS,
     EffectModifiers,
     active_effects,
     add_effect,
@@ -1108,6 +1109,8 @@ def test_mobility_effect_kinds_and_combine_fields() -> None:
     )
     assert EFFECT_KINDS["blink"] == EffectModifiers()
     assert EFFECT_KINDS["reverse_gravity"] == EffectModifiers(speed_zero=True)
+    assert EFFECT_KINDS["telekinesis"] == EffectModifiers()
+    assert RESTRAINED_KINDS == frozenset({"telekinesis"})
     combined = combine_modifiers(
         (
             EffectModifiers(movement_modes=frozenset({"fly"})),

@@ -50,6 +50,7 @@ SPELL_EFFECTS: frozenset[str] = frozenset(
         "slow_fall",
         "teleport",
         "aoe_save_buff",
+        "telekinesis",
     }
 )
 
