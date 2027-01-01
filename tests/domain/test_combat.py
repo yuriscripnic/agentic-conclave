@@ -17,6 +17,7 @@ from domain.combat.state import (
     CombatStatus,
     DeathSaveTracker,
     InitiativeEntry,
+    ReadiedActionState,
     StagedCondition,
     roll_initiative,
 )
@@ -842,7 +843,7 @@ def test_clear_turn_effects_removes_every_entry_for_the_actor() -> None:
     combat.hidden.add(other)
     combat.helped[ally] = actor      # actor is the helper -> cleared
     combat.helped[actor] = other     # actor is the helped ally -> KEPT
-    combat.readied[actor] = "when the goblin moves"
+    combat.readied[actor] = ReadiedActionState(trigger="when the goblin moves")
     target = CharacterId.generate()
     combat.illuminated[target] = actor     # actor is the caster -> cleared
     combat.illuminated[actor] = other      # actor is the target -> KEPT

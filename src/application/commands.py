@@ -79,6 +79,8 @@ class SubmitActionCommand:
     dc: int | None = None
     item_id: str | None = None
     trigger: str | None = None
+    # Readied-action closed response vocabulary value (reaction-economy §4.1).
+    ready_response: str | None = None
     # R9 cast_spell carry (spec §7): slot_level 0 means "the spell's base
     # level" (the boundary resolves the default); origin is a board
     # coordinate pair, parsed into a Square at the boundary.

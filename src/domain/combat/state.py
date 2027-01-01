@@ -79,6 +79,31 @@ class OpportunityAttackTrigger:
     to_square: Square
 
 
+@dataclass(frozen=True)
+class ReadiedActionState:
+    """A held readied action (reaction-economy design §4.1).
+
+    ``trigger`` is a closed ``ReadyTrigger`` value, or legacy free text
+    (kept, and never fires). ``response`` is a closed ``ReadyResponse``
+    value, or ``""`` for a legacy free-text trigger.
+    """
+
+    trigger: str
+    response: str = ""
+
+
+@dataclass(frozen=True)
+class ReadiedActionTrigger:
+    """A hostile's move satisfied a readied trigger (reaction-economy §2.1)."""
+
+    actor_id: CharacterId
+    trigger: str
+    target_id: CharacterId
+
+
+ReactionTrigger = OpportunityAttackTrigger | ReadiedActionTrigger
+
+
 @dataclass
 class StagedCondition:
     """A repeated-save condition progression (petrified-condition spec §5).
@@ -157,7 +182,7 @@ class Combat:
     disengaging: set[CharacterId] = field(default_factory=set)
     hidden: set[CharacterId] = field(default_factory=set)
     helped: dict[CharacterId, CharacterId] = field(default_factory=dict)
-    readied: dict[CharacterId, str] = field(default_factory=dict)
+    readied: dict[CharacterId, ReadiedActionState] = field(default_factory=dict)
     # Guiding bolt's illumination (deviation closure C3c): target id ->
     # granting caster id. Turn-scoped like dodge/disengage — the grant
     # expires at the caster's next turn; the next attack roll against the
@@ -169,7 +194,7 @@ class Combat:
     # Per-combatant reaction pool (reaction-economy design §2.1): one reaction
     # per combatant, restored at the start of that combatant's own turn.
     reaction_used: set[CharacterId] = field(default_factory=set)
-    pending_reactions: list[OpportunityAttackTrigger] = field(default_factory=list)
+    pending_reactions: list[ReactionTrigger] = field(default_factory=list)
     # Active effects keyed by target (effect-modifier design §2): multiple
     # effects coexist; the same (target, spell) replaces the old one.
     effects: dict[CharacterId, list[ActiveEffect]] = field(default_factory=dict)

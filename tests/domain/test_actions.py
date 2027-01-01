@@ -8,7 +8,12 @@ from domain.character.inventory import ArmorCategory, Item, ItemCategory
 from domain.character.vitals import HitPoints
 from domain.character.weapon import Weapon
 from domain.combat.engine import CombatEngine, heal_and_wake
-from domain.combat.state import Combat, CombatStatus, DeathSaveTracker
+from domain.combat.state import (
+    Combat,
+    CombatStatus,
+    DeathSaveTracker,
+    ReadiedActionState,
+)
 from domain.common.errors import ActionNotAvailableError, ValidationError
 from domain.common.ids import CampaignId, CharacterId, GameId
 from domain.events.collector import EventCollector
@@ -35,9 +40,9 @@ from domain.world.game import Game
 def test_action_type_has_the_twelve_initial_actions() -> None:
     # Twelve R2/R3 actions + the R5 stabilize action + the R6 contests
     # + the R7 unequip_armor free action + the R9 cast_spell action
-    # + the reaction-economy opportunity_attack reaction
+    # + the reaction-economy opportunity_attack and readied_attack reactions
     # + the effect-modifier-layer dragons_breath breath_weapon action.
-    assert len(ActionType) == 20
+    assert len(ActionType) == 21
     assert ActionType.ATTACK.value == "attack"
     assert ActionType.USE_ITEM.value == "use_item"
     assert ActionType.STABILIZE.value == "stabilize"
@@ -49,6 +54,7 @@ def test_action_category_mapping() -> None:
     assert ACTION_CATEGORY[ActionType.MOVE] is ActionCategory.MOVEMENT
     assert ACTION_CATEGORY[ActionType.SAVING_THROW] is ActionCategory.FREE
     assert ACTION_CATEGORY[ActionType.DODGE] is ActionCategory.ACTION
+    assert ACTION_CATEGORY[ActionType.READIED_ATTACK] is ActionCategory.REACTION
 
 
 def test_validation_result_factories() -> None:
@@ -459,7 +465,9 @@ def test_ready_records_the_trigger_and_clears_next_turn() -> None:
     )
     result = engine.resolve(game, combat, proposal, collector)
     assert result.valid
-    assert combat.readied[actor_id] == "when the goblin moves"
+    assert combat.readied[actor_id] == ReadiedActionState(
+        trigger="when the goblin moves"
+    )
     types = [e.event_type for e in collector.drain()]
     assert "readied_action" in types
 

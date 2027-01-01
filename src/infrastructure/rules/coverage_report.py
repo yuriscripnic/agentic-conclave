@@ -126,7 +126,13 @@ _RESOLVER_CLASSES: tuple[type[ActionResolver], ...] = _resolver_classes()
 
 
 def _resolver_map() -> dict[ActionType, str]:
-    return {resolver.action_type: resolver.__name__ for resolver in _RESOLVER_CLASSES}
+    resolvers = {
+        resolver.action_type: resolver.__name__ for resolver in _RESOLVER_CLASSES
+    }
+    # `readied_attack` reuses the AttackResolver instance on the reaction
+    # path, like `opportunity_attack` (reaction-economy design §2.3).
+    resolvers[ActionType.READIED_ATTACK] = "AttackResolver"
+    return resolvers
 
 
 def _actions_section() -> list[str]:
@@ -134,7 +140,7 @@ def _actions_section() -> list[str]:
     lines = [
         "## Actions",
         "",
-        "Every `ActionType` member and the resolver that owns it. All 20 members",
+        "Every `ActionType` member and the resolver that owns it. All 21 members",
         "resolve; none is deferred. `move` spends the turn's movement budget, not",
         "the action pool (R3 spec §1), and resolves through `MoveResolver`",
         "(Bridge design §3). `opportunity_attack` resolves through the same",
@@ -153,6 +159,11 @@ def _actions_section() -> list[str]:
             lines.append(
                 "| opportunity_attack | AttackResolver "
                 "(shared instance; reaction-economy design §2.2) |"
+            )
+        elif member is ActionType.READIED_ATTACK:
+            lines.append(
+                "| readied_attack | AttackResolver "
+                "(shared instance; reaction-economy design §2.3) |"
             )
         else:
             lines.append(f"| {member.value} | {resolvers[member]} |")

@@ -31,6 +31,7 @@ class ActionType(StrEnum):
     UNEQUIP_ARMOR = "unequip_armor"
     CAST_SPELL = "cast_spell"
     OPPORTUNITY_ATTACK = "opportunity_attack"
+    READIED_ATTACK = "readied_attack"
     BREATH_WEAPON = "breath_weapon"
 
 
@@ -62,8 +63,30 @@ ACTION_CATEGORY: dict[ActionType, ActionCategory] = {
     ActionType.UNEQUIP_ARMOR: ActionCategory.FREE,
     ActionType.CAST_SPELL: ActionCategory.ACTION,
     ActionType.OPPORTUNITY_ATTACK: ActionCategory.REACTION,
+    ActionType.READIED_ATTACK: ActionCategory.REACTION,
     ActionType.BREATH_WEAPON: ActionCategory.ACTION,
 }
+
+
+class ReadyTrigger(StrEnum):
+    """Closed vocabulary of readied-action triggers (reaction-economy §4.1)."""
+
+    HOSTILE_ENTERS_REACH = "hostile_enters_reach"
+    HOSTILE_LEAVES_REACH = "hostile_leaves_reach"
+
+
+class ReadyResponse(StrEnum):
+    """Closed vocabulary of readied-action responses (reaction-economy §4.1)."""
+
+    WEAPON_ATTACK = "weapon_attack"
+
+
+READY_TRIGGERS: frozenset[str] = frozenset(
+    trigger.value for trigger in ReadyTrigger
+)
+READY_RESPONSES: frozenset[str] = frozenset(
+    response.value for response in ReadyResponse
+)
 
 
 @dataclass(frozen=True)
@@ -94,6 +117,20 @@ class OpportunityAttackProposal(AttackProposal):
     @property
     def action_type(self) -> ActionType:
         return ActionType.OPPORTUNITY_ATTACK
+
+
+@dataclass(frozen=True)
+class ReadiedAttackProposal(AttackProposal):
+    """A readied weapon attack taken as a reaction (reaction-economy §4.3).
+
+    Carries the same fields as :class:`AttackProposal`; resolved through
+    ``AttackResolver`` on the reaction path (one attack, spending the
+    reaction pool).
+    """
+
+    @property
+    def action_type(self) -> ActionType:
+        return ActionType.READIED_ATTACK
 
 
 @dataclass(frozen=True)
@@ -174,6 +211,7 @@ class GenericActionProposal:
     target_id: CharacterId | None = None
     item_id: str | None = None
     trigger: str | None = None
+    ready_response: str | None = None
 
 
 @dataclass(frozen=True)

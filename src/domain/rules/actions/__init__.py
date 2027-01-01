@@ -9,6 +9,8 @@ access and `from domain.rules.actions import X` both work unchanged.
 
 from domain.rules.actions.base import (
     ACTION_CATEGORY,
+    READY_RESPONSES,
+    READY_TRIGGERS,
     ActionCategory,
     ActionEconomy,
     ActionType,
@@ -17,6 +19,9 @@ from domain.rules.actions.base import (
     GenericActionProposal,
     MoveProposal,
     OpportunityAttackProposal,
+    ReadyResponse,
+    ReadyTrigger,
+    ReadiedAttackProposal,
     SpellCastProposal,
     ValidationResult,
 )
@@ -41,6 +46,7 @@ _LAZY = (
     "StabilizeResolver",
     "UseItemResolver",
     "UnequipArmorResolver",
+    "build_reaction_proposal",
     "validate_turn",
 )
 
@@ -66,7 +72,12 @@ __all__ = [
     "MoveProposal",
     "MoveResolver",
     "OpportunityAttackProposal",
+    "READY_RESPONSES",
+    "READY_TRIGGERS",
+    "ReadyResponse",
     "ReadyResolver",
+    "ReadyTrigger",
+    "ReadiedAttackProposal",
     "SavingThrowResolver",
     "SearchResolver",
     "ShoveResolver",
@@ -76,6 +87,7 @@ __all__ = [
     "UseItemResolver",
     "UnequipArmorResolver",
     "ValidationResult",
+    "build_reaction_proposal",
     "validate_turn",
 ]
 
@@ -165,4 +177,8 @@ def __getattr__(name: str):  # noqa: ANN202 - PEP 562 hook
         from domain.rules.actions.contests import EscapeResolver
 
         return EscapeResolver
+    if name == "build_reaction_proposal":
+        from domain.rules.actions.reaction import build_reaction_proposal
+
+        return build_reaction_proposal
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

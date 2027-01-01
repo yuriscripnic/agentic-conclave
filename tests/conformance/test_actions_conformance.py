@@ -40,7 +40,7 @@ from domain.character.character import Character, CharacterClass, CharacterType
 from domain.character.inventory import Item, ItemCategory
 from domain.character.vitals import HitPoints
 from domain.combat.damage import apply_damage_and_drop
-from domain.combat.state import ActiveEffect
+from domain.combat.state import ActiveEffect, ReadiedActionTrigger
 from domain.common.ids import CharacterId
 from domain.rules.actions import (
     ACTION_CATEGORY,
@@ -51,6 +51,7 @@ from domain.rules.actions import (
     GenericActionProposal,
     MoveProposal,
     OpportunityAttackProposal,
+    ReadiedAttackProposal,
     SpellCastProposal,
 )
 from domain.rules.conditions import ActiveCondition, ConditionType
@@ -116,6 +117,8 @@ def _proposal_for(action_type: ActionType, game: Game, actor: Character):
         return AttackProposal(actor_id=actor.id, target_id=goblin)
     if action_type is ActionType.OPPORTUNITY_ATTACK:
         return OpportunityAttackProposal(actor_id=actor.id, target_id=goblin)
+    if action_type is ActionType.READIED_ATTACK:
+        return ReadiedAttackProposal(actor_id=actor.id, target_id=goblin)
     if action_type is ActionType.BREATH_WEAPON:
         return BreathWeaponProposal(actor_id=actor.id, direction="e")
     if action_type is ActionType.CAST_SPELL:
@@ -156,6 +159,7 @@ EXPECTED_EVENTS: dict[ActionType, tuple[str, ...]] = {
     ActionType.UNEQUIP_ARMOR: ("armor_unequipped",),
     ActionType.CAST_SPELL: ("spell_cast",),
     ActionType.OPPORTUNITY_ATTACK: ("attack_resolved",),
+    ActionType.READIED_ATTACK: ("attack_resolved",),
     ActionType.BREATH_WEAPON: ("breath_weapon_used",),
 }
 
@@ -537,12 +541,64 @@ def test_ready_holds() -> None:
         trigger="when the goblin moves",
     )
     assert engine.resolve(game, combat, proposal, collector).valid
-    assert combat.readied[fighter.id] == "when the goblin moves"
+    assert combat.readied[fighter.id].trigger == "when the goblin moves"
     assert "readied_action" in _types(collector)
     engine.advance_turn(game, combat, collector)  # the goblin's turn
-    assert combat.readied[fighter.id] == "when the goblin moves"  # still held
+    assert combat.readied[fighter.id].trigger == "when the goblin moves"  # still held
     engine.advance_turn(game, combat, collector)  # the fighter's next turn
     assert fighter.id not in combat.readied
+
+
+def test_readied_attack_conformance() -> None:
+    """SRD 5.2, ch. 9 Ready: a readied attack is taken as a reaction when
+    its trigger occurs. A fighter readies an attack for a hostile entering
+    reach; the goblin steps into reach, raising the trigger, and resolving
+    the readied attack spends the reaction (one attack) and consumes the
+    readied mark."""
+    seed = _seed_with_rolls([15, 3, 15])  # initiative, then a hitting attack
+    fighter = _fighter()
+    goblin = _goblin()
+    game, engine, combat, collector = _scene(seed, fighter, goblin, first=fighter)
+    combat.positions[goblin.id] = Square(3, 0)  # starts 15 ft away
+    ready = GenericActionProposal(
+        actor_id=fighter.id,
+        action_type=ActionType.READY,
+        trigger="hostile_enters_reach",
+    )
+    assert engine.resolve(game, combat, ready, collector).valid
+    engine.advance_turn(game, combat, collector)  # goblin's turn
+    move = engine.resolve(
+        game,
+        combat,
+        MoveProposal(actor_id=goblin.id, square=Square(1, 0)),
+        collector,
+    )
+    assert move.valid, move.reason
+    assert len(combat.pending_reactions) == 1
+    trigger = combat.pending_reactions[0]
+    assert isinstance(trigger, ReadiedActionTrigger)
+    assert (trigger.actor_id, trigger.trigger, trigger.target_id) == (
+        fighter.id,
+        "hostile_enters_reach",
+        goblin.id,
+    )
+    assert "readied_action_triggered" in _types(collector)
+
+    result = engine.resolve(
+        game,
+        combat,
+        ReadiedAttackProposal(actor_id=fighter.id, target_id=goblin.id),
+        collector,
+    )
+    assert result.valid, result.reason
+    assert combat.can_take_reaction(fighter.id) is False
+    assert fighter.id not in combat.readied
+    resolved = [
+        event
+        for event in collector.events
+        if event.event_type == "attack_resolved"
+    ][-1]
+    assert resolved.payload["hit"] is True
 
 
 def test_search() -> None:

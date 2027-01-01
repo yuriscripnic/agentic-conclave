@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from domain.character.inventory import ArmorCategory, ItemCategory
 from domain.combat.healing import heal_and_wake
-from domain.combat.state import Combat
+from domain.combat.state import Combat, ReadiedActionState
 from domain.events.collector import EventCollector
 from domain.events.events import (
     ActionRejected,
@@ -17,8 +17,11 @@ from domain.events.events import (
     ReadiedAction,
 )
 from domain.rules.actions.base import (
+    READY_RESPONSES,
+    READY_TRIGGERS,
     ActionType,
     GenericActionProposal,
+    ReadyResponse,
     ValidationResult,
 )
 from domain.rules.actions.protocol import validate_turn
@@ -192,8 +195,22 @@ class ReadyResolver(_TurnEffectResolver):
         result = validate_turn(game, combat, proposal)
         if not result.valid:
             return result
-        if proposal.trigger is None or not proposal.trigger.strip():
+        trigger = proposal.trigger.strip() if proposal.trigger else ""
+        if not trigger:
             return ValidationResult.reject("ready requires a trigger", "invalid_action")
+        if trigger in READY_TRIGGERS:
+            if (
+                proposal.ready_response is not None
+                and proposal.ready_response not in READY_RESPONSES
+            ):
+                return ValidationResult.reject(
+                    f"unknown readied response '{proposal.ready_response}'",
+                    "invalid_action",
+                )
+        elif proposal.ready_response:
+            return ValidationResult.reject(
+                "a free-text trigger takes no readied response", "invalid_action"
+            )
         return result
 
     def _apply(
@@ -204,8 +221,22 @@ class ReadyResolver(_TurnEffectResolver):
         collector: EventCollector,
     ) -> None:
         trigger = proposal.trigger.strip() if proposal.trigger else ""
-        combat.readied[proposal.actor_id] = trigger
-        collector.record(ReadiedAction(actor_id=proposal.actor_id, trigger=trigger))
+        if trigger in READY_TRIGGERS:
+            response = (
+                proposal.ready_response
+                if proposal.ready_response is not None
+                else ReadyResponse.WEAPON_ATTACK.value
+            )
+        else:
+            response = ""
+        combat.readied[proposal.actor_id] = ReadiedActionState(
+            trigger=trigger, response=response
+        )
+        collector.record(
+            ReadiedAction(
+                actor_id=proposal.actor_id, trigger=trigger, response=response
+            )
+        )
 
 
 class UseItemResolver(_TurnEffectResolver):

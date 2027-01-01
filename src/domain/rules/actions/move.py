@@ -15,23 +15,31 @@ movement refinement can replace the cost model without touching callers.
 from __future__ import annotations
 
 from domain.character.character import Character
-from domain.combat.state import Combat, OpportunityAttackTrigger
+from domain.combat.state import (
+    Combat,
+    OpportunityAttackTrigger,
+    ReadiedActionTrigger,
+)
 from domain.common.ids import CharacterId
 from domain.events.collector import EventCollector
 from domain.events.events import (
     ActionRejected,
     Moved,
     OpportunityAttackTriggered,
+    ReadiedActionTriggered,
 )
 from domain.rules.actions.base import (
+    READY_RESPONSES,
+    READY_TRIGGERS,
     ActionType,
     MoveProposal,
+    ReadyTrigger,
     ValidationResult,
 )
 from domain.rules.actions.protocol import validate_turn
 from domain.rules.conditions import effects_for
 from domain.rules.effects import effects_of_kind
-from domain.space.geometry import distance_ft
+from domain.space.geometry import distance_ft, line_of_sight
 from domain.space.square import Square
 from domain.world.game import Game
 
@@ -170,6 +178,9 @@ class MoveResolver:
         self._trigger_opportunity_attacks(
             game, combat, proposal.actor_id, actor_square, proposal.square, collector
         )
+        self._trigger_readied_actions(
+            game, combat, proposal.actor_id, actor_square, proposal.square, collector
+        )
         return result
 
     def _trigger_opportunity_attacks(
@@ -224,6 +235,80 @@ class MoveResolver:
                     enemy_id=enemy_id,
                     from_square=from_square,
                     to_square=to_square,
+                )
+            )
+
+    def _trigger_readied_actions(
+        self,
+        game: Game,
+        combat: Combat,
+        mover_id: CharacterId,
+        from_square: Square,
+        to_square: Square,
+        collector: EventCollector,
+    ) -> None:
+        """Append one trigger per matching readied owner (design §4.2).
+
+        Runs after the opportunity-attack scan, in ``combat.positions``
+        order. A structured mark fires when the hostile mover crosses the
+        owner's melee reach in the trigger's direction; the owner must be
+        able to see the mover (not hidden, and on a board in line of sight)
+        and have an unspent reaction. Disengage is irrelevant: it only
+        stops opportunity attacks. Legacy free-text marks never fire.
+        """
+        if mover_id in combat.hidden:
+            return
+        mover_side = game.side_of(mover_id)
+        board = combat.board
+        for owner_id, owner_square in combat.positions.items():
+            state = combat.readied.get(owner_id)
+            if state is None:
+                continue
+            if (
+                state.trigger not in READY_TRIGGERS
+                or state.response not in READY_RESPONSES
+            ):
+                continue  # legacy free-text mark: stored, never fires
+            if owner_id == mover_id or owner_id not in game.characters:
+                continue
+            if game.side_of(owner_id) == mover_side:
+                continue
+            owner = game.characters[owner_id]
+            if owner.is_defeated() or effects_for(owner).blocks_actions:
+                continue
+            if not combat.can_take_reaction(owner_id):
+                continue
+            if board is not None and not line_of_sight(
+                board, owner_square, to_square
+            ):
+                continue
+            reach = melee_reach_ft(owner)
+            before = distance_ft(
+                from_square, owner_square, diagonal_rule=self._diagonal_rule
+            )
+            after = distance_ft(
+                to_square, owner_square, diagonal_rule=self._diagonal_rule
+            )
+            if state.trigger == ReadyTrigger.HOSTILE_ENTERS_REACH.value:
+                matches = before > reach and after <= reach
+            elif state.trigger == ReadyTrigger.HOSTILE_LEAVES_REACH.value:
+                matches = before <= reach and after > reach
+            else:  # pragma: no cover - READY_TRIGGERS is closed
+                matches = False
+            if not matches:
+                continue
+            combat.pending_reactions.append(
+                ReadiedActionTrigger(
+                    actor_id=owner_id,
+                    trigger=state.trigger,
+                    target_id=mover_id,
+                )
+            )
+            collector.record(
+                ReadiedActionTriggered(
+                    actor_id=owner_id,
+                    trigger=state.trigger,
+                    target_id=mover_id,
                 )
             )
 

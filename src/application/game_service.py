@@ -607,6 +607,7 @@ class GameService:
             target_id=command.target_id,
             item_id=command.item_id,
             trigger=command.trigger,
+            ready_response=command.ready_response,
         )
 
     def active_actor_is_down(self, game_id: GameId) -> bool:

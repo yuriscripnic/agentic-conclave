@@ -6,7 +6,7 @@ Regenerating must reproduce this file byte-for-byte; the freshness test
 
 ## Actions
 
-Every `ActionType` member and the resolver that owns it. All 20 members
+Every `ActionType` member and the resolver that owns it. All 21 members
 resolve; none is deferred. `move` spends the turn's movement budget, not
 the action pool (R3 spec §1), and resolves through `MoveResolver`
 (Bridge design §3). `opportunity_attack` resolves through the same
@@ -33,6 +33,7 @@ the action pool (R3 spec §1), and resolves through `MoveResolver`
 | unequip_armor | UnequipArmorResolver |
 | cast_spell | SpellCastResolver |
 | opportunity_attack | AttackResolver (shared instance; reaction-economy design §2.2) |
+| readied_attack | AttackResolver (shared instance; reaction-economy design §2.3) |
 | breath_weapon | BreathWeaponResolver |
 
 ## Conditions

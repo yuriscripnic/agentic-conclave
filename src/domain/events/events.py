@@ -220,6 +220,27 @@ class HideResolved(BaseEvent):
 class ReadiedAction(BaseEvent):
     actor_id: CharacterId
     trigger: str
+    # Closed ReadyResponse value for a structured trigger; "" for legacy
+    # free-text triggers (reaction-economy design §4.1).
+    response: str = ""
+
+
+@dataclass(frozen=True)
+class ReadiedActionTriggered(BaseEvent):
+    """A hostile's move satisfied a combatant's readied trigger."""
+
+    actor_id: CharacterId
+    trigger: str
+    target_id: CharacterId
+
+
+@dataclass(frozen=True)
+class ReadiedActionDeclined(BaseEvent):
+    """A combatant declined to take a readied-action trigger."""
+
+    actor_id: CharacterId
+    trigger: str
+    target_id: CharacterId
 
 
 @dataclass(frozen=True)

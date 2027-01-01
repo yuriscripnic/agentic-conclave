@@ -155,10 +155,11 @@ def test_report_actions_section_covers_every_action_type() -> None:
         "unequip_armor",
         "cast_spell",
         "opportunity_attack",
+        "readied_attack",
         "breath_weapon",
     ):
         assert member in report, member
-    assert "All 20 members" in report
+    assert "All 21 members" in report
 
 
 def test_report_conditions_compare_against_srd_list() -> None:

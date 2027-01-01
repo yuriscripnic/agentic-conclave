@@ -153,6 +153,11 @@ class CombatEngine:
         self._resolvers[ActionType.OPPORTUNITY_ATTACK] = self._resolvers[
             ActionType.ATTACK
         ]
+        # Readied weapon attack (reaction-economy §4.3): same resolver and
+        # reaction path as the opportunity attack.
+        self._resolvers[ActionType.READIED_ATTACK] = self._resolvers[
+            ActionType.ATTACK
+        ]
         # Spellcasting (R9) needs rules data (spells, classes, slot tables),
         # so the engine accepts the Ruleset port; None leaves cast_spell
         # rejected as invalid_action until a caller wires a ruleset in.
@@ -215,7 +220,8 @@ class CombatEngine:
     ) -> ValidationResult:
         resolver = self._resolver_for(proposal)
         if (
-            proposal.action_type is ActionType.OPPORTUNITY_ATTACK
+            proposal.action_type
+            in (ActionType.OPPORTUNITY_ATTACK, ActionType.READIED_ATTACK)
             and isinstance(resolver, AttackResolver)
         ):
             return resolver.validate(game, combat, proposal, reaction=True)
@@ -234,10 +240,18 @@ class CombatEngine:
     ) -> ValidationResult:
         resolver = self._resolver_for(proposal)
         if (
-            proposal.action_type is ActionType.OPPORTUNITY_ATTACK
+            proposal.action_type
+            in (ActionType.OPPORTUNITY_ATTACK, ActionType.READIED_ATTACK)
             and isinstance(resolver, AttackResolver)
         ):
-            return resolver.resolve(game, combat, proposal, collector, reaction=True)
+            result = resolver.resolve(
+                game, combat, proposal, collector, reaction=True
+            )
+            if result.valid and proposal.action_type is ActionType.READIED_ATTACK:
+                # Answering a readied trigger consumes the held mark on a
+                # valid resolution; a rejected one leaves it held (§4.3).
+                combat.readied.pop(proposal.actor_id, None)
+            return result
         return resolver.resolve(game, combat, proposal, collector)
 
     def start(
