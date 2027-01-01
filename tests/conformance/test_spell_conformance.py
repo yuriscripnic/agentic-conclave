@@ -47,10 +47,20 @@ from domain.character.weapon import Weapon
 from domain.combat.damage import apply_damage_and_drop
 from domain.combat.death import confirm_death
 from domain.combat.engine import CombatEngine
-from domain.combat.state import Combat
+from domain.combat.state import (
+    Combat,
+    ReactionSpellTrigger,
+    SuspendedSpellCast,
+    SuspendedWeaponAttack,
+)
 from domain.common.ids import CharacterId
 from domain.events.collector import EventCollector
-from domain.rules.actions import AttackProposal, SpellCastProposal
+from domain.rules.actions import (
+    AttackProposal,
+    ReactionSpellProposal,
+    SpellCastProposal,
+    build_reaction_proposal,
+)
 from domain.rules.dice import DiceRoller
 from domain.rules.effects import active_effects, modifiers_for
 from domain.rules.spells import (
@@ -2383,3 +2393,275 @@ def test_false_life_and_aid_conformance() -> None:
     assert cleric3.spell_slots_used == (0,) * 9
     assert combat3.hp_bonuses == {}
     assert all(ally.hit_points.maximum == 12 for ally in extra)
+
+
+# --- reaction-cast spells (reaction-economy completion §3) ----------------------
+
+
+def test_shield_conformance() -> None:
+    """SRD 5.2 shield: reaction when hit by an attack roll or targeted by
+    Magic Missile; +5 AC until the start of your next turn, including against
+    the triggering attack, and no damage from Magic Missile."""
+    ruleset = load_srd_ruleset()
+    shield_row = ruleset.spell("shield")
+    assert shield_row.casting_time == "reaction"
+    assert shield_row.effect == "buff" and shield_row.buff_kind == "shield"
+    assert shield_row.until_turn_start is True
+    assert shield_row.duration_rounds == 0
+
+    # A goblin attack roll of 13 (+1 = 14) hits the wizard's AC 12; shield's
+    # +5 raises AC to 17 and turns the hit into a miss.
+    wizard = _wizard(level=1)  # AC 12, hp 6
+    wizard.prepare_spells(["fire_bolt"], ["shield"])
+    goblin = _goblin()
+    seed = _seed_after(2, [13])
+    game, engine, combat, collector = _scene(
+        seed, wizard, goblin, first=goblin, ruleset=ruleset
+    )
+    result = engine.resolve(
+        game,
+        combat,
+        AttackProposal(actor_id=goblin.id, target_id=wizard.id),
+        collector,
+    )
+    assert result.valid, result.reason
+    assert isinstance(combat.suspended_resolution, SuspendedWeaponAttack)
+    assert combat.pending_reactions == [
+        ReactionSpellTrigger(
+            actor_id=wizard.id, spell_id="shield", source_id=goblin.id
+        )
+    ]
+    trigger = combat.pending_reactions[0]
+    answer = engine.answer_reaction(
+        game,
+        combat,
+        trigger,
+        collector,
+        take=True,
+        proposal=build_reaction_proposal(trigger, ruleset),
+    )
+    assert answer.valid, answer.reason
+    assert combat.suspended_resolution is None
+    resolved = _last(collector, "attack_resolved").payload
+    assert resolved["roll"] == 13
+    assert resolved["total"] == 14
+    assert resolved["target_ac"] == 17  # AC 12 + shield's +5
+    assert resolved["hit"] is False
+    assert not any(e.event_type == "damage_applied" for e in collector.events)
+    assert wizard.hit_points.current == 6
+    assert modifiers_for(combat, wizard.id).ac_bonus == 5
+    assert wizard.spell_slots_used[0] == 1
+    assert combat.can_take_reaction(wizard.id) is False
+
+    # The +5 AC lasts exactly until the start of the caster's next turn.
+    engine.advance_turn(game, combat, collector)  # goblin -> wizard
+    assert combat.active_actor() == wizard.id
+    assert modifiers_for(combat, wizard.id).ac_bonus == 0
+    assert active_effects(combat, wizard.id) == []
+
+    # Magic Missile: taking shield negates that cast's damage to the warded
+    # target (the caster's slot is still spent).
+    caster = _wizard(level=1)
+    caster.prepare_spells(["fire_bolt"], ["magic_missile"])
+    shielded = _wizard(level=1)
+    shielded.name = "Shielded"
+    shielded.prepare_spells(["fire_bolt"], ["shield"])
+    shielded.character_type = CharacterType.MONSTER
+    game2, engine2, combat2, collector2 = _scene(
+        _seed_with_rolls([15, 3]),
+        caster,
+        shielded,
+        first=caster,
+        ruleset=ruleset,
+    )
+    cast = engine2.resolve(
+        game2,
+        combat2,
+        SpellCastProposal(
+            actor_id=caster.id,
+            spell_id="magic_missile",
+            slot_level=1,
+            target_id=shielded.id,
+        ),
+        collector2,
+    )
+    assert cast.valid, cast.reason
+    assert isinstance(combat2.suspended_resolution, SuspendedSpellCast)
+    assert combat2.suspended_resolution.phase == "shield"
+    assert not any(e.event_type == "damage_applied" for e in collector2.events)
+    trigger2 = combat2.pending_reactions[0]
+    assert (trigger2.actor_id, trigger2.spell_id) == (shielded.id, "shield")
+    answer2 = engine2.answer_reaction(
+        game2,
+        combat2,
+        trigger2,
+        collector2,
+        take=True,
+        proposal=build_reaction_proposal(trigger2, ruleset),
+    )
+    assert answer2.valid, answer2.reason
+    assert not any(e.event_type == "damage_applied" for e in collector2.events)
+    assert shielded.hit_points.current == 6
+    assert shielded.spell_slots_used[0] == 1
+    assert caster.spell_slots_used[0] == 1
+    assert modifiers_for(combat2, shielded.id).ac_bonus == 5
+
+
+def test_counterspell_conformance() -> None:
+    """SRD 5.2 counterspell: reaction when a creature within 60 ft casts a
+    spell; the caster makes a Constitution save against the counterspeller's
+    spell save DC. On a failure the spell dissipates with no effect, the
+    action is wasted and its slot is not expended; on a success the spell
+    resolves (the counterspell's reaction and slot stay spent)."""
+    ruleset = load_srd_ruleset()
+    row = ruleset.spell("counterspell")
+    assert row.casting_time == "reaction"
+    assert row.effect == "counter_spell"
+    assert row.level == 3 and row.range_ft == 60
+
+    def _play(save_roll: int):
+        caster = _wizard(level=5)  # INT 16, prof +3 -> DC 14; CON 12 (+1)
+        caster.prepare_spells(["fire_bolt"], ["magic_missile"])
+        counter = _wizard(level=5)  # DC 14; one 3rd-level slot
+        counter.name = "Counter"
+        counter.prepare_spells(["fire_bolt"], ["counterspell"])
+        counter.character_type = CharacterType.MONSTER
+        goblin = _goblin(hp=30)
+        seed = _seed_after(3, [save_roll])  # 3 initiative rolls, then the save
+        game, engine, combat, collector = _scene(
+            seed, caster, counter, goblin, first=caster, ruleset=ruleset
+        )
+        result = engine.resolve(
+            game,
+            combat,
+            SpellCastProposal(
+                actor_id=caster.id,
+                spell_id="magic_missile",
+                slot_level=1,
+                target_id=goblin.id,
+            ),
+            collector,
+        )
+        assert result.valid, result.reason
+        assert isinstance(combat.suspended_resolution, SuspendedSpellCast)
+        assert combat.suspended_resolution.phase == "counterspell"
+        assert combat.economy.action_taken is True
+        # Paused before slot spend and before any damage lands.
+        assert caster.spell_slots_used == (0,) * 9
+        assert not any(e.event_type == "damage_applied" for e in collector.events)
+        trigger = combat.pending_reactions[0]
+        assert trigger.actor_id == counter.id
+        assert trigger.spell_id == "counterspell"
+        assert trigger.source_spell_id == "magic_missile"
+        answer = engine.answer_reaction(
+            game,
+            combat,
+            trigger,
+            collector,
+            take=True,
+            proposal=build_reaction_proposal(trigger, ruleset),
+        )
+        assert answer.valid, answer.reason
+        assert combat.suspended_resolution is None
+        save = _last(collector, "spell_save_resolved").payload
+        assert save == {
+            "character_id": str(caster.id),
+            "spell_id": "counterspell",
+            "ability": "con",
+            "total": save_roll + 1,
+            "dc": 14,
+            "success": save_roll + 1 >= 14,
+        }
+        # The counterspell always spends its reaction and 3rd-level slot.
+        assert combat.can_take_reaction(counter.id) is False
+        assert counter.spell_slots_used[2] == 1
+        return caster, counter, goblin, combat, collector
+
+    # Failed save (5 + 1 = 6 < DC 14): countered, slot preserved, action wasted.
+    caster, counter, goblin, combat, collector = _play(5)
+    assert caster.spell_slots_used == (0,) * 9
+    assert combat.economy.action_taken is True
+    assert goblin.hit_points.current == 30
+    assert not any(e.event_type == "damage_applied" for e in collector.events)
+    assert _last(collector, "spell_countered").payload == {
+        "caster_id": str(caster.id),
+        "spell_id": "magic_missile",
+        "counterspeller_id": str(counter.id),
+    }
+
+    # Made save (18 + 1 = 19 >= DC 14): the spell resolves and spends its slot.
+    caster, counter, goblin, combat, collector = _play(18)
+    assert caster.spell_slots_used[0] == 1
+    assert combat.economy.action_taken is True
+    assert not any(e.event_type == "spell_countered" for e in collector.events)
+    assert goblin.hit_points.current < 30
+    assert counter.spell_slots_used[2] == 1
+    assert combat.can_take_reaction(counter.id) is False
+
+
+def test_feather_fall_conformance() -> None:
+    """SRD 5.2 feather fall: reaction when you or a creature within 60 ft
+    falls; up to five falling creatures slow their descent. The engine has no
+    vertical/falling model (documented deviation), so the visible contract is
+    the trigger entry point and a 10-round marker on at most five creatures."""
+    ruleset = load_srd_ruleset()
+    row = ruleset.spell("feather_fall")
+    assert row.casting_time == "reaction"
+    assert row.effect == "slow_fall"
+    assert row.duration_rounds == 10 and row.max_targets == 5
+    assert row.range_ft == 60
+
+    wizard = _wizard(level=1)
+    wizard.prepare_spells(["fire_bolt"], ["feather_fall"])
+    allies = [_fighter() for _ in range(3)]
+    for index, ally in enumerate(allies, start=1):
+        ally.name = f"Ally {index}"
+    goblins = [_goblin() for _ in range(3)]
+    for index, goblin in enumerate(goblins, start=1):
+        goblin.name = f"Goblin {index}"
+    game, engine, combat, collector = _scene(
+        _seed_with_rolls([15, 3]),
+        wizard,
+        *allies,
+        *goblins,
+        first=wizard,
+        ruleset=ruleset,
+    )
+    falling = (
+        wizard.id,
+        allies[0].id,
+        goblins[0].id,
+        allies[1].id,
+        goblins[1].id,
+        allies[2].id,
+        goblins[2].id,
+    )
+    triggers = engine.raise_fall_trigger(game, combat, collector, falling)
+    assert len(triggers) == 1
+    trigger = triggers[0]
+    assert isinstance(trigger, ReactionSpellTrigger)
+    assert (trigger.actor_id, trigger.spell_id) == (wizard.id, "feather_fall")
+    assert trigger.falling_ids == falling
+    proposal = build_reaction_proposal(trigger, ruleset)
+    assert isinstance(proposal, ReactionSpellProposal)
+    assert proposal.target_ids == falling[:5]
+    result = engine.answer_reaction(
+        game, combat, trigger, collector, take=True, proposal=proposal
+    )
+    assert result.valid, result.reason
+    assert wizard.spell_slots_used[0] == 1
+    assert combat.can_take_reaction(wizard.id) is False
+    for target in falling[:5]:
+        effects = active_effects(combat, target)
+        assert [
+            (effect.spell_id, effect.kind, effect.rounds_remaining)
+            for effect in effects
+        ] == [("feather_fall", "feather_fall", 10)]
+    for target in falling[5:]:
+        assert active_effects(combat, target) == []
+    applied = [
+        e.payload["character_id"]
+        for e in collector.events
+        if e.event_type == "spell_effect_applied"
+    ]
+    assert applied == [str(target) for target in falling[:5]]

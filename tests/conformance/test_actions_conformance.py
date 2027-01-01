@@ -40,7 +40,11 @@ from domain.character.character import Character, CharacterClass, CharacterType
 from domain.character.inventory import Item, ItemCategory
 from domain.character.vitals import HitPoints
 from domain.combat.damage import apply_damage_and_drop
-from domain.combat.state import ActiveEffect, ReadiedActionTrigger
+from domain.combat.state import (
+    ActiveEffect,
+    ReadiedActionState,
+    ReadiedActionTrigger,
+)
 from domain.common.ids import CharacterId
 from domain.rules.actions import (
     ACTION_CATEGORY,
@@ -541,10 +545,14 @@ def test_ready_holds() -> None:
         trigger="when the goblin moves",
     )
     assert engine.resolve(game, combat, proposal, collector).valid
-    assert combat.readied[fighter.id].trigger == "when the goblin moves"
+    assert combat.readied[fighter.id] == ReadiedActionState(
+        trigger="when the goblin moves", response=""
+    )
     assert "readied_action" in _types(collector)
     engine.advance_turn(game, combat, collector)  # the goblin's turn
-    assert combat.readied[fighter.id].trigger == "when the goblin moves"  # still held
+    assert combat.readied[fighter.id] == ReadiedActionState(
+        trigger="when the goblin moves", response=""
+    )  # still held
     engine.advance_turn(game, combat, collector)  # the fighter's next turn
     assert fighter.id not in combat.readied
 
@@ -566,6 +574,9 @@ def test_readied_attack_conformance() -> None:
         trigger="hostile_enters_reach",
     )
     assert engine.resolve(game, combat, ready, collector).valid
+    assert combat.readied[fighter.id] == ReadiedActionState(
+        trigger="hostile_enters_reach", response="weapon_attack"
+    )
     engine.advance_turn(game, combat, collector)  # goblin's turn
     move = engine.resolve(
         game,
@@ -599,6 +610,66 @@ def test_readied_attack_conformance() -> None:
         if event.event_type == "attack_resolved"
     ][-1]
     assert resolved.payload["hit"] is True
+
+
+def test_reach_weapon_opportunity_attack_conformance() -> None:
+    """SRD 5.2 Reach: a reach weapon (glaive, 10 ft) extends the opportunity
+    attack trigger: a creature moving from 5 ft to 10 ft stays within reach
+    and provokes nothing, while moving from 5 ft to 15 ft leaves reach and
+    raises exactly one trigger."""
+    ruleset = load_srd_ruleset()
+    reach_rows = {
+        weapon_id: ruleset.weapon(weapon_id).reach_ft
+        for weapon_id in ("glaive", "halberd", "pike", "whip")
+    }
+    assert reach_rows == {
+        "glaive": 10,
+        "halberd": 10,
+        "pike": 10,
+        "whip": 10,
+    }
+
+    # The goblin moves from 5 ft to 10 ft from the glaive-wielding fighter:
+    # still inside the 10 ft reach, so no opportunity attack is triggered.
+    seed = _seed_with_rolls([15, 3])
+    fighter = _fighter(weapon=ruleset.weapon("glaive"))
+    goblin = _goblin()
+    game, engine, combat, collector = _scene(
+        seed, fighter, goblin, first=goblin, ruleset=ruleset
+    )
+    assert combat.positions[fighter.id] == Square(0, 0)
+    assert combat.positions[goblin.id] == Square(1, 0)
+    within = engine.resolve(
+        game,
+        combat,
+        MoveProposal(actor_id=goblin.id, square=Square(2, 0)),
+        collector,
+    )
+    assert within.valid, within.reason
+    assert combat.pending_reactions == []
+    assert "opportunity_attack_triggered" not in _types(collector)
+
+    # A move from 5 ft to 15 ft leaves the glaive's 10 ft reach and provokes.
+    fighter = _fighter(weapon=ruleset.weapon("glaive"))
+    goblin = _goblin()
+    game, engine, combat, collector = _scene(
+        seed, fighter, goblin, first=goblin, ruleset=ruleset
+    )
+    away = engine.resolve(
+        game,
+        combat,
+        MoveProposal(actor_id=goblin.id, square=Square(3, 0)),
+        collector,
+    )
+    assert away.valid, away.reason
+    assert len(combat.pending_reactions) == 1
+    trigger = combat.pending_reactions[0]
+    assert (trigger.mover_id, trigger.enemy_id) == (goblin.id, fighter.id)
+    assert (trigger.from_square, trigger.to_square) == (
+        Square(1, 0),
+        Square(3, 0),
+    )
+    assert "opportunity_attack_triggered" in _types(collector)
 
 
 def test_search() -> None:

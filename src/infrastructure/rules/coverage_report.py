@@ -322,9 +322,6 @@ _DEFERRED_GAPS: dict[str, str] = {
     "protective ward or forced-target effect is not in implemented vocabulary": (
         "no protective ward that forces attackers to target another creature"
     ),
-    "reaction cast is not in implemented vocabulary": (
-        "no reaction-triggered casting"
-    ),
     "resistance or immunity buff is not in implemented vocabulary": (
         "no damage-resistance or condition-immunity buff layer"
     ),
@@ -403,10 +400,11 @@ _DEVIATIONS: tuple[str, ...] = (
     " vocabulary exists (row 27);",
     "- level-6 death at application is the only exhaustion transition shipped;"
     " no forced-march or food-and-water rule advances levels in play (row 27);",
-    "- reaction economy (row 29) covers opportunity attacks at 5 ft reach only:"
-    " one attack per reaction (Extra Attack does not apply) and no trigger for"
-    " a hidden mover; readied-action triggers, reaction spells, reach > 5 ft"
-    " weapons, other triggers, and a human reaction UI are deferred (row 29);",
+    "- reaction economy (row 29) now uses weapon reach for opportunity attacks"
+    " (one attack per reaction; Extra Attack does not apply) and raises no"
+    " trigger for a hidden mover; readied triggers and the reaction spells"
+    " shield, counterspell, and feather_fall are live (reaction-economy"
+    " completion);",
     "- haste's extra-Attack rider is not modeled: the buff grants +2 AC and"
     " doubled speed only (row 30);",
     "- haste's detrimental end is deferred: the spell stays active until"
@@ -536,6 +534,51 @@ _DEVIATIONS: tuple[str, ...] = (
     " class framework (row 48) completes the SRD class lists.",
     "- Material components (diamonds, prayer wheel, white cloth, alcohol) are"
     " out of scope programme-wide; no component data exists.",
+    "- readied-action vocabulary is intentionally narrow: triggers are only"
+    " `hostile_enters_reach` and `hostile_leaves_reach` and the only response"
+    " is `weapon_attack`; readied spells (with concentration), readied"
+    " movement, release-object, arbitrary/DM triggers, and responses to"
+    " non-movement events are deferred, and legacy free-text triggers remain"
+    " stored but never fire (reaction-economy completion);",
+    "- readied triggers fire only on grid `move`, not on forced movement from"
+    " spell pushes; visibility requires `line_of_sight` on a board (a hidden"
+    " mover suppresses the trigger) and the trigger ignores Disengage"
+    " (reaction-economy completion);",
+    "- counterspell has no component data: every non-reaction cast is"
+    " counterable, only opposing-side creatures are offered the reaction"
+    " (same-side/ally counterspell is not offered), and a counterspell"
+    " cannot be counterspelled (single-level window, no recursion); on a"
+    " failed save the caster's action/bonus action/reaction is wasted and"
+    " its slot is not expended, while a made save leaves the counterspell's"
+    " slot and reaction spent (reaction-economy completion);",
+    "- shield triggers only on an attack-roll hit (weapon attacks including"
+    " True Strike's weapon attack, and spell attacks) or on Magic Missile"
+    " targeting the caster: +5 AC applies to the triggering attack (a natural"
+    " 20 still hits), a shield effect is not re-offered while already active,"
+    " and taking shield against Magic Missile negates that cast's damage to"
+    " the warded target (reaction-economy completion);",
+    "- feather_fall has no vertical or falling model: the reaction exists"
+    " only through `CombatEngine.raise_fall_trigger` (no rule calls it yet),"
+    " the effect is a 10-round marker on up to five targets, and descent"
+    " rate, landing on feet, and fall-damage prevention are not modeled"
+    " (reaction-economy completion);",
+    "- reach is a property of the equipped melee weapon (`reach_ft`, 10 ft"
+    " for the shipped glaive/halberd/pike/whip rows): unarmed reach is 5 ft,"
+    " the shipped goblin/orc statblocks keep their 5 ft weapons, and the"
+    " path-independent straight-line movement deviation from row 29 is"
+    " unchanged (a hop through reach without ending outside it does not"
+    " provoke) (reaction-economy completion);",
+    "- nested reaction windows are suppressed while a suspension is active:"
+    " an older pending trigger answered mid-suspension resolves without"
+    " opening its own shield/counterspell window, and the outer suspension"
+    " survives by trigger identity (reaction-economy completion);",
+    "- no new AI capability beyond reaction decisions is added: enemy and"
+    " party agent reaction prompts use the existing structured decision"
+    " pipeline with the same deterministic decline fallback; a human"
+    " reaction has no timeout, so combat stays suspended until answered or"
+    " declined, and out-of-combat reaction casting, material components,"
+    " class-list completion (row 48), and fall/vertical physics are out of"
+    " scope (reaction-economy completion);",
 )
 
 
@@ -544,8 +587,8 @@ def _deviations_section() -> list[str]:
         "## Documented deviations",
         "",
         "SRD 5.2 deviations the R1-R9 programmes, the Part IV closure plans,"
-        " and the effect-modifier layer deliberately shipped, pinned by the"
-        " conformance suite (R10 spec §3)."
+        " the effect-modifier layer, and the reaction-economy completion"
+        " deliberately shipped, pinned by the conformance suite (R10 spec §3)."
         " The report documents them rather than hides them:",
         "",
         *_DEVIATIONS,

@@ -85,6 +85,16 @@ DEVIATIONS = (
     "do not reverse XP already awarded at death",
     "only the shipped cleric/wizard classes",
     "diamonds, prayer wheel, white cloth, alcohol",
+    "now uses weapon reach for opportunity attacks",
+    "readied-action vocabulary is intentionally narrow",
+    "readied triggers fire only on grid `move`",
+    "counterspell has no component data",
+    "shield triggers only on an attack-roll hit",
+    "feather_fall has no vertical or falling model",
+    "reach is a property of the equipped melee weapon",
+    "nested reaction windows are suppressed while a suspension is active",
+    "no new AI capability beyond reaction decisions",
+    "a human reaction has no timeout",
 )
 
 # Deferred-reason buckets after the spell-vocabulary-growth activations,
@@ -202,6 +212,34 @@ def test_report_spells_section_pins_deferred_reason_buckets() -> None:
             if len(cells) == 3 and cells[1].isdigit():
                 buckets[cells[0]] = int(cells[1])
     assert buckets == DEFERRED_BUCKETS
+
+
+def test_reaction_economy_completion_register() -> None:
+    """Row 35's register: reaction-cast spells are active, the reaction-cast
+    deferred bucket is gone, the actions section pins 21 members, and the
+    reaction-economy deviations are listed."""
+    from infrastructure.rules.loader import spell_coverage
+
+    ruleset = _ruleset()
+    report = build_coverage_report(ruleset)
+    assert spell_coverage(ruleset) == (101, 184)
+    assert "101 active and 184 deferred" in report
+    assert "All 21 members" in report
+    assert "readied_attack" in report
+    assert "reaction cast is not in implemented vocabulary" not in report
+    for deviation in (
+        "now uses weapon reach for opportunity attacks",
+        "readied-action vocabulary is intentionally narrow",
+        "readied triggers fire only on grid `move`",
+        "counterspell has no component data",
+        "shield triggers only on an attack-roll hit",
+        "feather_fall has no vertical or falling model",
+        "reach is a property of the equipped melee weapon",
+        "nested reaction windows are suppressed while a suspension is active",
+        "no new AI capability beyond reaction decisions",
+        "a human reaction has no timeout",
+    ):
+        assert deviation in report, deviation
 
 
 def test_rules_coverage_report_is_fresh() -> None:

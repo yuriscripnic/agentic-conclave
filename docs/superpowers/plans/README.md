@@ -171,7 +171,7 @@ levels 1-20, and the reaction economy finished. Programme design:
 | 32 | `2026-12-31-petrified-condition.md` | Petrified condition, damage resistance/immunity layer, condition immunity, staged-save tracker, `flesh_to_stone` | Complete |
 | 33 | `2026-12-31-effect-modifier-layer.md` | Generalised active-effect modifier layer + defensive/offensive buffs and debuffs: 27 spells | Complete |
 | 34 | `2026-12-31-restoration-life-effects.md` | Heal/revive/remove-condition/temp-HP/max-HP vocabulary: 14 spells | Complete |
-| 35 | `2026-12-31-reaction-economy-completion.md` | Readied-action triggers, reaction-cast spells (`feather_fall`, `shield`, `counterspell`), weapon reach, factory/UI wiring | Planned |
+| 35 | `2026-12-31-reaction-economy-completion.md` | Readied-action triggers, reaction-cast spells (`feather_fall`, `shield`, `counterspell`), weapon reach, factory/UI wiring | Complete |
 | 36 | `2026-12-31-mobility-and-teleport.md` | Movement modes and teleport primitives: 11 spells | Planned |
 | 37 | `2026-12-31-vision-light-detection.md` | Vision/sense effects and light/obscurity: 17 spells | Planned |
 | 38 | `2026-12-31-mental-control.md` | Charm, domination, command and forced behavior: 12 spells | Planned |
@@ -248,6 +248,30 @@ deferred (285 total), 16 deviation lines registered; controller full suite at
 (implementer). Parked minors in the plan ledger; none block the roadmap. Noted
 for later API work: HTTP `ActionRequest` has no `target_ids` field (pre-existing;
 multi-target casts are not expressible over HTTP).
+
+Row 35 completion note: all seven tasks complete (tasks 1-6 reviewed clean;
+code commits 13f1efc, 9202ff7, 2433ddd, 85cab50 + fix 093daa1, a70054f, 650c106,
+plus this task-7 docs commit). The reaction economy is complete: weapon reach
+(`reach_ft` on the weapon model, loader, commands, persistence and the
+glaive/halberd/pike/whip rows) drives opportunity-attack reach and melee attack
+range; readied actions use the closed `hostile_enters_reach` /
+`hostile_leaves_reach` + `weapon_attack` vocabulary with deterministic
+`MoveResolver` triggers (legacy free-text triggers still store but never fire);
+`shield`, `counterspell`, and `feather_fall` are active reaction casts with
+shielded-attack and counterspell-window suspensions that resume without
+re-rolling d20s; the composition root wires `ReactionTurnService` and enemy
+reaction profiles, and the CLI/FastAPI/web surfaces expose pending reactions
+with `react take|decline`, `POST /api/v1/games/{game_id}/reactions`, and the web
+reaction panel. Coverage: 101 active / 184 deferred spells (285 total), 21
+actions, the reaction-cast deferred bucket removed, the row-29 reaction
+deviation rewritten, and 8 reaction-economy deviation lines registered (readied
+narrow vocabulary, readied triggers on grid move only, counterspell
+components/ally/recursion, shield trigger scope, feather-fall no fall physics,
+armed reach with statblocks unchanged, nested reaction windows suppressed,
+human reaction no timeout / no new AI capability). Controller full suite at the
+final tree: 1810 passed, 3 deselected, 1 warning. Parked minors in the plan
+ledger (True Strike reach geometry follow-up, action-window application wiring
+notes, and the rest); none block the roadmap.
 
 ## Known documentation gaps (resolve before the corresponding plan)
 
