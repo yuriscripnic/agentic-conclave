@@ -99,9 +99,9 @@ tests/conformance/test_spell_conformance.py
 
 **Interfaces:** Spec §2.5, §3-§5. `SPELL_EFFECTS` adds `aoe_save_buff`; `EFFECT_KINDS["reverse_gravity"] = EffectModifiers(speed_zero=True)`. `resolve` routes `aoe_save_buff` through the `aoe_save_damage` squares/targets branch; `_dispatch_effect` calls `_aoe_save_buff(game, combat, collector, actor, spell, proposal, squares)`: for each id in `_aoe_affected`, `_target_save` (DEX); on failure add `ActiveEffect(spell_id, caster_id=actor.id, target_id=target.id, kind=spell.buff_kind, modifiers=effect_modifiers_for(spell.buff_kind), concentration=True)` and record `SpellEffectApplied(kind="buff")`. `resolve` starts concentration normally (`targets_for_concentration=()`). Loader: `aoe_save_buff` in `_SAVE_EFFECTS`; requires non-empty `aoe`, `concentration=true`, `duration_rounds >= 1`, valid `save_ability`, `save_success` in `SAVE_SUCCESSES`, valid `buff_kind`; rejects damage dice/type/bonus and `buff_kind` on other non-buff effects per spec §3. Data row: `reverse_gravity` (level 7, action, range 100, `aoe="cylinder(50)"`, concentration true, duration 10, `save_ability="dex"`, `save_success="none"`, `buff_kind="reverse_gravity"`).
 
-- [ ] **Step 1: failing tests** — `test_reverse_gravity_grounds_failed_dex_savers_in_the_cylinder` (seeded saves; failed saver carries `reverse_gravity` speed zero and fails MoveResolver; successful saver moves normally; caster excluded); `test_reverse_gravity_concentration_break_restores_movement` (break removes the effect on every affected target); loader tests `test_aoe_save_buff_requires_cylinder_conc_and_save_fields`, `test_aoe_save_buff_rejected_on_other_effects`.
-- [ ] **Step 2: FAIL** → **Step 3: implement** (verb, kind, resolver branch, row, loader) → **Step 4: PASS**
-- [ ] **Step 5: full suite + commit** — `feat(rules): reverse gravity aoe save buff`.
+- [x] **Step 1: failing tests** — `test_reverse_gravity_grounds_failed_dex_savers_in_the_cylinder` (seeded saves; failed saver carries `reverse_gravity` speed zero and fails MoveResolver; successful saver moves normally; caster excluded); `test_reverse_gravity_concentration_break_restores_movement` (break removes the effect on every affected target); loader tests `test_aoe_save_buff_requires_cylinder_conc_and_save_fields`, `test_aoe_save_buff_rejected_on_other_effects`.
+- [x] **Step 2: FAIL** → **Step 3: implement** (verb, kind, resolver branch, row, loader) → **Step 4: PASS**
+- [x] **Step 5: full suite + commit** — `feat(rules): reverse gravity aoe save buff`.
 
 ### Task 5: Telekinesis
 
