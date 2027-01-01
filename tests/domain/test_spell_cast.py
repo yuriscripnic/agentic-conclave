@@ -4534,3 +4534,135 @@ def test_fire_shield_does_not_retaliate_on_a_ranged_attack(ruleset):
         for e in _payloads(collector, "spell_effect_applied")
         if e["kind"] == "fire_shield_retaliated"
     ]
+
+
+def _task4_enemy_wizard() -> Character:
+    wizard = _task4_wizard()
+    wizard.name = "Vex"
+    wizard.character_type = CharacterType.MONSTER
+    wizard.prepare_spells(
+        cantrips=("fire_bolt",),
+        prepared=("guiding_bolt",),
+    )
+    return wizard
+
+
+def test_sanctuary_blocks_a_spell_attack_on_failed_save(ruleset):
+    cleric = _task4_cleric()
+    fighter = _task3_fighter()
+    caster = _task4_enemy_wizard()
+    # 3 initiative d20s, then the caster's WIS save fails (d20 1 + 0 < DC 15).
+    seed = _seed_after(3, [1])
+    engine, combat, collector, game = _task4_scene(
+        ruleset, cleric, fighter, enemies=(caster,), seed=seed
+    )
+    assert engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="sanctuary",
+            slot_level=1,
+            target_id=fighter.id,
+        ),
+        collector,
+    ).valid
+
+    _seat_first(combat, caster)
+    collector.drain()
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=caster.id,
+            spell_id="guiding_bolt",
+            slot_level=1,
+            target_id=fighter.id,
+        ),
+        collector,
+    )
+
+    assert result.valid
+    assert combat.economy.action_taken is True
+    assert caster.spell_slots_used[0] == 1
+    assert _payloads(collector, "slot_spent")[-1]["level"] == 1
+    assert _payloads(collector, "attack_resolved") == []
+    assert _payloads(collector, "damage_applied") == []
+    assert fighter.hit_points.current == 60
+    assert _payloads(collector, "spell_save_resolved") == [
+        {
+            "character_id": str(caster.id),
+            "spell_id": "sanctuary",
+            "ability": "wis",
+            "total": 1,
+            "dc": 15,
+            "success": False,
+        }
+    ]
+    blocked = [
+        e
+        for e in _payloads(collector, "spell_effect_applied")
+        if e["kind"] == "sanctuary_blocked"
+    ]
+    assert blocked == [
+        {
+            "character_id": str(fighter.id),
+            "spell_id": "sanctuary",
+            "kind": "sanctuary_blocked",
+        }
+    ]
+    assert active_effects(combat, fighter.id)[0].kind == "sanctuary"
+
+
+def test_mirror_image_redirects_a_spell_attack_hit(ruleset):
+    def _hit_and_redirect(roller: DiceRoller) -> bool:
+        roller.roll_d20()
+        roller.roll_d20()  # initiative
+        if roller.roll_d20().natural != 15:  # +7 spell attack vs AC 12: a hit
+            return False
+        return any(roller.roll(1, 6).total >= 3 for _ in range(3))
+
+    wizard = _task4_wizard()
+    caster = _task4_enemy_wizard()
+    seed = _seed_where(_hit_and_redirect)
+    engine, combat, collector, game = _task4_scene(
+        ruleset, wizard, enemies=(caster,), seed=seed
+    )
+    assert engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=wizard.id,
+            spell_id="mirror_image",
+            slot_level=2,
+            target_id=wizard.id,
+        ),
+        collector,
+    ).valid
+
+    _seat_first(combat, caster)
+    collector.drain()
+    assert engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=caster.id,
+            spell_id="fire_bolt",
+            slot_level=0,
+            target_id=wizard.id,
+        ),
+        collector,
+    ).valid
+
+    assert combat.economy.action_taken is True
+    resolved = _payloads(collector, "attack_resolved")[-1]
+    assert resolved["hit"] is False and resolved["critical"] is False
+    assert _payloads(collector, "damage_applied") == []
+    assert wizard.hit_points.current == 100
+    assert active_effects(combat, wizard.id)[0].value == 2
+    redirected = _payloads(collector, "spell_effect_applied")
+    assert redirected[-1] == {
+        "character_id": str(wizard.id),
+        "spell_id": "mirror_image",
+        "kind": "mirror_image_redirected",
+    }
