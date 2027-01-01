@@ -1338,10 +1338,12 @@ def _cleric() -> Character:
     return cleric
 
 
-def _wounded_ally(hp_current: int = 4, hp_max: int = 20) -> Character:
+def _wounded_ally(
+    hp_current: int = 4, hp_max: int = 20, name: str = "Arin"
+) -> Character:
     ally = Character(
         id=CharacterId.generate(),
-        name="Arin",
+        name=name,
         character_type=CharacterType.PLAYER_CHARACTER,
         character_class=CharacterClass.FIGHTER,
         level=1,
@@ -5142,3 +5144,291 @@ def test_dragons_breath_cone_action_requires_effect_and_deals_damage(ruleset):
     assert upcast_effect.kind == "dragons_breath"
     assert upcast_effect.value == 3
     assert upcast_effect.save_dc == 8 + 3 + 3  # INT 3, level-5 prof 3
+
+
+# -- restoration-life-effects Task 2: extended heal verb -------------------------
+
+
+class _SpyDice(DiceRoller):
+    """DiceRoller that counts roll() calls (flat healing must not roll)."""
+
+    def __init__(self, seed: int) -> None:
+        super().__init__(seed=seed)
+        self.rolls = 0
+
+    def roll(self, count, die_size, modifier=0, mode=RollMode.NORMAL):
+        self.rolls += 1
+        return super().roll(count, die_size, modifier=modifier, mode=mode)
+
+
+def _seed_restoration(wanted: int, count: int, die_size: int, party: int) -> int:
+    """A seed seating the cleric first whose next count d<die_size> roll
+    totals ``wanted``."""
+    for seed in range(1_000_000):
+        roller = DiceRoller(seed=seed)
+        rolls = [roller.roll_d20().natural for _ in range(party)]
+        if all(roll <= rolls[0] for roll in rolls[1:]):
+            if roller.roll(count, die_size).total == wanted:
+                return seed
+    raise AssertionError("no restoration seed rolled the wanted dice")
+
+
+def _restoration_setup(
+    ruleset, seed: int, prepared: tuple[str, ...], cleric_level: int, allies
+):
+    """Cleric + named allies; returns the spy dice too (flat-heal assertions)."""
+    cleric = _cleric()
+    cleric.level = cleric_level
+    cleric.prepare_spells(cantrips=("sacred_flame",), prepared=prepared)
+    game = _game(cleric, *allies)
+    dice = _SpyDice(seed=seed)
+    engine = CombatEngine(dice, ruleset=ruleset)
+    collector = EventCollector(game_id=game.game_id)
+    combat = engine.start(game, tuple(game.party_ids), collector)
+    assert combat.active_actor() == cleric.id
+    return engine, combat, collector, game, cleric, dice
+
+
+def test_heal_restores_flat_70_without_dice(ruleset):
+    ally = _wounded_ally(hp_current=4, hp_max=100)
+    seed = _party_seed_first(2)
+    engine, combat, collector, game, cleric, dice = _restoration_setup(
+        ruleset, seed, ("heal",), 11, [ally]
+    )
+    rolls_before = dice.rolls
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="heal",
+            slot_level=6,
+            target_id=ally.id,
+        ),
+        collector,
+    )
+
+    assert result.valid
+    assert ally.hit_points.current == 74
+    healing = _payloads(collector, "healing_applied")
+    assert len(healing) == 1
+    assert healing[0]["amount"] == 70
+    assert healing[0]["hp_before"] == 4
+    assert healing[0]["hp_after"] == 74
+    assert dice.rolls == rolls_before  # no dice were rolled
+
+
+def test_heal_upcast_adds_flat_10_per_slot(ruleset):
+    ally = _wounded_ally(hp_current=10, hp_max=200)
+    seed = _party_seed_first(2)
+    engine, combat, collector, game, cleric, _ = _restoration_setup(
+        ruleset, seed, ("heal",), 17, [ally]
+    )
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="heal",
+            slot_level=9,
+            target_id=ally.id,
+        ),
+        collector,
+    )
+
+    assert result.valid
+    assert ally.hit_points.current == 110  # 70 + 10 * (9 - 6)
+    assert _payloads(collector, "healing_applied")[0]["amount"] == 100
+    spent = _payloads(collector, "slot_spent")
+    assert spent[0]["level"] == 9
+
+
+def test_heal_ends_the_six_conditions_on_target(ruleset):
+    ally = _wounded_ally(hp_current=4, hp_max=100)
+    six = (
+        ConditionType.BLINDED,
+        ConditionType.CHARMED,
+        ConditionType.DEAFENED,
+        ConditionType.FRIGHTENED,
+        ConditionType.PARALYZED,
+        ConditionType.POISONED,
+    )
+    for condition in (*six, ConditionType.STUNNED):
+        ally.add_condition(ActiveCondition(type=condition))
+    seed = _party_seed_first(2)
+    engine, combat, collector, game, cleric, _ = _restoration_setup(
+        ruleset, seed, ("heal",), 11, [ally]
+    )
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="heal",
+            slot_level=6,
+            target_id=ally.id,
+        ),
+        collector,
+    )
+
+    assert result.valid
+    assert ally.hit_points.current == 74
+    assert not any(ally.has_condition(condition) for condition in six)
+    assert ally.has_condition(ConditionType.STUNNED)  # not listed: remains
+    removed = _payloads(collector, "condition_removed")
+    assert [payload["condition_type"] for payload in removed] == [
+        condition.value for condition in six
+    ]
+    assert all(payload["reason"] == "removed" for payload in removed)
+    types = _types(collector)
+    assert types.index("healing_applied") < types.index("condition_removed")
+
+
+def test_mass_heal_pool_fills_targets_in_order_and_ends_conditions(ruleset):
+    allies = [
+        _wounded_ally(hp_current=4, hp_max=300, name="Ally 1"),
+        _wounded_ally(hp_current=10, hp_max=300, name="Ally 2"),
+        _wounded_ally(hp_current=186, hp_max=300, name="Ally 3"),
+        _wounded_ally(hp_current=300, hp_max=300, name="Ally 4"),
+    ]
+    allies[2].add_condition(ActiveCondition(type=ConditionType.FRIGHTENED))
+    allies[3].add_condition(ActiveCondition(type=ConditionType.POISONED))
+    seed = _party_seed_first(5)
+    engine, combat, collector, game, cleric, dice = _restoration_setup(
+        ruleset, seed, ("mass_heal",), 17, allies
+    )
+    order = (allies[0].id, allies[1].id, allies[2].id, allies[3].id)
+    rolls_before = dice.rolls
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="mass_heal",
+            slot_level=9,
+            target_ids=order,
+        ),
+        collector,
+    )
+
+    assert result.valid
+    # Pool 700 fills in proposal order: 296 + 290 + 114; the fourth gets 0.
+    healing = _payloads(collector, "healing_applied")
+    assert [payload["character_id"] for payload in healing] == [
+        str(target) for target in order[:3]
+    ]
+    assert [payload["amount"] for payload in healing] == [296, 290, 114]
+    assert [ally.hit_points.current for ally in allies] == [300, 300, 300, 300]
+    assert dice.rolls == rolls_before
+    # Conditions end on every named target, including the zero-grant one.
+    removed = _payloads(collector, "condition_removed")
+    assert {(payload["character_id"], payload["condition_type"]) for payload in removed} == {
+        (str(allies[2].id), "frightened"),
+        (str(allies[3].id), "poisoned"),
+    }
+    assert not allies[2].has_condition(ConditionType.FRIGHTENED)
+    assert not allies[3].has_condition(ConditionType.POISONED)
+    assert _payloads(collector, "spell_cast")[0]["target_ids"] == [
+        str(target) for target in order
+    ]
+
+
+def test_mass_heal_rejects_duplicate_targets(ruleset):
+    allies = [
+        _wounded_ally(hp_current=4, hp_max=300, name="Ally 1"),
+        _wounded_ally(hp_current=10, hp_max=300, name="Ally 2"),
+    ]
+    seed = _party_seed_first(3)
+    engine, combat, collector, game, cleric, _ = _restoration_setup(
+        ruleset, seed, ("mass_heal",), 17, allies
+    )
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="mass_heal",
+            slot_level=9,
+            target_ids=(allies[0].id, allies[1].id, allies[0].id),
+        ),
+        collector,
+    )
+
+    assert not result.valid
+    assert result.error_code == "invalid_action"
+    assert "duplicate target" in result.reason
+    assert cleric.spell_slots_used == (0, 0, 0, 0, 0, 0, 0, 0, 0)
+    assert combat.economy.action_taken is False
+    assert _payloads(collector, "healing_applied") == []
+    assert _payloads(collector, "spell_cast") == []
+    assert _types(collector)[-1] == "action_rejected"
+
+
+def test_power_word_heal_fills_to_max_and_ends_listed_conditions(ruleset):
+    ally = _wounded_ally(hp_current=3, hp_max=50)
+    listed = (
+        ConditionType.CHARMED,
+        ConditionType.FRIGHTENED,
+        ConditionType.PARALYZED,
+        ConditionType.STUNNED,
+    )
+    for condition in (*listed, ConditionType.POISONED):
+        ally.add_condition(ActiveCondition(type=condition))
+    seed = _party_seed_first(2)
+    engine, combat, collector, game, cleric, dice = _restoration_setup(
+        ruleset, seed, ("power_word_heal",), 17, [ally]
+    )
+    rolls_before = dice.rolls
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="power_word_heal",
+            slot_level=9,
+            target_id=ally.id,
+        ),
+        collector,
+    )
+
+    assert result.valid
+    assert ally.hit_points.current == 50
+    healing = _payloads(collector, "healing_applied")
+    assert len(healing) == 1 and healing[0]["amount"] == 47
+    assert dice.rolls == rolls_before
+    assert not any(ally.has_condition(condition) for condition in listed)
+    assert ally.has_condition(ConditionType.POISONED)  # not listed
+    assert {payload["condition_type"] for payload in _payloads(collector, "condition_removed")} == {
+        condition.value for condition in listed
+    }
+
+
+def test_regenerate_rolls_4d8_plus_15_without_caster_modifier(ruleset):
+    ally = _wounded_ally(hp_current=4, hp_max=100)
+    seed = _seed_restoration(18, 4, 8, party=2)
+    engine, combat, collector, game, cleric, _ = _restoration_setup(
+        ruleset, seed, ("regenerate",), 13, [ally]
+    )
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="regenerate",
+            slot_level=7,
+            target_id=ally.id,
+        ),
+        collector,
+    )
+
+    assert result.valid
+    healing = _payloads(collector, "healing_applied")
+    assert healing[0]["amount"] == 18 + 15  # 4d8 (18) + 15, no WIS +3
+    assert ally.hit_points.current == 4 + 33

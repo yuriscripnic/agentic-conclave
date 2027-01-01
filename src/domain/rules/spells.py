@@ -118,6 +118,19 @@ class SpellData:
     # ActiveEffect stores the save ability/DC and the engine rolls a fresh
     # save at each of the target's turn ends, ending the effect on success.
     repeat_save: bool = False
+    # Extended heal verb (restoration-life-effects design §3): flat healing,
+    # dice bonuses, to-max healing and the mass-heal pool.
+    flat_heal: int = 0                 # flat HP restored; 0 = roll dice
+    flat_heal_per_slot: int = 0        # +flat per slot level above base
+    heal_dice_bonus: int = 0           # +N added to rolled healing dice
+    heal_uses_caster_modifier: bool = True  # False = dice + bonus only
+    heal_to_max: bool = False          # restore current to maximum
+    heal_pool: int = 0                 # shared pool split across targets
+    # Variable target count: 0 = fixed targets_count; -1 = unbounded (>= 1);
+    # > 0 = at most N (>= 1).
+    max_targets: int = 0
+    # Conditions ended by the effect, in deterministic priority order.
+    ends_conditions: tuple[str, ...] = ()
 
     @property
     def is_deferred(self) -> bool:
@@ -176,6 +189,35 @@ class SpellData:
         if len(set(self.choices)) != len(self.choices):
             raise ValidationError(
                 f"spell {self.spell_id!r} choices must not repeat"
+            )
+        for field_name in (
+            "flat_heal",
+            "flat_heal_per_slot",
+            "heal_dice_bonus",
+            "heal_pool",
+        ):
+            value = getattr(self, field_name)
+            if value < 0:
+                raise ValidationError(
+                    f"spell {self.spell_id!r} {field_name} must be "
+                    f"non-negative, got {value}"
+                )
+        if self.max_targets < -1:
+            raise ValidationError(
+                f"spell {self.spell_id!r} max_targets must be -1 or >= 1, "
+                f"got {self.max_targets}"
+            )
+        if any(
+            not isinstance(condition, str) or not condition.strip()
+            for condition in self.ends_conditions
+        ):
+            raise ValidationError(
+                f"spell {self.spell_id!r} ends_conditions must be non-empty "
+                f"strings"
+            )
+        if len(set(self.ends_conditions)) != len(self.ends_conditions):
+            raise ValidationError(
+                f"spell {self.spell_id!r} ends_conditions must not repeat"
             )
         if self.status not in {"active", "deferred"}:
             raise ValidationError(

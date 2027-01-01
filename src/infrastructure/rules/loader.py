@@ -607,6 +607,18 @@ def _spell(row: dict[str, Any], where: str, spell_id: str) -> SpellData:
     effect = _effect(row, where)
     concentration = _bool(row, "concentration", where)
     duration_rounds = _non_negative(row, "duration_rounds", where, default=0)
+    scaling = _scaling(row, where, level)
+    targets_count = _targets_count(row, where, effect, aoe)
+    max_targets = _max_targets(row, where, effect, targets_count)
+    (
+        flat_heal,
+        flat_heal_per_slot,
+        heal_dice_bonus,
+        heal_uses_caster_modifier,
+        heal_to_max,
+        heal_pool,
+    ) = _heal_fields(row, where, effect, die_count, scaling, max_targets)
+    ends_conditions = _ends_conditions(row, where, effect)
     buff_kind = _buff_kind(row, where, spell_id, effect)
     buff_value = _buff_value(row, where, effect, buff_kind)
     choices = _choices(row, where, effect, buff_kind)
@@ -633,12 +645,20 @@ def _spell(row: dict[str, Any], where: str, spell_id: str) -> SpellData:
         damage_bonus=_damage_bonus(row, where, spell_id),
         cover_bypass=_cover_bypass(row, where),
         damage_type=_damage_type(row, where, spell_id),
-        scaling=_scaling(row, where, level),
+        scaling=scaling,
         save_ability=_save_ability(row, where, spell_id),
         save_success=_save_success(row, where, spell_id),
         condition=_condition(row, where, spell_id),
         duration_rounds=duration_rounds,
-        targets_count=_targets_count(row, where, effect, aoe),
+        targets_count=targets_count,
+        flat_heal=flat_heal,
+        flat_heal_per_slot=flat_heal_per_slot,
+        heal_dice_bonus=heal_dice_bonus,
+        heal_uses_caster_modifier=heal_uses_caster_modifier,
+        heal_to_max=heal_to_max,
+        heal_pool=heal_pool,
+        max_targets=max_targets,
+        ends_conditions=ends_conditions,
         buff_kind=buff_kind,
         buff_value=buff_value,
         choices=choices,
@@ -872,6 +892,146 @@ def _targets_count(
     return value
 
 
+def _max_targets(
+    row: dict[str, Any], where: str, effect: str, targets_count: int
+) -> int:
+    """Variable-target count (restoration-life-effects design §3).
+
+    Valid only on heal and hp_bonus rows; -1 means unbounded, >= 1 means at
+    most N. When set, the fixed ``targets_count`` must stay 1.
+    """
+    value = row.get("max_targets", 0)
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise RulesetError(f"{where} max_targets must be an int")
+    if value < -1:
+        raise RulesetError(
+            f"{where} max_targets must be -1 or >= 1, got {value}"
+        )
+    if value == 0:
+        return 0
+    if effect not in {"heal", "hp_bonus"}:
+        raise RulesetError(
+            f"{where} max_targets is only valid on heal and hp_bonus rows, "
+            f"got effect {effect!r}"
+        )
+    if targets_count != 1:
+        raise RulesetError(
+            f"{where} max_targets requires targets_count == 1, got {targets_count}"
+        )
+    return value
+
+
+def _heal_fields(
+    row: dict[str, Any],
+    where: str,
+    effect: str,
+    die_count: int,
+    scaling: str,
+    max_targets: int,
+) -> tuple[int, int, int, bool, bool, int]:
+    """Extended heal fields (restoration-life-effects design §3).
+
+    A heal row declares exactly one healing source: dice, ``flat_heal > 0``,
+    ``heal_pool > 0`` or ``heal_to_max = true``. Every field is rejected on
+    effects that do not own it.
+    """
+    flat_heal = _non_negative(row, "flat_heal", where, default=0)
+    flat_heal_per_slot = _non_negative(row, "flat_heal_per_slot", where, default=0)
+    heal_dice_bonus = _non_negative(row, "heal_dice_bonus", where, default=0)
+    heal_pool = _non_negative(row, "heal_pool", where, default=0)
+    heal_to_max = _bool(row, "heal_to_max", where)
+    if "heal_uses_caster_modifier" in row:
+        heal_uses_caster_modifier = row["heal_uses_caster_modifier"]
+        if not isinstance(heal_uses_caster_modifier, bool):
+            raise RulesetError(
+                f"{where} heal_uses_caster_modifier must be a boolean"
+            )
+    else:
+        heal_uses_caster_modifier = True
+    if effect != "heal":
+        for key, value in (
+            ("flat_heal", flat_heal),
+            ("flat_heal_per_slot", flat_heal_per_slot),
+            ("heal_dice_bonus", heal_dice_bonus),
+            ("heal_pool", heal_pool),
+            ("heal_to_max", heal_to_max),
+        ):
+            if value:
+                raise RulesetError(
+                    f"{where} {key} is only valid on heal rows, "
+                    f"got effect {effect!r}"
+                )
+        if "heal_uses_caster_modifier" in row:
+            raise RulesetError(
+                f"{where} heal_uses_caster_modifier is only valid on heal "
+                f"rows, got effect {effect!r}"
+            )
+        return 0, 0, 0, True, False, 0
+    dice = die_count >= 1
+    sources = sum((dice, flat_heal > 0, heal_pool > 0, heal_to_max))
+    if sources != 1:
+        raise RulesetError(
+            f"{where} heal row must declare exactly one healing source "
+            f"(dice, flat_heal, heal_pool or heal_to_max), got {sources}"
+        )
+    if flat_heal_per_slot and not flat_heal:
+        raise RulesetError(
+            f"{where} flat_heal_per_slot requires flat_heal > 0"
+        )
+    if heal_dice_bonus and not dice:
+        raise RulesetError(f"{where} heal_dice_bonus requires healing dice")
+    if heal_pool and max_targets == 0:
+        raise RulesetError(f"{where} heal_pool requires max_targets != 0")
+    if not dice:
+        if scaling != "none":
+            raise RulesetError(
+                f"{where} non-dice heal rows require scaling = 'none', "
+                f"got {scaling!r}"
+            )
+        if "heal_uses_caster_modifier" in row:
+            raise RulesetError(
+                f"{where} heal_uses_caster_modifier is only valid on dice "
+                f"heal rows"
+            )
+    return (
+        flat_heal,
+        flat_heal_per_slot,
+        heal_dice_bonus,
+        heal_uses_caster_modifier,
+        heal_to_max,
+        heal_pool,
+    )
+
+
+def _ends_conditions(
+    row: dict[str, Any], where: str, effect: str
+) -> tuple[str, ...]:
+    """Closed condition-ending list (restoration-life-effects design §3)."""
+    raw = row.get("ends_conditions", [])
+    if not isinstance(raw, list) or not all(
+        isinstance(item, str) and item.strip() for item in raw
+    ):
+        raise RulesetError(
+            f"{where} ends_conditions must be an array of non-empty strings"
+        )
+    if len(set(raw)) != len(raw):
+        raise RulesetError(f"{where} ends_conditions entries must be unique")
+    for item in raw:
+        try:
+            ConditionType(item)
+        except ValueError as error:
+            raise RulesetError(
+                f"{where} ends_conditions must be known condition types, "
+                f"got {item!r}"
+            ) from error
+    if raw and effect not in {"heal", "restore_condition", "revive"}:
+        raise RulesetError(
+            f"{where} ends_conditions is only valid on heal, restore_condition "
+            f"and revive rows, got effect {effect!r}"
+        )
+    return tuple(raw)
+
+
 def _row_effect(row: dict[str, Any]) -> str:
     effect = row.get("effect", "")
     if not isinstance(effect, str):
@@ -944,6 +1104,22 @@ def _damage_dice(row: dict[str, Any], where: str, spell_id: str) -> tuple[int, i
             raise RulesetError(
                 f"{where} damage_die_size must be one of {DIE_SIZES}, got d{size}"
             )
+    elif _row_effect(row) == "heal":
+        # Restoration-life-effects design §3: a heal row declares either
+        # healing dice or a non-dice source (flat/pool/to-max); the source
+        # check itself runs in _heal_fields.
+        if count == 0 and size == 0:
+            pass
+        elif count >= 1 and size in DIE_SIZES:
+            pass
+        elif count >= 1:
+            raise RulesetError(
+                f"{where} damage_die_size must be one of {DIE_SIZES}, got d{size}"
+            )
+        else:
+            raise RulesetError(
+                f"{where} damage dice must be 0 for a non-dice heal row"
+            )
     elif _row_effect(row) in _DICE_EFFECTS and not _condition_only_aoe(row):
         if count < 1:
             raise RulesetError(f"{where} damage_die_count must be >= 1, got {count}")
@@ -984,6 +1160,18 @@ def _damage_type(row: dict[str, Any], where: str, spell_id: str) -> str:
             raise RulesetError(
                 f"{where} damage_type must be one of {sorted(DAMAGE_TYPES)}, "
                 f"got {value!r}"
+            )
+        return value
+    if _row_effect(row) == "heal":
+        count = _non_negative(row, "damage_die_count", where, default=0)
+        if count >= 1:
+            if not value:
+                raise RulesetError(
+                    f"{where} damage_type must be a non-empty string"
+                )
+        elif value:
+            raise RulesetError(
+                f"{where} damage_type must be empty for a non-dice heal row"
             )
         return value
     if _condition_only_aoe(row):

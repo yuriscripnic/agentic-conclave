@@ -55,6 +55,7 @@ from domain.events.events import (
     AttackRequested,
     AttackResolved,
     ConcentrationStarted,
+    ConditionRemoved,
     Moved,
     SlotSpent,
     SpellCast,
@@ -332,6 +333,8 @@ class SpellCastResolver:
             return self._weapon_attack_geometry_check(game, combat, proposal)
         if spell.aoe:
             return self._aoe_geometry_check(game, combat, spell, proposal)
+        if spell.max_targets != 0:
+            return self._variable_target_geometry_check(game, combat, spell, proposal)
         if spell.targets_count > 1:
             return self._multi_target_geometry_check(game, combat, spell, proposal)
         return self._single_target_geometry_check(game, combat, spell, proposal)
@@ -394,6 +397,41 @@ class SpellCastResolver:
                 "invalid_action",
             )
         for target_id in proposal.target_ids:
+            per_target = replace(proposal, target_id=target_id)
+            rejection = self._single_target_geometry_check(
+                game, combat, spell, per_target
+            )
+            if rejection is not None:
+                return rejection
+        return None
+
+    def _variable_target_geometry_check(
+        self,
+        game: Game,
+        combat: Combat,
+        spell: SpellData,
+        proposal: SpellCastProposal,
+    ) -> ValidationResult | None:
+        """Variable target count (restoration-life-effects design §4).
+
+        ``max_targets == -1`` is unbounded (at least one target); a positive
+        ``max_targets`` caps the count. Duplicate ids are rejected with
+        ``invalid_action`` and every named target is validated through the
+        single-target check before the slot is spent.
+        """
+        target_ids = proposal.target_ids
+        if not target_ids:
+            return ValidationResult.reject(
+                "the spell needs at least one target", "invalid_action"
+            )
+        if spell.max_targets > 0 and len(target_ids) > spell.max_targets:
+            return ValidationResult.reject(
+                f"the spell takes at most {spell.max_targets} targets",
+                "invalid_action",
+            )
+        if len(set(target_ids)) != len(target_ids):
+            return ValidationResult.reject("duplicate target", "invalid_action")
+        for target_id in target_ids:
             per_target = replace(proposal, target_id=target_id)
             rejection = self._single_target_geometry_check(
                 game, combat, spell, per_target
@@ -586,7 +624,11 @@ class SpellCastResolver:
             # this cast's fresh ones (the same ordering concern the
             # concentration buffs handle).
             break_concentration(actor, collector, "new_spell", combat, game)
-        if spell.targets_count > 1:
+        if spell.effect == "heal" and spell.heal_pool > 0:
+            # mass_heal: one shared pool allocated across the named targets
+            # in proposal order (restoration-life-effects design §4).
+            self._heal_pool(game, combat, collector, targets, spell)
+        elif spell.targets_count > 1 or spell.max_targets != 0:
             # Multi-target cast: the effect resolves per named target in
             # proposal order (validation guaranteed the count and targets).
             for target_id in targets:
@@ -902,22 +944,80 @@ class SpellCastResolver:
     def _heal(
         self, game, combat, collector, actor, target, spell: SpellData, proposal
     ) -> None:
-        """Restore hit points: the spell's dice plus the spellcasting mod (9c).
+        """Restore hit points (extended heal verb, design §4).
 
-        The amount is the rolled dice (upcasting adds one die per slot
-        level above the spell's base, the shared ``spell_damage_dice``
-        rule) plus the caster's spellcasting-ability modifier, clamped by
-        the R5 healing rules — ``heal_and_wake`` caps the gain at the
-        target's maximum and stands a 0-hp target up.
+        One resolution per target: ``heal_to_max`` fills current to
+        maximum (no event when already full); ``flat_heal`` restores a flat
+        amount plus per-slot scaling; otherwise the spell's dice plus
+        ``heal_dice_bonus`` and (unless disabled) the caster's
+        spellcasting-ability modifier, clamped by ``heal_and_wake``.
+        Healing precedes condition removal.
         """
-        count, size = self._damage_dice(spell, proposal.slot_level, actor)
-        modifier = actor.ability_scores.modifier(self._caster_ability(actor))
-        if modifiers_for(combat, target.id).healing_maximized:
-            # beacon_of_hope: dice-only healing takes count * size, no roll.
-            amount = max(1, count * size + modifier)
+        if spell.heal_to_max:
+            amount = target.hit_points.maximum - target.hit_points.current
+            if amount > 0:
+                heal_and_wake(target, combat, collector, amount)
+        elif spell.flat_heal > 0:
+            amount = spell.flat_heal + spell.flat_heal_per_slot * (
+                proposal.slot_level - spell.level
+            )
+            heal_and_wake(target, combat, collector, amount)
         else:
-            amount = max(1, self._dice.roll(count, size).total + modifier)
-        heal_and_wake(target, combat, collector, amount)
+            count, size = self._damage_dice(spell, proposal.slot_level, actor)
+            bonus = spell.heal_dice_bonus
+            if spell.heal_uses_caster_modifier:
+                bonus += actor.ability_scores.modifier(self._caster_ability(actor))
+            if modifiers_for(combat, target.id).healing_maximized:
+                # beacon_of_hope: dice-only healing takes count * size, no roll.
+                amount = max(1, count * size + bonus)
+            else:
+                amount = max(1, self._dice.roll(count, size).total + bonus)
+            heal_and_wake(target, combat, collector, amount)
+        self._end_conditions(collector, target, spell.ends_conditions)
+
+    def _heal_pool(
+        self,
+        game: Game,
+        combat: Combat,
+        collector: EventCollector,
+        targets,
+        spell: SpellData,
+    ) -> None:
+        """Shared healing pool (mass_heal, design §4).
+
+        Each named target in proposal order draws up to its missing Hit
+        Points from the pool; a zero grant still ends its conditions. The
+        caster-chosen division is not modeled (documented deviation).
+        """
+        pool = spell.heal_pool
+        for target_id in targets:
+            target = game.characters[target_id]
+            grant = min(target.hit_points.maximum - target.hit_points.current, pool)
+            pool -= grant
+            if grant > 0:
+                heal_and_wake(target, combat, collector, grant)
+            self._end_conditions(collector, target, spell.ends_conditions)
+
+    def _end_conditions(
+        self, collector: EventCollector, target, ends_conditions
+    ) -> None:
+        """End each listed condition the target has, recording removal."""
+        for condition_name in ends_conditions:
+            try:
+                condition_type = ConditionType(condition_name)
+            except ValueError as error:
+                raise ValidationError(
+                    f"unknown condition {condition_name!r} in ends_conditions"
+                ) from error
+            if target.has_condition(condition_type):
+                target.remove_condition(condition_type)
+                collector.record(
+                    ConditionRemoved(
+                        character_id=target.id,
+                        condition_type=condition_type.value,
+                        reason="removed",
+                    )
+                )
 
     def _utility(self, collector: EventCollector, actor, spell: SpellData) -> None:
         """Record the utility marker on the caster (R9 9c, spec §5-§6).
@@ -954,6 +1054,8 @@ class SpellCastResolver:
         single-target dispatch carries one today). A multi-target row
         (``targets_count > 1``) resolves ``target_ids`` in proposal order.
         """
+        if spell.max_targets != 0:
+            return tuple(proposal.target_ids)
         if spell.targets_count > 1:
             return tuple(proposal.target_ids)
         if spell.effect == "weapon_attack":

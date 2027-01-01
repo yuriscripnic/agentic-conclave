@@ -552,3 +552,53 @@ def test_spell_coverage_counts(ruleset):
     active, deferred = spell_coverage(ruleset)
     assert active >= 40 and deferred >= 10
     assert active + deferred == len(SRD_WIZARD_CLERIC_IDS)
+
+
+def test_restoration_heal_rows_are_active_and_carry_fields(ruleset):
+    heal = ruleset.spell("heal")
+    assert not heal.is_deferred
+    assert heal.effect == "heal" and heal.level == 6
+    assert heal.casting_time == "action" and heal.range_ft == 60
+    assert heal.flat_heal == 70 and heal.flat_heal_per_slot == 10
+    assert heal.damage_die_count == 0 and heal.damage_type == ""
+    assert heal.scaling == "none"
+    assert heal.ends_conditions == (
+        "blinded",
+        "charmed",
+        "deafened",
+        "frightened",
+        "paralyzed",
+        "poisoned",
+    )
+    assert heal.classes == ("cleric",)
+
+    mass_heal = ruleset.spell("mass_heal")
+    assert not mass_heal.is_deferred
+    assert mass_heal.effect == "heal" and mass_heal.level == 9
+    assert mass_heal.heal_pool == 700 and mass_heal.max_targets == -1
+    assert mass_heal.scaling == "none" and mass_heal.damage_die_count == 0
+    assert mass_heal.ends_conditions == heal.ends_conditions
+    assert mass_heal.classes == ("cleric",)
+
+    power_word = ruleset.spell("power_word_heal")
+    assert not power_word.is_deferred
+    assert power_word.effect == "heal" and power_word.level == 9
+    assert power_word.heal_to_max is True
+    assert power_word.ends_conditions == (
+        "charmed",
+        "frightened",
+        "paralyzed",
+        "stunned",
+    )
+    assert power_word.classes == ("cleric",)
+
+    regenerate = ruleset.spell("regenerate")
+    assert not regenerate.is_deferred
+    assert regenerate.effect == "heal" and regenerate.level == 7
+    assert regenerate.damage_die_count == 4 and regenerate.damage_die_size == 8
+    assert regenerate.damage_type == "healing"
+    assert regenerate.heal_dice_bonus == 15
+    assert regenerate.heal_uses_caster_modifier is False
+    assert regenerate.duration_rounds == 4800
+    assert regenerate.scaling == "none"
+    assert regenerate.classes == ("cleric",)

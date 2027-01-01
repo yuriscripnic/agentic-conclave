@@ -1278,3 +1278,199 @@ def test_dragons_breath_buff_requires_scaling_dice_value(tmp_path: Path) -> None
                 bad_dir, {"spells.toml": fields(buff_value=0)}
             )
         )
+
+
+# --- restoration-life-effects Task 2: extended heal verb -----------------------
+
+
+def _heal_fields(**overrides: object) -> dict[str, object]:
+    fields: dict[str, object] = {
+        "spell_id": '"test_heal"',
+        "name": '"Test Heal"',
+        "level": 1,
+        "classes": '["fighter"]',
+        "casting_time": '"action"',
+        "range_ft": 5,
+        "aoe": '""',
+        "concentration": "false",
+        "ritual": "false",
+        "effect": '"heal"',
+        "damage_die_count": 0,
+        "damage_die_size": 0,
+        "damage_type": '""',
+        "scaling": '"none"',
+        "save_ability": '""',
+        "save_success": '""',
+        "condition": '""',
+        "duration_rounds": 0,
+        "flat_heal": 70,
+        "status": '"active"',
+    }
+    fields.update(overrides)
+    return fields
+
+
+def _utility_fields(**overrides: object) -> dict[str, object]:
+    fields: dict[str, object] = {
+        "spell_id": '"test_util"',
+        "name": '"Test Util"',
+        "level": 1,
+        "classes": '["fighter"]',
+        "casting_time": '"action"',
+        "range_ft": 0,
+        "aoe": '""',
+        "concentration": "false",
+        "ritual": "false",
+        "effect": '"utility"',
+        "damage_die_count": 0,
+        "damage_die_size": 0,
+        "damage_type": '""',
+        "scaling": '"none"',
+        "save_ability": '""',
+        "save_success": '""',
+        "condition": '""',
+        "duration_rounds": 0,
+        "status": '"active"',
+    }
+    fields.update(overrides)
+    return fields
+
+
+def test_heal_requires_exactly_one_healing_source(tmp_path: Path) -> None:
+    valid_dir = tmp_path / "flat"
+    valid_dir.mkdir()
+    ruleset = load_ruleset(
+        _minimal_ruleset(valid_dir, {"spells.toml": _spell_row(_heal_fields())})
+    )
+    spell = ruleset.spell("test_heal")
+    assert spell.effect == "heal"
+    assert spell.flat_heal == 70
+    assert spell.scaling == "none"
+
+    variants = {
+        "pool": _heal_fields(
+            flat_heal=None, heal_pool=700, max_targets=-1
+        ),
+        "to-max": _heal_fields(flat_heal=None, heal_to_max="true"),
+        "dice": _heal_fields(
+            flat_heal=None,
+            damage_die_count=1,
+            damage_die_size=8,
+            damage_type='"healing"',
+            scaling='"slot_level"',
+        ),
+    }
+    for name, fields in variants.items():
+        directory = tmp_path / name
+        directory.mkdir()
+        loaded = load_ruleset(
+            _minimal_ruleset(directory, {"spells.toml": _spell_row(fields)})
+        )
+        assert loaded.spell("test_heal").effect == "heal"
+
+    invalid = (
+        ({"flat_heal": None}, "healing source"),
+        (
+            {
+                "damage_die_count": 1,
+                "damage_die_size": 8,
+                "damage_type": '"healing"',
+                "scaling": '"slot_level"',
+            },
+            "healing source",
+        ),
+        ({"heal_pool": 10, "max_targets": -1}, "healing source"),
+        ({"heal_to_max": "true"}, "healing source"),
+        (
+            {"flat_heal": None, "heal_to_max": "true", "flat_heal_per_slot": 5},
+            "flat_heal_per_slot",
+        ),
+        ({"heal_dice_bonus": 5}, "heal_dice_bonus"),
+        ({"flat_heal": None, "heal_pool": 700}, "heal_pool"),
+        ({"scaling": '"slot_level"'}, "scaling"),
+        ({"damage_type": '"healing"'}, "damage_type"),
+        ({"damage_die_size": 8}, "damage dice"),
+        ({"heal_uses_caster_modifier": "false"}, "heal_uses_caster_modifier"),
+        ({"ends_conditions": '["banana"]'}, "ends_conditions"),
+        ({"ends_conditions": '["blinded", "blinded"]'}, "ends_conditions"),
+    )
+    for index, (overrides, match) in enumerate(invalid):
+        directory = tmp_path / f"bad-heal-{index}"
+        directory.mkdir()
+        with pytest.raises(RulesetError, match=match):
+            load_ruleset(
+                _minimal_ruleset(
+                    directory,
+                    {"spells.toml": _spell_row(_heal_fields(**overrides))},
+                )
+            )
+
+
+def test_restoration_fields_rejected_on_other_effects(tmp_path: Path) -> None:
+    extras = (
+        ({"flat_heal": 5}, "flat_heal"),
+        ({"flat_heal_per_slot": 5}, "flat_heal_per_slot"),
+        ({"heal_dice_bonus": 5}, "heal_dice_bonus"),
+        ({"heal_uses_caster_modifier": "false"}, "heal_uses_caster_modifier"),
+        ({"heal_to_max": "true"}, "heal_to_max"),
+        ({"heal_pool": 5}, "heal_pool"),
+        ({"max_targets": 2}, "max_targets"),
+        ({"ends_conditions": '["blinded"]'}, "ends_conditions"),
+    )
+    for index, (extra, match) in enumerate(extras):
+        directory = tmp_path / f"restoration-on-utility-{index}"
+        directory.mkdir()
+        with pytest.raises(RulesetError, match=match):
+            load_ruleset(
+                _minimal_ruleset(
+                    directory,
+                    {
+                        "spells.toml": _spell_row(
+                            _utility_fields(**extra)
+                        )
+                    },
+                )
+            )
+
+
+def test_max_targets_validation(tmp_path: Path) -> None:
+    valid_dir = tmp_path / "valid-heal"
+    valid_dir.mkdir()
+    loaded = load_ruleset(
+        _minimal_ruleset(
+            valid_dir,
+            {"spells.toml": _spell_row(_heal_fields(max_targets=3))},
+        )
+    )
+    assert loaded.spell("test_heal").max_targets == 3
+
+    pool_dir = tmp_path / "valid-pool"
+    pool_dir.mkdir()
+    pooled = load_ruleset(
+        _minimal_ruleset(
+            pool_dir,
+            {
+                "spells.toml": _spell_row(
+                    _heal_fields(
+                        flat_heal=None, heal_pool=700, max_targets=-1
+                    )
+                )
+            },
+        )
+    )
+    assert pooled.spell("test_heal").max_targets == -1
+
+    invalid = (
+        (_heal_fields(max_targets=-2), "max_targets"),
+        (_heal_fields(max_targets=2, targets_count=2), "max_targets"),
+        (_heal_fields(max_targets='"two"'), "max_targets"),
+        (_heal_fields(max_targets="true"), "max_targets"),
+        (_utility_fields(max_targets=2), "max_targets"),
+    )
+    for index, (fields, match) in enumerate(invalid):
+        directory = tmp_path / f"bad-max-targets-{index}"
+        directory.mkdir()
+        with pytest.raises(RulesetError, match=match):
+            load_ruleset(
+                _minimal_ruleset(directory, {"spells.toml": _spell_row(fields)})
+            )
