@@ -136,6 +136,87 @@ def consume_mirror_image_hit(
     return effect
 
 
+def _within_five_feet(
+    combat: Combat,
+    actor_id,
+    target_id,
+    *,
+    diagonal_rule: str = "5_10_5",
+    target_square: Square | None = None,
+) -> bool:
+    """True when the two combatants are within 5 ft (no board: melee range)."""
+    if combat.board is None:
+        return True
+    actor_square = combat.positions.get(actor_id)
+    other_square = (
+        target_square
+        if target_square is not None
+        else combat.positions.get(target_id)
+    )
+    if actor_square is None or other_square is None:
+        return False
+    return (
+        distance_ft(
+            actor_square, other_square, diagonal_rule=diagonal_rule
+        )
+        <= 5
+    )
+
+
+def retaliate_fire_shield(
+    dice: DiceRoller,
+    game: Game,
+    combat: Combat,
+    collector: EventCollector,
+    actor: Character,
+    target: Character,
+    weapon: Weapon,
+    *,
+    diagonal_rule: str = "5_10_5",
+    target_square: Square | None = None,
+) -> None:
+    """Melee hit within 5 ft on a fire_shield bearer burns the attacker.
+
+    Shared by the weapon-attack resolver and the True Strike weapon-attack
+    spell path: only melee weapon attacks (range <= 5 ft) at 5 ft or less
+    trigger the shield (design §5); a non-board fight treats a melee-range
+    weapon as within reach. The retaliation is 2d8 of the other type, seeded.
+    An opportunity attack measures against the mover's pre-move square via
+    ``target_square``.
+    """
+    if weapon.range_ft > 5:
+        return
+    if not _within_five_feet(
+        combat,
+        actor.id,
+        target.id,
+        diagonal_rule=diagonal_rule,
+        target_square=target_square,
+    ):
+        return
+    for effect in effects_of_kind(combat, target.id, "fire_shield"):
+        retaliation_type = FIRE_SHIELD_RETALIATION_TYPE.get(effect.choice)
+        if retaliation_type is None:
+            continue
+        amount = dice.roll(2, 8).total
+        collector.record(
+            SpellEffectApplied(
+                character_id=target.id,
+                spell_id=effect.spell_id,
+                kind="fire_shield_retaliated",
+            )
+        )
+        apply_damage_and_drop(
+            game,
+            combat,
+            collector,
+            actor,
+            amount,
+            dice=dice,
+            damage_type=retaliation_type,
+        )
+
+
 class AttackResolver:
     action_type = ActionType.ATTACK
 
@@ -579,77 +660,14 @@ class AttackResolver:
             dice=self._dice,
             damage_type=weapon.damage_type,
         )
-        self._fire_shield_retaliation(
-            game, combat, collector, actor, target, weapon, target_square
+        retaliate_fire_shield(
+            self._dice,
+            game,
+            combat,
+            collector,
+            actor,
+            target,
+            weapon,
+            diagonal_rule=self._diagonal_rule,
+            target_square=target_square,
         )
-
-    def _within_five_feet(
-        self,
-        combat: Combat,
-        actor_id,
-        target_id,
-        target_square: Square | None = None,
-    ) -> bool:
-        """True when the two combatants are within 5 ft (no board: melee range)."""
-        if combat.board is None:
-            return True
-        actor_square = combat.positions.get(actor_id)
-        other_square = (
-            target_square
-            if target_square is not None
-            else combat.positions.get(target_id)
-        )
-        if actor_square is None or other_square is None:
-            return False
-        return (
-            distance_ft(
-                actor_square,
-                other_square,
-                diagonal_rule=self._diagonal_rule,
-            )
-            <= 5
-        )
-
-    def _fire_shield_retaliation(
-        self,
-        game: Game,
-        combat: Combat,
-        collector: EventCollector,
-        actor: Character,
-        target: Character,
-        weapon: Weapon,
-        target_square: Square | None = None,
-    ) -> None:
-        """Melee hit within 5 ft on a fire_shield bearer burns the attacker.
-
-        Only melee weapon attacks (range <= 5 ft) at 5 ft or less trigger the
-        shield (design §5); a non-board fight treats a melee-range weapon as
-        within reach. The retaliation is 2d8 of the other type, seeded.
-        """
-        if weapon.range_ft > 5:
-            return
-        if not self._within_five_feet(
-            combat, actor.id, target.id, target_square=target_square
-        ):
-            return
-        for effect in effects_of_kind(combat, target.id, "fire_shield"):
-            retaliation_type = FIRE_SHIELD_RETALIATION_TYPE.get(effect.choice)
-            if retaliation_type is None:
-                continue
-            amount = self._dice.roll(2, 8).total
-            collector.record(
-                SpellEffectApplied(
-                    character_id=target.id,
-                    spell_id=effect.spell_id,
-                    kind="fire_shield_retaliated",
-                )
-            )
-            apply_damage_and_drop(
-                game,
-                combat,
-                collector,
-                actor,
-                amount,
-                dice=self._dice,
-                damage_type=retaliation_type,
-            )

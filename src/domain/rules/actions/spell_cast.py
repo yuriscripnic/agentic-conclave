@@ -63,6 +63,7 @@ from domain.events.events import (
 )
 from domain.rules.actions.attack import (
     consume_mirror_image_hit,
+    retaliate_fire_shield,
     sanctuary_blocks_attack,
 )
 from domain.rules.actions.base import (
@@ -85,12 +86,10 @@ from domain.rules.defense import effective_ac
 from domain.rules.dice import DiceRoller, RollMode
 from domain.rules.effects import (
     AURA_KINDS,
-    FIRE_SHIELD_RETALIATION_TYPE,
     INVISIBILITY_KINDS,
     add_effect,
     attack_roll_mode,
     effect_modifiers_for,
-    effects_of_kind,
     modifiers_for,
     protected_from_creature_type,
     remove_effect_holding,
@@ -1170,51 +1169,16 @@ class SpellCastResolver:
             dice=self._dice,
             damage_type=spell.damage_type,
         )
-        self._retaliate_fire_shield(
-            game, combat, collector, actor, target, weapon
+        retaliate_fire_shield(
+            self._dice,
+            game,
+            combat,
+            collector,
+            actor,
+            target,
+            weapon,
+            diagonal_rule=self._diagonal_rule,
         )
-
-    def _retaliate_fire_shield(
-        self, game, combat, collector, actor, target, weapon
-    ) -> None:
-        """A melee weapon hit within 5 ft on a fire_shield bearer burns back."""
-        if weapon.range_ft > 5:
-            return
-        if combat.board is not None:
-            actor_square = combat.positions.get(actor.id)
-            target_square = combat.positions.get(target.id)
-            if actor_square is None or target_square is None:
-                return
-            if (
-                distance_ft(
-                    actor_square,
-                    target_square,
-                    diagonal_rule=self._diagonal_rule,
-                )
-                > 5
-            ):
-                return
-        for effect in effects_of_kind(combat, target.id, "fire_shield"):
-            retaliation_type = FIRE_SHIELD_RETALIATION_TYPE.get(effect.choice)
-            if retaliation_type is None:
-                continue
-            amount = self._dice.roll(2, 8).total
-            collector.record(
-                SpellEffectApplied(
-                    character_id=target.id,
-                    spell_id=effect.spell_id,
-                    kind="fire_shield_retaliated",
-                )
-            )
-            apply_damage_and_drop(
-                game,
-                combat,
-                collector,
-                actor,
-                amount,
-                dice=self._dice,
-                damage_type=retaliation_type,
-            )
 
     def _spell_attack_damage(
         self, game, combat, collector, actor, target, spell: SpellData, proposal
