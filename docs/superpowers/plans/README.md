@@ -172,7 +172,7 @@ levels 1-20, and the reaction economy finished. Programme design:
 | 33 | `2026-12-31-effect-modifier-layer.md` | Generalised active-effect modifier layer + defensive/offensive buffs and debuffs: 27 spells | Complete |
 | 34 | `2026-12-31-restoration-life-effects.md` | Heal/revive/remove-condition/temp-HP/max-HP vocabulary: 14 spells | Complete |
 | 35 | `2026-12-31-reaction-economy-completion.md` | Readied-action triggers, reaction-cast spells (`feather_fall`, `shield`, `counterspell`), weapon reach, factory/UI wiring | Complete |
-| 36 | `2026-12-31-mobility-and-teleport.md` | Movement modes and teleport primitives: 11 spells | Planned |
+| 36 | `2026-12-31-mobility-and-teleport.md` | Movement modes and teleport primitives: 11 spells | Complete |
 | 37 | `2026-12-31-vision-light-detection.md` | Vision/sense effects and light/obscurity: 17 spells | Planned |
 | 38 | `2026-12-31-mental-control.md` | Charm, domination, command and forced behavior: 12 spells | Planned |
 | 39 | `2026-12-31-conditions-power-words.md` | New debuff conditions and power words: 15 spells | Planned |
@@ -272,6 +272,21 @@ human reaction no timeout / no new AI capability). Controller full suite at the
 final tree: 1810 passed, 3 deselected, 1 warning. Parked minors in the plan
 ledger (True Strike reach geometry follow-up, action-window application wiring
 notes, and the rest); none block the roadmap.
+
+Row 36 completion note: all seven tasks shipped and reviewed clean (code
+commits 4a769f3, b6f9a1d, 2997098, 2654d10, d0372e3, 49b6922, 778c80a; tick
+commits through 0fae0f0). 11 spells active: movement modes + effective_speed_ft
+(fly, levitate, spider_climb), teleport primitive with destination threading
+and `Teleported` event (misty_step, dimension_door), blink ethereal
+`Combat.vanished` vanish/return (blink), `aoe_save_buff` (reverse_gravity),
+telekinesis STR save/push/source-scoped RESTRAINED strip (telekinesis), and
+target-less utility outcomes (floating_disk, knock, rope_trick). Coverage: 112
+active / 173 deferred (285 total), 10 new deviation lines registered,
+mobility conformance suite added; controller full suite at 0fae0f0: 1860
+passed, 3 deselected, 1 warning. Final whole-plan review CLEAN; parked minors
+in the plan ledger (vanished-guard scope follow-up, vanished squares in
+teleport occupancy/ally checks, blink seed-search cost, utility early-return
+breadth). None block the roadmap.
 
 ## Known documentation gaps (resolve before the corresponding plan)
 

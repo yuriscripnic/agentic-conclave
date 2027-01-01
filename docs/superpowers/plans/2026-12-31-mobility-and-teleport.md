@@ -1,6 +1,6 @@
 # Mobility and Teleport Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Activate the 11 deferred SRD 5.2 mobility and teleport spells (`fly`, `levitate`, `spider_climb`, `misty_step`, `dimension_door`, `blink`, `reverse_gravity`, `telekinesis`, `floating_disk`, `knock`, `rope_trick`) on the row-33 effect layer and a deterministic 2D mobility/teleport primitive.
 
@@ -130,7 +130,7 @@ tests/conformance/test_spell_conformance.py
 - [x] **Step 1: update the report** — regenerate the active/deferred counts and every deferred-reason bucket from the loaded registry (all 11 rows carried `"effect is not in implemented vocabulary"`, so that bucket shrinks by 11 from its pre-row value; adjust to whatever the regenerated report shows; the working estimate 80/205 is superseded by the arithmetic in spec §7 — 111 active / 174 deferred if rows 33-35 shipped as designed). Update `tests/docs/test_rules_coverage.py` `DEFERRED_BUCKETS` sum, `DEVIATIONS` substrings, and the conformance split assertion in lockstep. Add every spec §6 deviation bullet to `_DEVIATIONS`. Action list stays 19.
 - [x] **Step 2: conformance** — extend `tests/conformance/test_spell_conformance.py` with `test_mobility_spell_rows_match_srd` (all 11 rows: level, casting_time, range, aoe, concentration, duration, effect fields, `status="active"`, wizard class), `test_fly_grants_a_60_foot_fly_speed` (seeded), `test_misty_step_teleports_without_opportunity_attack`, `test_blink_vanishes_and_returns` (seeded d6), `test_reverse_gravity_grounds_failed_savers` (seeded), `test_telekinesis_push_and_restrain` (seeded), `test_utility_mobility_rows_record_utility`.
 - [x] **Step 3: regenerate** `docs/rules-coverage.md` via the report builder; freshness gate passes byte-for-byte.
-- [ ] **Step 4: full suite + commit** — `docs(rules): record mobility and teleport spells in the coverage report`.
+- [x] **Step 4: full suite + commit** — `docs(rules): record mobility and teleport spells in the coverage report`.
 
 ## Self-Review Checklist
 
