@@ -1107,6 +1107,7 @@ def test_mobility_effect_kinds_and_combine_fields() -> None:
         movement_modes=frozenset({"levitate"}), speed_zero=True
     )
     assert EFFECT_KINDS["blink"] == EffectModifiers()
+    assert EFFECT_KINDS["reverse_gravity"] == EffectModifiers(speed_zero=True)
     combined = combine_modifiers(
         (
             EffectModifiers(movement_modes=frozenset({"fly"})),

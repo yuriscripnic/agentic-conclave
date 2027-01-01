@@ -818,7 +818,7 @@ class SpellCastResolver:
         spell = self._ruleset.spell(proposal.spell_id)
         actor = game.characters[proposal.actor_id]
         squares: tuple[Square, ...] | None = None
-        if spell.effect == "aoe_save_damage":
+        if spell.effect in {"aoe_save_damage", "aoe_save_buff"}:
             squares = self._aoe_squares(game, combat, spell, proposal)
             targets = self._aoe_affected(game, combat, actor, squares)
         else:
@@ -905,12 +905,13 @@ class SpellCastResolver:
         if spell.concentration and spell.effect in {
             "staged_condition",
             "save_buff",
+            "aoe_save_buff",
         }:
-            # A staged tracker or save_buff effect is stored during effect
-            # dispatch; break any concentration held before that so the
-            # new_spell cleanup frees the OLD cast's target effects, never
-            # this cast's fresh ones (the same ordering concern the
-            # concentration buffs handle).
+            # A staged tracker, save_buff or aoe_save_buff effect is stored
+            # during effect dispatch; break any concentration held before
+            # that so the new_spell cleanup frees the OLD cast's target
+            # effects, never this cast's fresh ones (the same ordering
+            # concern the concentration buffs handle).
             break_concentration(actor, collector, "new_spell", combat, game)
         self._dispatch_cast(
             game, combat, collector, actor, spell, proposal, targets, squares
@@ -1052,9 +1053,9 @@ class SpellCastResolver:
             self._heal_pool(game, combat, collector, targets, spell)
             return
         target_tuple = tuple(targets)
-        if spell.effect == "aoe_save_damage":
-            # The aoe effect handler loops the affected creatures itself; it
-            # is dispatched once (R9's original dispatch path).
+        if spell.effect in {"aoe_save_damage", "aoe_save_buff"}:
+            # The aoe effect handlers loop the affected creatures themselves;
+            # they are dispatched once (R9's original dispatch path).
             target = game.characters[target_tuple[0]] if target_tuple else None
             self._dispatch_effect(
                 game, combat, collector, actor, target, spell, proposal, squares
@@ -1165,6 +1166,10 @@ class SpellCastResolver:
             self._utility(collector, actor, spell)
         elif spell.effect == "aoe_save_damage":
             self._aoe_save_damage(
+                game, combat, collector, actor, spell, proposal, squares or ()
+            )
+        elif spell.effect == "aoe_save_buff":
+            self._aoe_save_buff(
                 game, combat, collector, actor, spell, proposal, squares or ()
             )
         elif spell.effect == "weapon_attack":
@@ -2677,6 +2682,43 @@ class SpellCastResolver:
             target = game.characters[character_id]
             self._resolve_save_on(
                 game, combat, collector, actor, target, spell, proposal
+            )
+
+    def _aoe_save_buff(
+        self, game, combat, collector, actor, spell: SpellData, proposal, squares
+    ) -> None:
+        """One save per living creature in the template squares (mobility §2.5).
+
+        Each affected creature rolls the spell's save through the shared
+        ``_target_save`` path; on a failure the spell's ``buff_kind`` effect
+        is stored on that creature (concentration, duration as the row says)
+        and ``SpellEffectApplied(kind="buff")`` is recorded. A successful
+        save lands nothing.
+        """
+        for character_id in self._aoe_affected(game, combat, actor, squares):
+            target = game.characters[character_id]
+            check = self._target_save(
+                game, combat, collector, actor, target, spell
+            )
+            if check.success:
+                continue
+            add_effect(
+                combat,
+                ActiveEffect(
+                    spell_id=spell.spell_id,
+                    caster_id=actor.id,
+                    target_id=target.id,
+                    kind=spell.buff_kind,
+                    modifiers=effect_modifiers_for(spell.buff_kind),
+                    concentration=True,
+                ),
+            )
+            collector.record(
+                SpellEffectApplied(
+                    character_id=target.id,
+                    spell_id=spell.spell_id,
+                    kind="buff",
+                )
             )
 
     def _auto_damage(

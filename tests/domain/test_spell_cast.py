@@ -7235,3 +7235,169 @@ def test_vanished_ally_cannot_be_buffed_or_healed(ruleset):
     )
     assert _payloads(collector, "spell_cast") == []
     assert cleric.spell_slots_used == (0, 0, 0, 0, 0, 0, 0, 0, 0)
+
+
+# --- mobility and teleport Task 4: reverse gravity (aoe_save_buff) ---------------
+
+
+def _reverse_gravity_wizard(level: int = 13) -> Character:
+    wizard = Character(
+        id=CharacterId.generate(),
+        name="Wex",
+        character_type=CharacterType.PLAYER_CHARACTER,
+        character_class=CharacterClass.WIZARD,
+        level=level,
+        ability_scores=AbilityScores(
+            strength=8,
+            dexterity=13,
+            constitution=12,
+            intelligence=16,
+            wisdom=10,
+            charisma=10,
+        ),
+        armor_class=12,
+        speed_ft=30,
+        hit_points=HitPoints(current=10 * level, maximum=10 * level),
+    )
+    wizard.prepare_spells(
+        cantrips=("fire_bolt",),
+        prepared=("reverse_gravity",),
+    )
+    return wizard
+
+
+def test_reverse_gravity_grounds_failed_dex_savers_in_the_cylinder(ruleset):
+    wizard = _reverse_gravity_wizard(level=13)
+    ally = _buff_ally()
+    board = Board(width=6, height=6)
+    spawns = Spawns(
+        party=(Square(0, 0), Square(1, 1)),
+        enemies=(Square(3, 1),),
+    )
+    # Initiative rolls for wizard, ally and goblin, then the two DEX saves in
+    # _aoe_affected order (ally, goblin): ally rolls 20 (saves), goblin 1 (fails).
+    seed = _seed_after(3, [20, 1])
+    engine, combat, collector, game, goblin = _mobility_scene(
+        ruleset, seed, wizard, ally, board=board, spawns=spawns
+    )
+    proposal = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="reverse_gravity",
+        slot_level=7,
+        origin=Square(2, 1),
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid, result.reason
+    assert wizard.spell_slots_used[6] == 1
+    assert combat.economy.action_taken is True
+    assert wizard.concentrating_on == "reverse_gravity"
+    saves = _payloads(collector, "spell_save_resolved")
+    assert [save["character_id"] for save in saves] == [
+        str(ally.id),
+        str(goblin.id),
+    ]
+    assert [save["success"] for save in saves] == [True, False]
+    assert all(
+        save["spell_id"] == "reverse_gravity" and save["ability"] == "dex"
+        for save in saves
+    )
+
+    effect = active_effects(combat, goblin.id)[0]
+    assert effect.kind == "reverse_gravity"
+    assert effect.modifiers == EFFECT_KINDS["reverse_gravity"]
+    assert effect.modifiers.speed_zero is True
+    assert effect.concentration is True and effect.rounds_remaining is None
+    assert effect.caster_id == wizard.id and effect.spell_id == "reverse_gravity"
+    # The successful saver and the caster are unaffected; the caster is excluded.
+    assert active_effects(combat, ally.id) == []
+    assert active_effects(combat, wizard.id) == []
+    assert _payloads(collector, "spell_effect_applied") == [
+        {
+            "character_id": str(goblin.id),
+            "spell_id": "reverse_gravity",
+            "kind": "buff",
+        }
+    ]
+    assert effective_speed_ft(combat, goblin) == 0
+    assert movement_modes(combat, goblin.id) == frozenset()
+    assert effective_speed_ft(combat, ally) == ally.speed_ft
+    assert movement_modes(combat, ally.id) == frozenset({"walk"})
+
+    # The grounded goblin cannot move on its turn.
+    while combat.active_actor() != goblin.id:
+        engine.advance_turn(game, combat, collector)
+    assert combat.economy.movement_budget_ft == 0
+    blocked = engine.resolve(
+        game,
+        combat,
+        MoveProposal(actor_id=goblin.id, square=Square(4, 1)),
+        collector,
+    )
+    assert (blocked.valid, blocked.error_code) == (False, "action_unavailable")
+    assert "movement" in blocked.reason
+    assert combat.positions[goblin.id] == Square(3, 1)
+    assert combat.economy.movement_used_ft == 0
+
+    # The successful saver moves normally on its own turn.
+    while combat.active_actor() != ally.id:
+        engine.advance_turn(game, combat, collector)
+    assert combat.economy.movement_budget_ft == ally.speed_ft
+    moved = engine.resolve(
+        game,
+        combat,
+        MoveProposal(actor_id=ally.id, square=Square(1, 2)),
+        collector,
+    )
+    assert moved.valid, moved.reason
+    assert combat.positions[ally.id] == Square(1, 2)
+
+
+def test_reverse_gravity_concentration_break_restores_movement(ruleset):
+    wizard = _reverse_gravity_wizard(level=13)
+    ally = _buff_ally()
+    board = Board(width=6, height=6)
+    spawns = Spawns(
+        party=(Square(0, 0), Square(1, 1)),
+        enemies=(Square(3, 1),),
+    )
+    # Both affected creatures roll a natural 1 and fail the DEX save.
+    seed = _seed_after(3, [1, 1])
+    engine, combat, collector, game, goblin = _mobility_scene(
+        ruleset, seed, wizard, ally, board=board, spawns=spawns
+    )
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=wizard.id,
+            spell_id="reverse_gravity",
+            slot_level=7,
+            origin=Square(2, 1),
+        ),
+        collector,
+    )
+    assert result.valid, result.reason
+    assert [
+        save["success"] for save in _payloads(collector, "spell_save_resolved")
+    ] == [False, False]
+    for target in (ally, goblin):
+        assert [
+            effect.kind for effect in active_effects(combat, target.id)
+        ] == ["reverse_gravity"]
+        assert effective_speed_ft(combat, target) == 0
+
+    assert engine.apply_condition(
+        game,
+        combat,
+        collector,
+        wizard.id,
+        ActiveCondition(type=ConditionType.STUNNED),
+    ).valid
+    assert wizard.concentrating_on is None
+    assert _payloads(collector, "concentration_broken")[-1]["reason"] == (
+        "incapacitated"
+    )
+    for target in (ally, goblin):
+        assert active_effects(combat, target.id) == []
+        assert effective_speed_ft(combat, target) == target.speed_ft
+        assert movement_modes(combat, target.id) == frozenset({"walk"})

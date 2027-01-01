@@ -2641,3 +2641,147 @@ def test_blink_row_loads_as_self_buff(tmp_path: Path) -> None:
     assert shipped.damage_die_count == 0 and shipped.damage_die_size == 0
     assert shipped.scaling == "none"
     assert set(shipped.classes) == {"wizard"}
+
+
+# --- mobility Task 4: aoe_save_buff rows --------------------------------------
+
+
+def _aoe_save_buff_fields(**overrides: object) -> dict[str, object]:
+    fields: dict[str, object] = {
+        "spell_id": '"test_gravity"',
+        "name": '"Test Gravity"',
+        "level": 7,
+        "classes": '["fighter"]',
+        "casting_time": '"action"',
+        "range_ft": 100,
+        "aoe": '"cylinder(50)"',
+        "concentration": "true",
+        "ritual": "false",
+        "effect": '"aoe_save_buff"',
+        "damage_die_count": 0,
+        "damage_die_size": 0,
+        "damage_type": '""',
+        "scaling": '"none"',
+        "save_ability": '"dex"',
+        "save_success": '"none"',
+        "condition": '""',
+        "duration_rounds": 10,
+        "buff_kind": '"reverse_gravity"',
+        "status": '"active"',
+    }
+    fields.update(overrides)
+    return fields
+
+
+def test_aoe_save_buff_requires_cylinder_conc_and_save_fields(
+    tmp_path: Path,
+) -> None:
+    gravity = _load_spell(
+        tmp_path, "gravity", _aoe_save_buff_fields()
+    ).spell("test_gravity")
+    assert gravity.effect == "aoe_save_buff"
+    assert gravity.aoe == "cylinder(50)"
+    assert gravity.concentration is True and gravity.duration_rounds == 10
+    assert gravity.save_ability == "dex" and gravity.save_success == "none"
+    assert gravity.buff_kind == "reverse_gravity"
+    assert gravity.damage_die_count == 0 and gravity.damage_die_size == 0
+    assert gravity.damage_type == ""
+
+    half = _load_spell(
+        tmp_path,
+        "half",
+        _aoe_save_buff_fields(
+            spell_id='"test_half_gravity"',
+            save_success='"half"',
+        ),
+    ).spell("test_half_gravity")
+    assert half.save_success == "half"
+
+    cases = {
+        "empty-aoe": ({"aoe": '""'}, "aoe"),
+        "non-concentration": ({"concentration": "false"}, "concentration"),
+        "zero-duration": ({"duration_rounds": 0}, "duration_rounds"),
+        "missing-save": ({"save_ability": '""'}, "save_ability"),
+        "bad-save": ({"save_ability": '"luck"'}, "save_ability"),
+        "missing-success": ({"save_success": '""'}, "save_success"),
+        "bad-success": ({"save_success": '"quarter"'}, "save_success"),
+        "missing-kind": ({"buff_kind": None}, "buff_kind"),
+        "unknown-kind": ({"buff_kind": '"not_a_kind"'}, "buff_kind"),
+        "dice": (
+            {"damage_die_count": 1, "damage_die_size": 6},
+            "damage dice",
+        ),
+        "dice-size": ({"damage_die_size": 6}, "damage dice"),
+        "damage-type": ({"damage_type": '"fire"'}, "damage_type"),
+        "damage-bonus": ({"damage_bonus": 1}, "damage_bonus"),
+        "condition": ({"condition": '"prone"'}, "condition"),
+        "repeat-save": ({"repeat_save": "true"}, "repeat_save"),
+        "targets-count": ({"targets_count": 2}, "targets_count"),
+        "until-turn-start": ({"until_turn_start": "true"}, "until_turn_start"),
+    }
+    for name, (overrides, match) in cases.items():
+        with pytest.raises(RulesetError, match=match):
+            _load_spell(
+                tmp_path,
+                f"bad-{name}",
+                _aoe_save_buff_fields(**overrides),
+            )
+
+    shipped = load_ruleset(SHIPPED).spell("reverse_gravity")
+    assert shipped.status == "active" and not shipped.is_deferred
+    assert shipped.level == 7 and shipped.casting_time == "action"
+    assert shipped.range_ft == 100 and shipped.aoe == "cylinder(50)"
+    assert shipped.concentration is True and shipped.duration_rounds == 10
+    assert shipped.effect == "aoe_save_buff"
+    assert shipped.save_ability == "dex" and shipped.save_success == "none"
+    assert shipped.buff_kind == "reverse_gravity"
+    assert shipped.damage_die_count == 0 and shipped.damage_die_size == 0
+    assert shipped.damage_type == "" and shipped.scaling == "none"
+    assert set(shipped.classes) == {"wizard"}
+
+
+def test_aoe_save_buff_rejected_on_other_effects(tmp_path: Path) -> None:
+    rejected = {
+        "utility": _utility_fields(buff_kind='"reverse_gravity"'),
+        "utility-known-kind": _utility_fields(buff_kind='"fly"'),
+        "save-damage": _utility_fields(
+            effect='"aoe_save_damage"',
+            damage_die_count=1,
+            damage_die_size=6,
+            damage_type='"fire"',
+            save_ability='"dex"',
+            save_success='"none"',
+            buff_kind='"reverse_gravity"',
+        ),
+        "heal": _core_heal_row_with_kind(),
+    }
+    for name, fields in rejected.items():
+        with pytest.raises(RulesetError, match="buff_kind"):
+            _load_spell(tmp_path, f"reject-{name}", fields)
+
+
+def _core_heal_row_with_kind() -> dict[str, object]:
+    """A valid flat-heal row that illegally carries a buff_kind."""
+    return {
+        "spell_id": '"test_heal_kind"',
+        "name": '"Test Heal Kind"',
+        "level": 1,
+        "classes": '["fighter"]',
+        "casting_time": '"action"',
+        "range_ft": 5,
+        "aoe": '""',
+        "concentration": "false",
+        "ritual": "false",
+        "effect": '"heal"',
+        "damage_die_count": 0,
+        "damage_die_size": 0,
+        "damage_type": '""',
+        "scaling": '"none"',
+        "save_ability": '""',
+        "save_success": '""',
+        "condition": '""',
+        "duration_rounds": 0,
+        "flat_heal": 5,
+        "buff_kind": '"reverse_gravity"',
+        "status": '"active"',
+    }

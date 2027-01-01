@@ -3397,8 +3397,23 @@ spell_id = "reverse_gravity"
 name = "Reverse Gravity"
 level = 7
 classes = ["wizard"]
-status = "deferred"
-deferred_reason = "effect is not in implemented vocabulary"
+casting_time = "action"
+range_ft = 100
+aoe = "cylinder(50)"
+concentration = true
+ritual = false
+effect = "aoe_save_buff"
+damage_die_count = 0
+damage_die_size = 0
+damage_type = ""
+scaling = "none"
+save_ability = "dex"
+save_success = "none"
+condition = ""
+duration_rounds = 10
+buff_kind = "reverse_gravity"
+buff_value = 0
+status = "active"
 
 [[spell]]
 spell_id = "sequester"

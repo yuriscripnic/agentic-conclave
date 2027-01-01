@@ -49,6 +49,7 @@ SPELL_EFFECTS: frozenset[str] = frozenset(
         "counter_spell",
         "slow_fall",
         "teleport",
+        "aoe_save_buff",
     }
 )
 

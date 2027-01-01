@@ -444,13 +444,14 @@ def test_active_deferred_split_matches_curation() -> None:
     activations, the restoration-life-effects row's 14 activations, and the
     reaction-economy row's 3 reaction-cast activations, the mobility
     Task 1 activation of fly, levitate and spider_climb, Task 2's
-    activation of misty_step and dimension_door, and Task 3's activation
-    of blink: 107 spells active (mechanically shippable under the closed
-    effect vocabulary), 178 deferred with a reason — 285 rows, the SRD 5.2
-    wizard/cleric list. wish is the canonical deferred 9th-level row: its
-    open-ended effect has no engine vocabulary, so it is uncastable."""
+    activation of misty_step and dimension_door, Task 3's activation
+    of blink, and Task 4's activation of reverse_gravity: 108 spells active
+    (mechanically shippable under the closed effect vocabulary), 177
+    deferred with a reason — 285 rows, the SRD 5.2 wizard/cleric list.
+    wish is the canonical deferred 9th-level row: its open-ended effect
+    has no engine vocabulary, so it is uncastable."""
     ruleset = load_srd_ruleset()
-    assert spell_coverage(ruleset) == (107, 178)
+    assert spell_coverage(ruleset) == (108, 177)
     wish = ruleset.spell("wish")
     assert wish.is_deferred
     assert wish.deferred_reason.strip()

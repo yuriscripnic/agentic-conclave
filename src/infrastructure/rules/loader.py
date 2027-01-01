@@ -56,6 +56,7 @@ _SAVE_EFFECTS = frozenset(
         "save_condition",
         "staged_condition",
         "save_buff",
+        "aoe_save_buff",
     }
 )
 _CONDITION_EFFECTS = frozenset(
@@ -654,6 +655,7 @@ def _spell(row: dict[str, Any], where: str, spell_id: str) -> SpellData:
     _buff_duration(
         where, effect, concentration, duration_rounds, until_turn_start
     )
+    _aoe_save_buff_shape(where, effect, aoe, concentration, duration_rounds)
     _until_turn_start_shape(
         where, effect, concentration, duration_rounds, until_turn_start
     )
@@ -735,7 +737,7 @@ def _buff_kind(
     must leave it empty.
     """
     value = _optional_string(row, "buff_kind", where)
-    if effect not in {"buff", "save_buff"}:
+    if effect not in {"buff", "save_buff", "aoe_save_buff"}:
         if value:
             raise RulesetError(
                 f"{where} buff_kind is only valid on buff rows, "
@@ -759,7 +761,7 @@ def _buff_value(
     row: dict[str, Any], where: str, effect: str, buff_kind: str
 ) -> int:
     value = _non_negative(row, "buff_value", where, default=0)
-    if effect not in {"buff", "save_buff"}:
+    if effect not in {"buff", "save_buff", "aoe_save_buff"}:
         if value != 0:
             raise RulesetError(
                 f"{where} buff_value is only valid on buff rows, "
@@ -915,6 +917,31 @@ def _buff_duration(
         raise RulesetError(
             f"{where} buff row requires duration_rounds > 0, "
             f"concentration = true or until_turn_start = true"
+        )
+
+
+def _aoe_save_buff_shape(
+    where: str,
+    effect: str,
+    aoe: str,
+    concentration: bool,
+    duration_rounds: int,
+) -> None:
+    """aoe_save_buff rows (mobility row 36): area, concentration, duration."""
+    if effect != "aoe_save_buff":
+        return
+    if not aoe:
+        raise RulesetError(
+            f"{where} aoe_save_buff row requires a non-empty aoe"
+        )
+    if not concentration:
+        raise RulesetError(
+            f"{where} aoe_save_buff row requires concentration = true"
+        )
+    if duration_rounds < 1:
+        raise RulesetError(
+            f"{where} aoe_save_buff row requires duration_rounds >= 1, "
+            f"got {duration_rounds}"
         )
 
 
@@ -1575,6 +1602,12 @@ def _save_success(row: dict[str, Any], where: str, spell_id: str) -> str:
             raise RulesetError(
                 f"{where} save_success must be empty or 'none' for effect "
                 f"{effect!r}"
+            )
+    elif effect == "aoe_save_buff":
+        if value not in SAVE_SUCCESSES:
+            raise RulesetError(
+                f"{where} save_success must be one of {sorted(SAVE_SUCCESSES)} "
+                f"for effect {effect!r}, got {value!r}"
             )
     elif effect in _SAVE_EFFECTS:
         if value and value not in SAVE_SUCCESSES:
