@@ -63,6 +63,7 @@ from domain.events.repository import EventRepository
 from domain.rules.actions import (
     ActionType,
     AttackProposal,
+    BreathWeaponProposal,
     GenericActionProposal,
     MoveProposal,
     OpportunityAttackProposal,
@@ -514,7 +515,13 @@ class GameService:
 
     def _proposal_from(
         self, command: SubmitActionCommand
-    ) -> AttackProposal | MoveProposal | SpellCastProposal | GenericActionProposal:
+    ) -> (
+        AttackProposal
+        | MoveProposal
+        | SpellCastProposal
+        | BreathWeaponProposal
+        | GenericActionProposal
+    ):
         if command.action_type == "attack":
             if command.target_id is None:
                 raise InvalidActionError("an attack requires a target")
@@ -531,6 +538,15 @@ class GameService:
             return MoveProposal(
                 actor_id=command.actor_id,
                 square=Square(command.square[0], command.square[1]),
+            )
+        if command.action_type == "breath_weapon":
+            origin: Square | None = None
+            if command.origin is not None:
+                origin = Square(command.origin[0], command.origin[1])
+            return BreathWeaponProposal(
+                actor_id=command.actor_id,
+                origin=origin,
+                direction=command.direction,
             )
         if command.action_type == "cast_spell":
             # R9 spec §7: the boundary translates the command carry into the

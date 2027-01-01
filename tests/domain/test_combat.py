@@ -2380,3 +2380,13 @@ def test_death_ward_effect_intercepts_a_drop_to_zero_once() -> None:
     assert fighter.hit_points.current == 0
     assert fighter.has_condition(ConditionType.UNCONSCIOUS)
     assert fighter.id in combat.dying
+
+
+def test_jump_use_flag_resets_at_the_actors_next_turn() -> None:
+    game, engine, combat, collector, fighter = _buff_setup_fighter_first()
+    combat.jump_used.add(fighter.id)
+    engine.advance_turn(game, combat, collector)  # goblin's turn starts
+    assert fighter.id in combat.jump_used  # held through the round
+    engine.advance_turn(game, combat, collector)  # fighter's next turn starts
+    assert combat.active_actor() == fighter.id
+    assert fighter.id not in combat.jump_used

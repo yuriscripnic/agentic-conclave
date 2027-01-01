@@ -37,6 +37,8 @@ from domain.rules.actions import (
     ActionType,
     AttackProposal,
     AttackResolver,
+    BreathWeaponProposal,
+    BreathWeaponResolver,
     DashResolver,
     DisengageResolver,
     DodgeResolver,
@@ -176,6 +178,8 @@ class CombatEngine:
         self._register(GrappleResolver(dice, diagonal_rule=diagonal_rule))
         self._register(ShoveResolver(dice, diagonal_rule=diagonal_rule))
         self._register(EscapeResolver(dice))
+        # Effect-modifier layer Task 5: the dragons_breath granted action.
+        self._register(BreathWeaponResolver(dice, diagonal_rule=diagonal_rule))
 
     def _register(self, resolver: ActionResolver) -> None:
         key = resolver.action_type
@@ -186,7 +190,11 @@ class CombatEngine:
 
     def _resolver_for(
         self,
-        proposal: AttackProposal | MoveProposal | SpellCastProposal | GenericActionProposal,
+        proposal: AttackProposal
+        | MoveProposal
+        | SpellCastProposal
+        | BreathWeaponProposal
+        | GenericActionProposal,
     ) -> ActionResolver:
         resolver = self._resolvers.get(proposal.action_type)
         if resolver is None:
@@ -199,7 +207,11 @@ class CombatEngine:
         self,
         game: Game,
         combat: Combat,
-        proposal: AttackProposal | MoveProposal | SpellCastProposal | GenericActionProposal,
+        proposal: AttackProposal
+        | MoveProposal
+        | SpellCastProposal
+        | BreathWeaponProposal
+        | GenericActionProposal,
     ) -> ValidationResult:
         resolver = self._resolver_for(proposal)
         if (
@@ -213,7 +225,11 @@ class CombatEngine:
         self,
         game: Game,
         combat: Combat,
-        proposal: AttackProposal | MoveProposal | SpellCastProposal | GenericActionProposal,
+        proposal: AttackProposal
+        | MoveProposal
+        | SpellCastProposal
+        | BreathWeaponProposal
+        | GenericActionProposal,
         collector: EventCollector,
     ) -> ValidationResult:
         resolver = self._resolver_for(proposal)

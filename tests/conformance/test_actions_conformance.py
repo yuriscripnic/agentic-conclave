@@ -40,12 +40,14 @@ from domain.character.character import Character, CharacterClass, CharacterType
 from domain.character.inventory import Item, ItemCategory
 from domain.character.vitals import HitPoints
 from domain.combat.damage import apply_damage_and_drop
+from domain.combat.state import ActiveEffect
 from domain.common.ids import CharacterId
 from domain.rules.actions import (
     ACTION_CATEGORY,
     ActionCategory,
     ActionType,
     AttackProposal,
+    BreathWeaponProposal,
     GenericActionProposal,
     MoveProposal,
     OpportunityAttackProposal,
@@ -114,6 +116,8 @@ def _proposal_for(action_type: ActionType, game: Game, actor: Character):
         return AttackProposal(actor_id=actor.id, target_id=goblin)
     if action_type is ActionType.OPPORTUNITY_ATTACK:
         return OpportunityAttackProposal(actor_id=actor.id, target_id=goblin)
+    if action_type is ActionType.BREATH_WEAPON:
+        return BreathWeaponProposal(actor_id=actor.id, direction="e")
     if action_type is ActionType.CAST_SPELL:
         return SpellCastProposal(actor_id=actor.id, spell_id="fire_bolt", target_id=goblin)
     kwargs: dict[str, object] = {"actor_id": actor.id, "action_type": action_type}
@@ -152,6 +156,7 @@ EXPECTED_EVENTS: dict[ActionType, tuple[str, ...]] = {
     ActionType.UNEQUIP_ARMOR: ("armor_unequipped",),
     ActionType.CAST_SPELL: ("spell_cast",),
     ActionType.OPPORTUNITY_ATTACK: ("attack_resolved",),
+    ActionType.BREATH_WEAPON: ("breath_weapon_used",),
 }
 
 
@@ -206,10 +211,32 @@ def _cast_spell_scene():
     return game, engine, combat, collector, wizard
 
 
+def _breath_weapon_scene():
+    """The fighter carries a dragons_breath effect on an open board."""
+    fighter = _fighter()
+    goblin = _goblin()
+    game, engine, combat, collector = _scene(
+        _seed_with_rolls([15, 3, 5]), fighter, goblin, first=fighter
+    )
+    combat.effects[fighter.id] = [
+        ActiveEffect(
+            spell_id="dragons_breath",
+            caster_id=fighter.id,
+            target_id=fighter.id,
+            kind="dragons_breath",
+            value=2,
+            save_dc=13,
+            concentration=True,
+        )
+    ]
+    return game, engine, combat, collector, fighter
+
+
 _SCENE_BUILDERS = {
     ActionType.STABILIZE: _stabilize_scene,
     ActionType.ESCAPE: _escape_scene,
     ActionType.CAST_SPELL: _cast_spell_scene,
+    ActionType.BREATH_WEAPON: _breath_weapon_scene,
 }
 
 

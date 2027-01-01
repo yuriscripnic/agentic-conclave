@@ -39,6 +39,7 @@ SPELL_EFFECTS: frozenset[str] = frozenset(
         "utility",
         "staged_condition",
         "save_buff",
+        "weapon_attack",
     }
 )
 

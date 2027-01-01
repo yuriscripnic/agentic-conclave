@@ -158,6 +158,10 @@ class Combat:
     # Active effects keyed by target (effect-modifier design §2): multiple
     # effects coexist; the same (target, spell) replaces the old one.
     effects: dict[CharacterId, list[ActiveEffect]] = field(default_factory=dict)
+    # Jump's once-per-turn use (effect-modifier design §3): the actor id is
+    # recorded when a jump move spends its 10 ft; clear_turn_effects wipes
+    # it at that actor's next turn start.
+    jump_used: set[CharacterId] = field(default_factory=set)
     # Staged-save conditions (petrified-condition spec §5): one tracker per
     # affected character, keyed by target id.
     staged_conditions: dict[CharacterId, StagedCondition] = field(
@@ -194,5 +198,6 @@ class Combat:
         for ally in [a for a, helper in self.helped.items() if helper == actor_id]:
             del self.helped[ally]                # actor was the helper
         self.readied.pop(actor_id, None)
+        self.jump_used.discard(actor_id)
         for target in [t for t, caster in self.illuminated.items() if caster == actor_id]:
             del self.illuminated[target]         # actor was the granting caster

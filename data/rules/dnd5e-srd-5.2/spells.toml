@@ -576,13 +576,29 @@ damage_die_size = 0
 scaling = "cantrip"
 status = "active"
 
+# Effect-modifier-layer Task 5: true strike makes one equipped-weapon attack
+# using the spellcasting ability (SRD 5.2). Damage is pinned to radiant; the
+# cantrip upgrade adds 1d6/2d6/3d6 radiant dice at character levels 5/11/17.
 [[spell]]
 spell_id = "true_strike"
 name = "True Strike"
 level = 0
 classes = ["wizard"]
-status = "deferred"
-deferred_reason = "effect is not in implemented vocabulary"
+casting_time = "action"
+range_ft = 0
+aoe = ""
+concentration = false
+ritual = false
+effect = "weapon_attack"
+damage_die_count = 0
+damage_die_size = 6
+damage_type = "radiant"
+scaling = "cantrip"
+save_ability = ""
+save_success = ""
+condition = ""
+duration_rounds = 0
+status = "active"
 
 [[spell]]
 spell_id = "alarm"
@@ -826,13 +842,30 @@ save_ability = "con"
 save_success = "half"
 status = "active"
 
+# Effect-modifier-layer Task 5: jump grants one 30-ft move per turn for
+# 10 ft of movement (SRD 5.2: bonus action, touch, 1 minute).
 [[spell]]
 spell_id = "jump"
 name = "Jump"
 level = 1
 classes = ["wizard"]
-status = "deferred"
-deferred_reason = "movement modifier buff is not in implemented vocabulary"
+casting_time = "bonus_action"
+range_ft = 5
+aoe = ""
+concentration = false
+ritual = false
+effect = "buff"
+damage_die_count = 0
+damage_die_size = 0
+damage_type = ""
+scaling = "none"
+save_ability = ""
+save_success = ""
+condition = ""
+duration_rounds = 10
+buff_kind = "jump"
+buff_value = 0
+status = "active"
 
 [[spell]]
 spell_id = "longstrider"
@@ -1141,13 +1174,32 @@ classes = ["wizard"]
 status = "deferred"
 deferred_reason = "vision or sense effect is not in implemented vocabulary"
 
+# Effect-modifier-layer Task 5: dragon's breath grants the BREATH_WEAPON
+# action (15-ft cone, Dex save half, 2d6 fire +1d6 per slot above 2nd, stored
+# in the effect's value). Concentration, 1 minute; the damage type is fixed
+# fire (SRD lets the caster choose among five types).
 [[spell]]
 spell_id = "dragons_breath"
 name = "Dragon's Breath"
 level = 2
 classes = ["wizard"]
-status = "deferred"
-deferred_reason = "effect is not in implemented vocabulary"
+casting_time = "bonus_action"
+range_ft = 5
+aoe = ""
+concentration = true
+ritual = false
+effect = "buff"
+damage_die_count = 0
+damage_die_size = 0
+damage_type = ""
+scaling = "none"
+save_ability = ""
+save_success = ""
+condition = ""
+duration_rounds = 10
+buff_kind = "dragons_breath"
+buff_value = 2
+status = "active"
 
 [[spell]]
 spell_id = "enhance_ability"

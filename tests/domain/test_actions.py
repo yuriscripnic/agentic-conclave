@@ -35,8 +35,9 @@ from domain.world.game import Game
 def test_action_type_has_the_twelve_initial_actions() -> None:
     # Twelve R2/R3 actions + the R5 stabilize action + the R6 contests
     # + the R7 unequip_armor free action + the R9 cast_spell action
-    # + the reaction-economy opportunity_attack reaction.
-    assert len(ActionType) == 19
+    # + the reaction-economy opportunity_attack reaction
+    # + the effect-modifier-layer dragons_breath breath_weapon action.
+    assert len(ActionType) == 20
     assert ActionType.ATTACK.value == "attack"
     assert ActionType.USE_ITEM.value == "use_item"
     assert ActionType.STABILIZE.value == "stabilize"

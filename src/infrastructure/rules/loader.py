@@ -18,6 +18,7 @@ from domain.character.weapon import Weapon
 from domain.rules.armor import ArmorCategory, ArmorData
 from domain.rules.classes import ClassData
 from domain.rules.conditions import ConditionType
+from domain.rules.damage import DAMAGE_TYPES
 from domain.rules.dice import DIE_SIZES
 from domain.rules.effects import CHOICE_KINDS, EFFECT_KINDS
 from domain.rules.errors import RulesetError, UnknownRuleEntry
@@ -700,6 +701,11 @@ def _buff_value(
             f"{where} buff_value must be >= 1 for buff_kind 'mirror_image', "
             f"got {value}"
         )
+    if buff_kind == "dragons_breath" and value < 1:
+        raise RulesetError(
+            f"{where} buff_value must be >= 1 for buff_kind 'dragons_breath' "
+            f"(base scaling dice count), got {value}"
+        )
     return value
 
 
@@ -926,7 +932,19 @@ def _scaling(row: dict[str, Any], where: str, level: int) -> str:
 def _damage_dice(row: dict[str, Any], where: str, spell_id: str) -> tuple[int, int]:
     count = _non_negative(row, "damage_die_count", where, default=0)
     size = _non_negative(row, "damage_die_size", where, default=0)
-    if _row_effect(row) in _DICE_EFFECTS and not _condition_only_aoe(row):
+    if _row_effect(row) == "weapon_attack":
+        # Effect-modifier-layer design §6: the weapon supplies the damage
+        # dice; the row only carries the cantrip scaling die size.
+        if count != 0:
+            raise RulesetError(
+                f"{where} damage_die_count must be 0 on a weapon_attack row, "
+                f"got {count}"
+            )
+        if size not in DIE_SIZES:
+            raise RulesetError(
+                f"{where} damage_die_size must be one of {DIE_SIZES}, got d{size}"
+            )
+    elif _row_effect(row) in _DICE_EFFECTS and not _condition_only_aoe(row):
         if count < 1:
             raise RulesetError(f"{where} damage_die_count must be >= 1, got {count}")
         if size not in DIE_SIZES:
@@ -961,6 +979,13 @@ def _damage_bonus(row: dict[str, Any], where: str, spell_id: str) -> int:
 
 def _damage_type(row: dict[str, Any], where: str, spell_id: str) -> str:
     value = _optional_string(row, "damage_type", where)
+    if _row_effect(row) == "weapon_attack":
+        if value not in DAMAGE_TYPES:
+            raise RulesetError(
+                f"{where} damage_type must be one of {sorted(DAMAGE_TYPES)}, "
+                f"got {value!r}"
+            )
+        return value
     if _condition_only_aoe(row):
         if value:
             raise RulesetError(f"{where} damage_type must be empty without damage dice")

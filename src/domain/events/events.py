@@ -409,6 +409,16 @@ class EscapeResolved(BaseEvent):
 
 
 @dataclass(frozen=True)
+class BreathWeaponUsed(BaseEvent):
+    """A dragon's breath effect exhaled a 15-ft cone (effect-modifier §4)."""
+
+    character_id: CharacterId
+    origin: Square
+    direction: str
+    dice: int
+
+
+@dataclass(frozen=True)
 class SpellCast(BaseEvent):
     """A spell was cast (R9 spec §6): the resolver emits this after validation."""
 

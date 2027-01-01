@@ -52,6 +52,7 @@ from domain.common.ids import CharacterId
 from domain.events.collector import EventCollector
 from domain.events.events import (
     ActionRejected,
+    AttackRequested,
     AttackResolved,
     ConcentrationStarted,
     Moved,
@@ -84,10 +85,12 @@ from domain.rules.defense import effective_ac
 from domain.rules.dice import DiceRoller, RollMode
 from domain.rules.effects import (
     AURA_KINDS,
+    FIRE_SHIELD_RETALIATION_TYPE,
     INVISIBILITY_KINDS,
     add_effect,
     attack_roll_mode,
     effect_modifiers_for,
+    effects_of_kind,
     modifiers_for,
     protected_from_creature_type,
     remove_effect_holding,
@@ -156,6 +159,7 @@ _TARGETED_EFFECTS: frozenset[str] = frozenset(
         "buff",
         "save_buff",
         "staged_condition",
+        "weapon_attack",
     }
 )
 
@@ -323,11 +327,59 @@ class SpellCastResolver:
         with or without a grid. Multi-target rows validate the count and
         then every named target independently before the slot is spent.
         """
+        if spell.effect == "weapon_attack":
+            # True Strike's range is the equipped weapon's reach, not the
+            # spell row's range (SRD 5.2: Range Self).
+            return self._weapon_attack_geometry_check(game, combat, proposal)
         if spell.aoe:
             return self._aoe_geometry_check(game, combat, spell, proposal)
         if spell.targets_count > 1:
             return self._multi_target_geometry_check(game, combat, spell, proposal)
         return self._single_target_geometry_check(game, combat, spell, proposal)
+
+    def _weapon_attack_geometry_check(
+        self,
+        game: Game,
+        combat: Combat,
+        proposal: SpellCastProposal,
+    ) -> ValidationResult | None:
+        """A weapon attack needs an equipped weapon and its range/reach/LOS."""
+        actor = game.characters[proposal.actor_id]
+        if actor.equipped_weapon is None:
+            return ValidationResult.reject("no weapon is equipped", "invalid_action")
+        if proposal.target_id is None:
+            return ValidationResult.reject("the spell needs a target", "invalid_target")
+        identity = self._identity_check(game, combat, proposal)
+        if identity is not None:
+            return identity
+        board = combat.board
+        if board is None:
+            return None
+        target = game.characters[proposal.target_id]
+        if target.id not in combat.positions:
+            return ValidationResult.reject(
+                "target is not part of this encounter", "invalid_target"
+            )
+        actor_square = combat.positions.get(proposal.actor_id)
+        if actor_square is None:
+            return ValidationResult.reject(
+                "the attacker is not part of this encounter", "invalid_target"
+            )
+        target_square = combat.positions[target.id]
+        if (
+            distance_ft(
+                actor_square, target_square, diagonal_rule=self._diagonal_rule
+            )
+            > actor.equipped_weapon.range_ft
+        ):
+            return ValidationResult.reject("target is out of range", "out_of_range")
+        if not line_of_sight(board, actor_square, target_square):
+            return ValidationResult.reject(
+                "no line of sight to target", "no_line_of_sight"
+            )
+        if cover_between(board, actor_square, target_square) is CoverLevel.TOTAL:
+            return ValidationResult.reject("target has total cover", "total_cover")
+        return None
 
     def _multi_target_geometry_check(
         self,
@@ -636,6 +688,10 @@ class SpellCastResolver:
             self._aoe_save_damage(
                 game, combat, collector, actor, spell, proposal, squares or ()
             )
+        elif spell.effect == "weapon_attack":
+            self._weapon_attack(
+                game, combat, collector, actor, target, spell, proposal
+            )
         else:
             # auto_condition is deferred (no SRD spell in 9a-9d needs it).
             # The closed vocabulary makes any other value unrepresentable
@@ -716,11 +772,21 @@ class SpellCastResolver:
         if not spell.buff_kind:
             return  # bless keeps its dedicated d4 path (R9 9b)
         modifiers = effect_modifiers_for(spell.buff_kind, proposal.choice)
+        value = spell.buff_value
+        save_dc = self._dc(actor) if spell.buff_kind == "sanctuary" else 0
         if spell.buff_kind == "magic_weapon":
             bonus = magic_weapon_bonus(proposal.slot_level)
             modifiers = replace(
                 modifiers, attack_bonus=bonus, damage_bonus=bonus
             )
+        if spell.buff_kind == "dragons_breath":
+            # The effect stores the cast's scaling dice count: 2d6 base +1d6
+            # per slot level above the spell's level (design §5). The caster's
+            # spell DC rides on the effect for the granted breath's Dex save.
+            value = max(1, spell.buff_value) + max(
+                0, proposal.slot_level - spell.level
+            )
+            save_dc = self._dc(actor)
         add_effect(
             combat,
             ActiveEffect(
@@ -729,17 +795,18 @@ class SpellCastResolver:
                 target_id=target.id,
                 kind=spell.buff_kind,
                 modifiers=modifiers,
-                value=spell.buff_value,
+                value=value,
                 choice=proposal.choice,
                 rounds_remaining=(
                     None
                     if spell.concentration
                     else (spell.duration_rounds or None)
                 ),
-                # Sanctuary stores the caster's spell DC on the ward for the
-                # attacker's WIS save (save_ability stays None so no end-of-
-                # turn repeat save is rolled).
-                save_dc=self._dc(actor) if spell.buff_kind == "sanctuary" else 0,
+                # Sanctuary and dragons_breath store the caster's spell DC
+                # (save_ability stays None so no end-of-turn repeat save is
+                # rolled); sanctuary reads it for the attacker's WIS save,
+                # dragons_breath for the granted breath's Dex save.
+                save_dc=save_dc,
                 concentration=spell.concentration,
             ),
         )
@@ -890,6 +957,10 @@ class SpellCastResolver:
         """
         if spell.targets_count > 1:
             return tuple(proposal.target_ids)
+        if spell.effect == "weapon_attack":
+            if proposal.target_id is None:
+                return ()
+            return (proposal.target_id,)
         if spell.range_ft == 0:
             if spell.effect == "buff" and proposal.target_id == proposal.actor_id:
                 return (proposal.actor_id,)
@@ -980,6 +1051,170 @@ class SpellCastResolver:
             mode = combine_modes(mode, RollMode.ADVANTAGE)
             del combat.illuminated[target_id]
         return mode
+
+    def _weapon_attack(
+        self, game, combat, collector, actor, target, spell: SpellData, proposal
+    ) -> None:
+        """True Strike: one equipped-weapon attack using the spellcasting ability.
+
+        Attack bonus and damage modifier use the caster's spellcasting ability
+        instead of the weapon's Strength/Dexterity (SRD 5.2). Cantrip scaling
+        adds extra radiant damage dice at character levels 5/11/17 (1d6/2d6/
+        3d6); the damage type is pinned to radiant (design §4 simplification).
+        Critical hits double the weapon dice and the scaling dice (the R3
+        crit rule); flat modifiers are not doubled.
+        """
+        weapon = actor.equipped_weapon
+        if weapon is None:  # pragma: no cover - validate guarantees a weapon
+            return
+        if sanctuary_blocks_attack(
+            self._dice, self._checks, game, combat, collector, actor, target
+        ):
+            return
+        collector.record(
+            AttackRequested(
+                attacker_id=actor.id,
+                target_id=target.id,
+                weapon_id=weapon.weapon_id,
+            )
+        )
+        target_ac = effective_ac(
+            target,
+            modifiers=modifiers_for(combat, target.id),
+        )
+        if combat.board is not None:
+            cover = cover_between(
+                combat.board,
+                combat.positions[actor.id],
+                combat.positions[target.id],
+            )
+            if cover is CoverLevel.HALF:
+                target_ac += 2
+            elif cover is CoverLevel.THREE_QUARTERS:
+                target_ac += 5
+        attack_bonus = self._attack_bonus(combat, actor)
+        # Bless adds a seeded 1d4 to attack rolls (the weapon-attack path).
+        attack_bonus += bless_d4_bonus(game, actor.id, self._dice)
+        attack_bonus -= roll_effect_dice(
+            self._dice, modifiers_for(combat, actor.id).attack_roll_penalty_die
+        )
+        roll = self._checks.attack_roll(
+            attack_bonus,
+            target_ac,
+            mode=self._attack_mode(game, combat, proposal, target.id),
+        )
+        redirected_effect = None
+        if roll.hit:
+            redirected_effect = consume_mirror_image_hit(
+                self._dice, combat, target
+            )
+        hit = roll.hit and redirected_effect is None
+        is_critical = roll.is_critical and redirected_effect is None
+        collector.record(
+            AttackResolved(
+                attacker_id=actor.id,
+                target_id=target.id,
+                roll=roll.roll,
+                attack_bonus=roll.attack_bonus,
+                total=roll.total,
+                target_ac=roll.target_ac,
+                hit=hit,
+                critical=is_critical,
+            )
+        )
+        if redirected_effect is not None:
+            collector.record(
+                SpellEffectApplied(
+                    character_id=target.id,
+                    spell_id=redirected_effect.spell_id,
+                    kind="mirror_image_redirected",
+                )
+            )
+        if not hit:
+            return
+        modifier = actor.ability_scores.modifier(self._caster_ability(actor))
+        weapon_dice = (
+            weapon.damage_die_count * 2
+            if is_critical
+            else weapon.damage_die_count
+        )
+        scaling_count, scaling_size = self._damage_dice(
+            spell, proposal.slot_level, actor
+        )
+        # The row's cantrip count at tier 1 is 1; the SRD grants the extra
+        # radiant die only from level 5, so the extra count is count - 1.
+        extra_dice = max(0, scaling_count - 1)
+        if is_critical:
+            extra_dice *= 2
+        damage_total = self._dice.roll(
+            weapon_dice, weapon.damage_die_size, modifier=modifier
+        ).total
+        if extra_dice:
+            damage_total += self._dice.roll(extra_dice, scaling_size).total
+        attack_modifiers = modifiers_for(combat, actor.id)
+        damage = max(
+            0,
+            damage_total
+            + attack_modifiers.damage_bonus
+            + roll_effect_dice(
+                self._dice, attack_modifiers.damage_dice_bonus
+            ),
+        )
+        apply_damage_and_drop(
+            game,
+            combat,
+            collector,
+            target,
+            damage,
+            is_critical=is_critical,
+            dice=self._dice,
+            damage_type=spell.damage_type,
+        )
+        self._retaliate_fire_shield(
+            game, combat, collector, actor, target, weapon
+        )
+
+    def _retaliate_fire_shield(
+        self, game, combat, collector, actor, target, weapon
+    ) -> None:
+        """A melee weapon hit within 5 ft on a fire_shield bearer burns back."""
+        if weapon.range_ft > 5:
+            return
+        if combat.board is not None:
+            actor_square = combat.positions.get(actor.id)
+            target_square = combat.positions.get(target.id)
+            if actor_square is None or target_square is None:
+                return
+            if (
+                distance_ft(
+                    actor_square,
+                    target_square,
+                    diagonal_rule=self._diagonal_rule,
+                )
+                > 5
+            ):
+                return
+        for effect in effects_of_kind(combat, target.id, "fire_shield"):
+            retaliation_type = FIRE_SHIELD_RETALIATION_TYPE.get(effect.choice)
+            if retaliation_type is None:
+                continue
+            amount = self._dice.roll(2, 8).total
+            collector.record(
+                SpellEffectApplied(
+                    character_id=target.id,
+                    spell_id=effect.spell_id,
+                    kind="fire_shield_retaliated",
+                )
+            )
+            apply_damage_and_drop(
+                game,
+                combat,
+                collector,
+                actor,
+                amount,
+                dice=self._dice,
+                damage_type=retaliation_type,
+            )
 
     def _spell_attack_damage(
         self, game, combat, collector, actor, target, spell: SpellData, proposal

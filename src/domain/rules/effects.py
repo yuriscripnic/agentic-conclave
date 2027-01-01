@@ -188,6 +188,10 @@ EFFECT_KINDS: dict[str, EffectModifiers] = {
     "death_ward": EffectModifiers(),
     "mirror_image": EffectModifiers(),
     "sanctuary": EffectModifiers(),
+    # Effect-modifier layer Task 5: granted actions and movement. Their
+    # riders are read from the effect kind at the movement/action sites.
+    "jump": EffectModifiers(),
+    "dragons_breath": EffectModifiers(),
 }
 
 #: fire_shield choice (the resisted type) -> the other type the retaliation

@@ -1018,3 +1018,8 @@ def test_reactive_effect_kinds_and_fire_shield_choice_rows() -> None:
         frozenset({"fire"})
     )
     assert FIRE_SHIELD_RETALIATION_TYPE == {"cold": "fire", "fire": "cold"}
+
+
+def test_granted_action_and_movement_effect_kinds() -> None:
+    assert EFFECT_KINDS["jump"] == EffectModifiers()
+    assert EFFECT_KINDS["dragons_breath"] == EffectModifiers()

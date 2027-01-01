@@ -31,6 +31,7 @@ class ActionType(StrEnum):
     UNEQUIP_ARMOR = "unequip_armor"
     CAST_SPELL = "cast_spell"
     OPPORTUNITY_ATTACK = "opportunity_attack"
+    BREATH_WEAPON = "breath_weapon"
 
 
 class ActionCategory(StrEnum):
@@ -61,6 +62,7 @@ ACTION_CATEGORY: dict[ActionType, ActionCategory] = {
     ActionType.UNEQUIP_ARMOR: ActionCategory.FREE,
     ActionType.CAST_SPELL: ActionCategory.ACTION,
     ActionType.OPPORTUNITY_ATTACK: ActionCategory.REACTION,
+    ActionType.BREATH_WEAPON: ActionCategory.ACTION,
 }
 
 
@@ -139,6 +141,24 @@ class SpellCastProposal:
     @property
     def action_type(self) -> ActionType:
         return ActionType.CAST_SPELL
+
+
+@dataclass(frozen=True)
+class BreathWeaponProposal:
+    """A granted Dragon's Breath exhalation (effect-modifier design §4).
+
+    The cone's origin is the breather's square unless ``origin`` is given;
+    ``direction`` is the required 15-ft cone direction (the same closed
+    n/e/s/w vocabulary as cone spells).
+    """
+
+    actor_id: CharacterId
+    origin: Square | None = None
+    direction: str | None = None
+
+    @property
+    def action_type(self) -> ActionType:
+        return ActionType.BREATH_WEAPON
 
 
 @dataclass(frozen=True)

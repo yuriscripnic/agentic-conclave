@@ -28,7 +28,9 @@ from domain.rules.actions.base import (
     ActionEconomy,
     ActionType,
     AttackProposal,
+    BreathWeaponProposal,
     GenericActionProposal,
+    MoveProposal,
     SpellCastProposal,
 )
 from domain.rules.classes import ClassData
@@ -4666,3 +4668,424 @@ def test_mirror_image_redirects_a_spell_attack_hit(ruleset):
         "spell_id": "mirror_image",
         "kind": "mirror_image_redirected",
     }
+
+
+# -- effect-modifier layer Task 5: granted actions and movement -----------------
+
+
+def _task5_wizard(level: int = 1, *, with_weapon: bool = True) -> Character:
+    wizard = Character(
+        id=CharacterId.generate(),
+        name="Wex",
+        character_type=CharacterType.PLAYER_CHARACTER,
+        character_class=CharacterClass.WIZARD,
+        level=level,
+        ability_scores=AbilityScores(
+            strength=8,
+            dexterity=12,
+            constitution=12,
+            intelligence=16,
+            wisdom=10,
+            charisma=10,
+        ),
+        armor_class=12,
+        speed_ft=30,
+        hit_points=HitPoints(current=100, maximum=100),
+        equipped_weapon=(
+            Weapon(
+                weapon_id="longsword",
+                name="Longsword",
+                damage_die_count=1,
+                damage_die_size=8,
+                ability=AbilityType.STRENGTH,
+                damage_type="slashing",
+            )
+            if with_weapon
+            else None
+        ),
+    )
+    wizard.prepare_spells(
+        cantrips=("true_strike",),
+        prepared=("jump", "dragons_breath"),
+    )
+    return wizard
+
+
+def test_jump_spends_ten_feet_for_thirty_foot_move_once_per_turn(ruleset):
+    wizard = _task5_wizard(level=1)
+    goblin = _goblin()
+    board = Board(width=40, height=2)
+    spawns = Spawns(party=(Square(0, 0),), enemies=(Square(39, 1),))
+    engine, combat, collector, game = _task4_scene(
+        ruleset, wizard, enemies=(goblin,), seed=1, board=board, spawns=spawns
+    )
+
+    cast = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=wizard.id,
+            spell_id="jump",
+            slot_level=1,
+            target_id=wizard.id,
+        ),
+        collector,
+    )
+    assert cast.valid, cast.reason
+    effect = active_effects(combat, wizard.id)[0]
+    assert effect.kind == "jump"
+    assert effect.value == 0
+    assert effect.concentration is False
+    assert effect.rounds_remaining == 10
+    assert combat.economy.bonus_action_taken is True
+    assert combat.economy.action_taken is False
+    assert combat.economy.remaining_movement_ft() == 30
+
+    def move(square: Square):
+        return engine.resolve(
+            game,
+            combat,
+            MoveProposal(actor_id=wizard.id, square=square),
+            collector,
+        )
+
+    # A normal 10-ft move spends its own distance and does not consume jump.
+    assert move(Square(2, 0)).valid
+    assert combat.economy.remaining_movement_ft() == 20
+    assert wizard.id not in combat.jump_used
+
+    # A 30-ft move with only 20 ft left spends 10 ft of movement via jump.
+    collector.drain()
+    assert move(Square(8, 0)).valid
+    assert combat.positions[wizard.id] == Square(8, 0)
+    assert combat.economy.remaining_movement_ft() == 10
+    assert wizard.id in combat.jump_used
+    moved = _payloads(collector, "moved")[-1]
+    assert moved["to_square"] == {"x": 8, "y": 0}
+    assert moved["feet"] == 30
+
+    # Once per turn: a second 30-ft jump is rejected (10 ft left, jump spent).
+    rejected = move(Square(14, 0))
+    assert not rejected.valid
+    assert rejected.error_code == "action_unavailable"
+    assert combat.positions[wizard.id] == Square(8, 0)
+    assert combat.economy.remaining_movement_ft() == 10
+
+    # The turn-scoped flag resets at the actor's next turn start.
+    engine.advance_turn(game, combat, collector)  # goblin's turn
+    engine.advance_turn(game, combat, collector)  # wizard's next turn
+    assert combat.active_actor() == wizard.id
+    assert wizard.id not in combat.jump_used
+    assert combat.economy.remaining_movement_ft() == 30
+
+    assert move(Square(12, 0)).valid  # 20 ft normal
+    assert combat.economy.remaining_movement_ft() == 10
+    assert move(Square(18, 0)).valid  # 30 ft jump for 10 ft
+    assert combat.positions[wizard.id] == Square(18, 0)
+    assert combat.economy.remaining_movement_ft() == 0
+
+
+def test_jump_is_blocked_by_speed_zero_and_missing_effect(ruleset):
+    wizard = _task5_wizard(level=1)
+    goblin = _goblin()
+    board = Board(width=40, height=2)
+    spawns = Spawns(party=(Square(0, 0),), enemies=(Square(39, 1),))
+    engine, combat, collector, game = _task4_scene(
+        ruleset, wizard, enemies=(goblin,), seed=1, board=board, spawns=spawns
+    )
+    cast = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=wizard.id,
+            spell_id="jump",
+            slot_level=1,
+            target_id=wizard.id,
+        ),
+        collector,
+    )
+    assert cast.valid
+
+    # With a speed-zero condition, jump cannot spend the 10 ft of movement.
+    wizard.add_condition(ActiveCondition(type=ConditionType.GRAPPLED))
+    assert not engine.resolve(
+        game,
+        combat,
+        MoveProposal(actor_id=wizard.id, square=Square(8, 0)),
+        collector,
+    ).valid
+    wizard.remove_condition(ConditionType.GRAPPLED)
+
+    # Without the effect, the same 30-ft move exceeds the 20-ft budget.
+    combat.economy.use_movement(10)  # remaining 20
+    assert not engine.resolve(
+        game,
+        combat,
+        MoveProposal(actor_id=wizard.id, square=Square(8, 0)),
+        collector,
+    ).valid
+
+
+def test_true_strike_attacks_with_casting_ability_and_scales_radiant(ruleset):
+    from domain.rules.progression import proficiency_bonus
+
+    for level, extra_dice in ((1, 0), (5, 1), (11, 2), (17, 3)):
+        wizard = _task5_wizard(level=level)
+        goblin = _goblin(hp=200)
+        seed = _seed_after(2, [15])
+        engine, combat, collector, game = _task4_scene(
+            ruleset, wizard, enemies=(goblin,), seed=seed
+        )
+
+        result = engine.resolve(
+            game,
+            combat,
+            SpellCastProposal(
+                actor_id=wizard.id,
+                spell_id="true_strike",
+                target_id=goblin.id,
+            ),
+            collector,
+        )
+
+        assert result.valid, result.reason
+        assert combat.economy.action_taken is True
+        resolved = _payloads(collector, "attack_resolved")[-1]
+        assert resolved["attack_bonus"] == 3 + proficiency_bonus(level)
+        assert resolved["target_ac"] == goblin.armor_class
+        assert resolved["hit"] is True and resolved["critical"] is False
+
+        mirror = DiceRoller(seed=seed)
+        mirror.roll_d20()
+        mirror.roll_d20()
+        assert mirror.roll_d20().natural == 15
+        weapon_damage = mirror.roll(1, 8).total
+        radiant_damage = (
+            mirror.roll(extra_dice, 6).total if extra_dice else 0
+        )
+        damage = _payloads(collector, "damage_applied")[-1]
+        assert damage["damage_type"] == "radiant"
+        assert damage["amount"] == weapon_damage + 3 + radiant_damage
+        assert goblin.hit_points.current == 200 - damage["amount"]
+
+    # A critical hit doubles the weapon dice and the cantrip scaling dice.
+    crit_wizard = _task5_wizard(level=5)
+    crit_goblin = _goblin(hp=200)
+    crit_seed = _seed_after(2, [20])
+    engine, combat, collector, game = _task4_scene(
+        ruleset, crit_wizard, enemies=(crit_goblin,), seed=crit_seed
+    )
+    crit = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=crit_wizard.id,
+            spell_id="true_strike",
+            target_id=crit_goblin.id,
+        ),
+        collector,
+    )
+    assert crit.valid, crit.reason
+    resolved = _payloads(collector, "attack_resolved")[-1]
+    assert resolved["hit"] is True and resolved["critical"] is True
+    mirror = DiceRoller(seed=crit_seed)
+    mirror.roll_d20()
+    mirror.roll_d20()
+    assert mirror.roll_d20().natural == 20
+    expected = mirror.roll(2, 8).total + 3 + mirror.roll(2, 6).total
+    damage = _payloads(collector, "damage_applied")[-1]
+    assert damage["amount"] == expected
+    assert damage["damage_type"] == "radiant"
+
+    # Without an equipped weapon the spell is rejected before the action.
+    unarmed = _task5_wizard(level=1, with_weapon=False)
+    goblin = _goblin()
+    engine, combat, collector, game = _task4_scene(
+        ruleset, unarmed, enemies=(goblin,), seed=1
+    )
+    rejected = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=unarmed.id,
+            spell_id="true_strike",
+            target_id=goblin.id,
+        ),
+        collector,
+    )
+    assert not rejected.valid
+    assert rejected.error_code == "invalid_action"
+    assert combat.economy.action_taken is False
+    assert _payloads(collector, "attack_resolved") == []
+
+    # Range follows the equipped weapon, not the spell's own range.
+    board = Board(width=10, height=2)
+    spawns = Spawns(party=(Square(0, 0),), enemies=(Square(5, 0),))
+    wizard = _task5_wizard(level=1)
+    goblin = _goblin()
+    engine, combat, collector, game = _task4_scene(
+        ruleset, wizard, enemies=(goblin,), seed=_seed_after(2, [15]),
+        board=board, spawns=spawns,
+    )
+    out_of_range = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=wizard.id,
+            spell_id="true_strike",
+            target_id=goblin.id,
+        ),
+        collector,
+    )
+    assert not out_of_range.valid
+    assert out_of_range.error_code == "out_of_range"
+    assert combat.economy.action_taken is False
+
+
+def test_dragons_breath_cone_action_requires_effect_and_deals_damage(ruleset):
+    wizard = _task5_wizard(level=3)
+    ally = _buff_ally()
+    near1 = _goblin("Near One", hp=100)
+    near2 = _goblin("Near Two", hp=100)
+    far = _goblin("Far", hp=100)
+    board = Board(width=10, height=10)
+    spawns = Spawns(
+        party=(Square(0, 0), Square(0, 1)),
+        enemies=(Square(1, 0), Square(2, 0), Square(8, 0)),
+    )
+    for seed in range(1_000_000):
+        mirror = DiceRoller(seed=seed)
+        for _ in range(5):
+            mirror.roll_d20()
+        save1 = mirror.roll_d20().natural
+        damage1 = mirror.roll(2, 6).total
+        save2 = mirror.roll_d20().natural
+        damage2 = mirror.roll(2, 6).total
+        if save1 + 2 < 13 and save2 + 2 >= 13:
+            break
+    else:
+        pytest.fail("no seed with one failed and one successful Dexterity save")
+    engine, combat, collector, game = _task4_scene(
+        ruleset,
+        wizard,
+        ally,
+        enemies=(near1, near2, far),
+        seed=seed,
+        board=board,
+        spawns=spawns,
+    )
+
+    # Without the effect the granted action is unavailable and costs nothing.
+    no_effect = engine.resolve(
+        game,
+        combat,
+        BreathWeaponProposal(actor_id=wizard.id, direction="e"),
+        collector,
+    )
+    assert not no_effect.valid
+    assert no_effect.error_code == "action_unavailable"
+    assert combat.economy.action_taken is False
+
+    cast = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=wizard.id,
+            spell_id="dragons_breath",
+            slot_level=2,
+            target_id=wizard.id,
+        ),
+        collector,
+    )
+    assert cast.valid, cast.reason
+    assert combat.economy.bonus_action_taken is True
+    assert combat.economy.action_taken is False
+    effect = active_effects(combat, wizard.id)[0]
+    assert effect.spell_id == "dragons_breath"
+    assert effect.kind == "dragons_breath"
+    assert effect.value == 2  # 2d6 base
+    assert effect.caster_id == wizard.id
+    assert effect.save_dc == 13  # 8 + INT 3 + prof 2
+    assert effect.concentration is True
+    assert wizard.concentrating_on == "dragons_breath"
+
+    # The cone requires a direction in the closed set (and no action spent).
+    no_direction = engine.resolve(
+        game,
+        combat,
+        BreathWeaponProposal(actor_id=wizard.id),
+        collector,
+    )
+    assert not no_direction.valid
+    assert no_direction.error_code == "invalid_action"
+    assert combat.economy.action_taken is False
+
+    collector.drain()
+    result = engine.resolve(
+        game,
+        combat,
+        BreathWeaponProposal(actor_id=wizard.id, direction="e"),
+        collector,
+    )
+
+    assert result.valid, result.reason
+    assert combat.economy.action_taken is True
+    used = _payloads(collector, "breath_weapon_used")
+    assert len(used) == 1
+    assert used[0]["character_id"] == str(wizard.id)
+    assert used[0]["direction"] == "e"
+    assert used[0]["dice"] == 2
+
+    saves = _payloads(collector, "spell_save_resolved")
+    assert [
+        (save["character_id"], save["ability"], save["dc"], save["success"])
+        for save in saves
+    ] == [
+        (str(near1.id), "dex", 13, False),
+        (str(near2.id), "dex", 13, True),
+    ]
+    damage = _payloads(collector, "damage_applied")
+    assert [
+        (event["character_id"], event["amount"], event["damage_type"])
+        for event in damage
+    ] == [
+        (str(near1.id), damage1, "fire"),
+        (str(near2.id), damage2 // 2, "fire"),
+    ]
+    assert near1.hit_points.current == 100 - damage1
+    assert near2.hit_points.current == 100 - (damage2 // 2)
+    assert far.hit_points.current == 100
+    assert ally.hit_points.current == 20
+
+    # Breaking concentration ends the granted breath.
+    assert engine.apply_condition(
+        game,
+        combat,
+        collector,
+        wizard.id,
+        ActiveCondition(type=ConditionType.STUNNED),
+    ).valid
+    assert active_effects(combat, wizard.id) == []
+
+    # Upcasting stores the scaling dice count (3d6 at slot level 3).
+    strong = _task5_wizard(level=5)
+    goblin = _goblin(hp=200)
+    engine2, combat2, collector2, game2 = _task4_scene(
+        ruleset, strong, enemies=(goblin,), seed=1
+    )
+    upcast = engine2.resolve(
+        game2,
+        combat2,
+        SpellCastProposal(
+            actor_id=strong.id,
+            spell_id="dragons_breath",
+            slot_level=3,
+            target_id=strong.id,
+        ),
+        collector2,
+    )
+    assert upcast.valid, upcast.reason
+    upcast_effect = active_effects(combat2, strong.id)[0]
+    assert upcast_effect.kind == "dragons_breath"
+    assert upcast_effect.value == 3
+    assert upcast_effect.save_dc == 8 + 3 + 3  # INT 3, level-5 prof 3

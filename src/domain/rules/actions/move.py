@@ -29,12 +29,34 @@ from domain.rules.actions.base import (
 )
 from domain.rules.actions.protocol import validate_turn
 from domain.rules.conditions import effects_for
+from domain.rules.effects import effects_of_kind
 from domain.space.geometry import distance_ft
 from domain.space.square import Square
 from domain.world.game import Game
 
 #: SRD 5.2 Opportunity Attacks: "within 5 feet of you" (no reach > 5 ft yet).
 OPPORTUNITY_ATTACK_REACH_FT = 5
+
+#: SRD 5.2 Jump: while the effect is active the target may spend 10 ft of
+#: movement, once per turn, to make one move of up to 30 ft.
+JUMP_MOVEMENT_COST_FT = 10
+JUMP_DISTANCE_FT = 30
+
+
+def _jump_available(game: Game, combat: Combat, actor_id: CharacterId) -> bool:
+    """True while a ``jump`` effect lets the actor jump this turn.
+
+    The turn-scoped flag lives in ``Combat.jump_used`` and is cleared at the
+    actor's turn start. A speed-zero creature has no movement to spend (the
+    turn's budget is zero and the condition blocks the jump explicitly), and
+    the jump still costs movement, so it never bypasses speed-zero effects.
+    """
+    if actor_id in combat.jump_used:
+        return False
+    if not effects_of_kind(combat, actor_id, "jump"):
+        return False
+    actor = game.characters.get(actor_id)
+    return actor is None or not effects_for(actor).speed_zero
 
 
 class MoveResolver:
@@ -75,13 +97,31 @@ class MoveResolver:
         feet = distance_ft(
             actor_square, proposal.square, diagonal_rule=self._diagonal_rule
         )
-        if feet > combat.economy.remaining_movement_ft():
+        remaining = combat.economy.remaining_movement_ft()
+        if feet > remaining and not self._can_jump(
+            game, combat, proposal.actor_id, feet, remaining
+        ):
             return ValidationResult.reject(
                 f"moving {feet} ft needs more movement than the "
-                f"{combat.economy.remaining_movement_ft()} ft left this turn",
+                f"{remaining} ft left this turn",
                 "action_unavailable",
             )
         return result
+
+    def _can_jump(
+        self,
+        game: Game,
+        combat: Combat,
+        actor_id: CharacterId,
+        feet: int,
+        remaining: int,
+    ) -> bool:
+        """Whether this move is a legal Jump-spell move (10 ft for up to 30)."""
+        return (
+            _jump_available(game, combat, actor_id)
+            and feet <= JUMP_DISTANCE_FT
+            and remaining >= JUMP_MOVEMENT_COST_FT
+        )
 
     def resolve(
         self,
@@ -104,7 +144,13 @@ class MoveResolver:
         feet = distance_ft(
             actor_square, proposal.square, diagonal_rule=self._diagonal_rule
         )
-        combat.economy.use_movement(feet)
+        remaining = combat.economy.remaining_movement_ft()
+        jump = feet > remaining and self._can_jump(
+            game, combat, proposal.actor_id, feet, remaining
+        )
+        combat.economy.use_movement(JUMP_MOVEMENT_COST_FT if jump else feet)
+        if jump:
+            combat.jump_used.add(proposal.actor_id)
         combat.positions[proposal.actor_id] = proposal.square
         collector.record(
             Moved(

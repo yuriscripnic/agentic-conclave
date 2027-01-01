@@ -1125,3 +1125,156 @@ def test_shipped_reactive_buff_spell_rows_are_active() -> None:
     assert set(ruleset.spell("mirror_image").classes) == {"wizard"}
     assert set(ruleset.spell("death_ward").classes) == {"cleric"}
     assert set(ruleset.spell("sanctuary").classes) == {"cleric"}
+
+
+# --- effect-modifier layer Task 5: granted actions and movement ---------------
+
+
+def test_shipped_granted_action_and_movement_spell_rows_are_active() -> None:
+    ruleset = load_ruleset(SHIPPED)
+
+    jump = ruleset.spell("jump")
+    assert not jump.is_deferred and jump.status == "active"
+    assert jump.effect == "buff"
+    assert (
+        jump.level,
+        jump.buff_kind,
+        jump.buff_value,
+        jump.concentration,
+        jump.casting_time,
+        jump.duration_rounds,
+        jump.range_ft,
+    ) == (1, "jump", 0, False, "bonus_action", 10, 5)
+    assert jump.choices == ()
+    assert jump.damage_die_count == 0 and jump.damage_die_size == 0
+    assert set(jump.classes) == {"wizard"}
+
+    strike = ruleset.spell("true_strike")
+    assert not strike.is_deferred and strike.status == "active"
+    assert strike.effect == "weapon_attack"
+    assert (
+        strike.level,
+        strike.casting_time,
+        strike.range_ft,
+        strike.scaling,
+        strike.damage_die_count,
+        strike.damage_die_size,
+        strike.damage_type,
+        strike.concentration,
+        strike.duration_rounds,
+    ) == (0, "action", 0, "cantrip", 0, 6, "radiant", False, 0)
+    assert strike.buff_kind == "" and strike.choices == ()
+    assert set(strike.classes) == {"wizard"}
+
+    breath = ruleset.spell("dragons_breath")
+    assert not breath.is_deferred and breath.status == "active"
+    assert breath.effect == "buff"
+    assert (
+        breath.level,
+        breath.buff_kind,
+        breath.buff_value,
+        breath.concentration,
+        breath.casting_time,
+        breath.duration_rounds,
+        breath.range_ft,
+    ) == (2, "dragons_breath", 2, True, "bonus_action", 10, 5)
+    assert breath.choices == ()
+    assert breath.damage_die_count == 0 and breath.damage_die_size == 0
+    assert set(breath.classes) == {"wizard"}
+
+
+def test_weapon_attack_rows_require_scaling_die_and_damage_type(
+    tmp_path: Path,
+) -> None:
+    def fields(**overrides: object) -> str:
+        base: dict[str, object] = {
+            "spell_id": '"test_strike"',
+            "name": '"Test Strike"',
+            "level": 0,
+            "classes": '["fighter"]',
+            "casting_time": '"action"',
+            "range_ft": 0,
+            "aoe": '""',
+            "concentration": "false",
+            "ritual": "false",
+            "effect": '"weapon_attack"',
+            "damage_die_count": 0,
+            "damage_die_size": 6,
+            "damage_type": '"radiant"',
+            "scaling": '"cantrip"',
+            "save_ability": '""',
+            "save_success": '""',
+            "condition": '""',
+            "duration_rounds": 0,
+            "status": '"active"',
+        }
+        base.update(overrides)
+        return _spell_row(base)
+
+    ok_dir = tmp_path / "ok"
+    ok_dir.mkdir()
+    ruleset = load_ruleset(_minimal_ruleset(ok_dir, {"spells.toml": fields()}))
+    spell = ruleset.spell("test_strike")
+    assert spell.effect == "weapon_attack"
+    assert spell.damage_die_count == 0 and spell.damage_die_size == 6
+    assert spell.damage_type == "radiant"
+    assert spell.scaling == "cantrip"
+
+    cases = {
+        "weapon-dice": {"damage_die_count": 1},
+        "bad-die": {"damage_die_size": 5},
+        "missing-type": {"damage_type": '""'},
+        "unknown-type": {"damage_type": '"banana"'},
+    }
+    for name, overrides in cases.items():
+        directory = tmp_path / name
+        directory.mkdir()
+        with pytest.raises(RulesetError):
+            load_ruleset(
+                _minimal_ruleset(directory, {"spells.toml": fields(**overrides)})
+            )
+
+
+def test_dragons_breath_buff_requires_scaling_dice_value(tmp_path: Path) -> None:
+    def fields(**overrides: object) -> str:
+        base: dict[str, object] = {
+            "spell_id": '"test_breath"',
+            "name": '"Test Breath"',
+            "level": 2,
+            "classes": '["fighter"]',
+            "casting_time": '"bonus_action"',
+            "range_ft": 5,
+            "aoe": '""',
+            "concentration": "true",
+            "ritual": "false",
+            "effect": '"buff"',
+            "damage_die_count": 0,
+            "damage_die_size": 0,
+            "damage_type": '""',
+            "scaling": '"none"',
+            "save_ability": '""',
+            "save_success": '""',
+            "condition": '""',
+            "duration_rounds": 10,
+            "buff_kind": '"dragons_breath"',
+            "buff_value": 2,
+            "status": '"active"',
+        }
+        base.update(overrides)
+        return _spell_row(base)
+
+    ok_dir = tmp_path / "ok"
+    ok_dir.mkdir()
+    ruleset = load_ruleset(_minimal_ruleset(ok_dir, {"spells.toml": fields()}))
+    spell = ruleset.spell("test_breath")
+    assert spell.buff_kind == "dragons_breath"
+    assert spell.buff_value == 2
+
+    bad_dir = tmp_path / "bad"
+    bad_dir.mkdir()
+    with pytest.raises(RulesetError, match="buff_value"):
+        load_ruleset(
+            _minimal_ruleset(
+                bad_dir, {"spells.toml": fields(buff_value=0)}
+            )
+        )

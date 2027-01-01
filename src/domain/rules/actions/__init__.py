@@ -13,6 +13,7 @@ from domain.rules.actions.base import (
     ActionEconomy,
     ActionType,
     AttackProposal,
+    BreathWeaponProposal,
     GenericActionProposal,
     MoveProposal,
     OpportunityAttackProposal,
@@ -24,6 +25,7 @@ _LAZY = (
     "ActionResolver",
     "AbilityCheckResolver",
     "AttackResolver",
+    "BreathWeaponResolver",
     "DashResolver",
     "DisengageResolver",
     "DodgeResolver",
@@ -51,6 +53,8 @@ __all__ = [
     "AbilityCheckResolver",
     "AttackProposal",
     "AttackResolver",
+    "BreathWeaponProposal",
+    "BreathWeaponResolver",
     "DashResolver",
     "DisengageResolver",
     "DodgeResolver",
@@ -93,6 +97,10 @@ def __getattr__(name: str):  # noqa: ANN202 - PEP 562 hook
         from domain.rules.actions.spell_cast import SpellCastResolver
 
         return SpellCastResolver
+    if name == "BreathWeaponResolver":
+        from domain.rules.actions.breath import BreathWeaponResolver
+
+        return BreathWeaponResolver
     if name == "AbilityCheckResolver":
         from domain.rules.actions.checks_actions import AbilityCheckResolver
 
