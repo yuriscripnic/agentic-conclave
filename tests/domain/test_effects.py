@@ -1094,3 +1094,25 @@ def test_until_turn_start_effects_expire_at_turn_start_and_skip_tick() -> None:
     assert tick_duration_effects(combat, target.id) == [timed]
     assert forced.rounds_remaining == 1
     assert forced in active_effects(combat, target.id)
+
+
+def test_mobility_effect_kinds_and_combine_fields() -> None:
+    assert EFFECT_KINDS["fly"] == EffectModifiers(
+        movement_modes=frozenset({"fly"})
+    )
+    assert EFFECT_KINDS["spider_climb"] == EffectModifiers(
+        movement_modes=frozenset({"climb"})
+    )
+    assert EFFECT_KINDS["levitate"] == EffectModifiers(
+        movement_modes=frozenset({"levitate"}), speed_zero=True
+    )
+    combined = combine_modifiers(
+        (
+            EffectModifiers(movement_modes=frozenset({"fly"})),
+            EffectModifiers(
+                movement_modes=frozenset({"climb"}), speed_zero=True
+            ),
+        )
+    )
+    assert combined.movement_modes == frozenset({"fly", "climb"})
+    assert combined.speed_zero is True

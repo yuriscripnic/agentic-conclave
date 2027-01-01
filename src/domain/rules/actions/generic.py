@@ -25,8 +25,7 @@ from domain.rules.actions.base import (
     ValidationResult,
 )
 from domain.rules.actions.protocol import validate_turn
-from domain.rules.conditions import effects_for
-from domain.rules.effects import speed_bonus, speed_doubled
+from domain.rules.mobility import effective_speed_ft
 from domain.space.geometry import distance_ft
 from domain.world.game import Game
 
@@ -95,13 +94,7 @@ class DashResolver(_TurnEffectResolver):
         collector: EventCollector,
     ) -> None:
         actor = game.characters[proposal.actor_id]
-        if effects_for(actor).speed_zero:
-            dash_speed = 0
-        else:
-            dash_speed = actor.speed_ft
-            if speed_doubled(combat, proposal.actor_id):
-                dash_speed *= 2
-            dash_speed += speed_bonus(combat, proposal.actor_id)
+        dash_speed = effective_speed_ft(combat, actor)
         combat.economy.movement_budget_ft += dash_speed
         collector.record(DashResolved(character_id=proposal.actor_id))
 

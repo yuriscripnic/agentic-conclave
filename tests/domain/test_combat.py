@@ -24,7 +24,12 @@ from domain.combat.state import (
 from domain.common.errors import AgentDecisionFailedError, ValidationError
 from domain.common.ids import CampaignId, CharacterId, GameId
 from domain.events.collector import EventCollector
-from domain.rules.actions import ActionEconomy, AttackProposal
+from domain.rules.actions import (
+    ActionEconomy,
+    ActionType,
+    AttackProposal,
+    GenericActionProposal,
+)
 from domain.rules.conditions import ActiveCondition, ConditionType
 from domain.rules.dice import DiceRoller
 from domain.rules.effects import EFFECT_KINDS, active_effects
@@ -2082,6 +2087,54 @@ def test_speed_buff_does_not_override_speed_zero() -> None:
     engine.advance_turn(game, combat, collector)
     engine.advance_turn(game, combat, collector)
 
+    assert combat.economy.movement_budget_ft == 0
+
+
+def test_fly_effect_sets_the_turn_budget_and_dash_adds_fly_speed() -> None:
+    game, engine, combat, collector, fighter = _buff_setup_fighter_first()
+    combat.effects[fighter.id] = [
+        ActiveEffect(
+            spell_id="fly",
+            caster_id=fighter.id,
+            target_id=fighter.id,
+            kind="fly",
+            modifiers=EFFECT_KINDS["fly"],
+            value=60,
+            rounds_remaining=None,
+        )
+    ]
+
+    engine.advance_turn(game, combat, collector)
+    engine.advance_turn(game, combat, collector)
+
+    assert combat.active_actor() == fighter.id
+    assert combat.economy.movement_budget_ft == 60
+
+    dash = GenericActionProposal(
+        actor_id=fighter.id, action_type=ActionType.DASH
+    )
+    assert engine.resolve(game, combat, dash, collector).valid
+    assert combat.economy.movement_budget_ft == 120
+
+
+def test_levitate_effect_zeroes_the_turn_budget() -> None:
+    game, engine, combat, collector, fighter = _buff_setup_fighter_first()
+    combat.effects[fighter.id] = [
+        ActiveEffect(
+            spell_id="levitate",
+            caster_id=fighter.id,
+            target_id=fighter.id,
+            kind="levitate",
+            modifiers=EFFECT_KINDS["levitate"],
+            value=0,
+            rounds_remaining=None,
+        )
+    ]
+
+    engine.advance_turn(game, combat, collector)
+    engine.advance_turn(game, combat, collector)
+
+    assert combat.active_actor() == fighter.id
     assert combat.economy.movement_budget_ft == 0
 
 

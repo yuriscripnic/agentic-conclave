@@ -17,6 +17,7 @@ from domain.combat.engine import CombatEngine
 from domain.combat.state import ActiveHitPointBonus, CombatStatus, DeathSaveTracker
 from domain.common.ids import CampaignId, CharacterId, GameId
 from domain.rules.effects import (
+    EFFECT_KINDS,
     active_effects,
     modifiers_for,
     save_roll_mode,
@@ -38,6 +39,7 @@ from domain.rules.classes import ClassData
 from domain.rules.conditions import ActiveCondition, ConditionType, find
 from domain.rules.defense import effective_ac
 from domain.rules.dice import DiceRoller, RollMode
+from domain.rules.mobility import effective_speed_ft, movement_modes
 from domain.rules.spells import (
     SlotTable,
     SpellData,
@@ -6512,3 +6514,214 @@ def test_aid_wakes_a_stabilized_zero_hp_ally(ruleset):
             "reason": "removed",
         }
     ]
+
+
+# --- mobility and teleport Task 1: fly, levitate, spider_climb -------------------
+
+
+def _mobility_wizard(level: int = 7) -> Character:
+    wizard = Character(
+        id=CharacterId.generate(),
+        name="Wex",
+        character_type=CharacterType.PLAYER_CHARACTER,
+        character_class=CharacterClass.WIZARD,
+        level=level,
+        ability_scores=AbilityScores(
+            strength=8,
+            dexterity=13,
+            constitution=12,
+            intelligence=16,
+            wisdom=10,
+            charisma=10,
+        ),
+        armor_class=12,
+        speed_ft=30,
+        hit_points=HitPoints(current=10 * level, maximum=10 * level),
+    )
+    wizard.prepare_spells(
+        cantrips=("fire_bolt",),
+        prepared=("fly", "spider_climb", "levitate"),
+    )
+    return wizard
+
+
+def _mobility_scene(
+    ruleset,
+    seed: int,
+    *party,
+    enemy: Character | None = None,
+    board: Board | None = None,
+    spawns: Spawns | None = None,
+):
+    goblin = enemy if enemy is not None else _goblin()
+    game = _game(*party, goblin)
+    engine = CombatEngine(DiceRoller(seed=seed), ruleset=ruleset)
+    collector = EventCollector(game_id=game.game_id)
+    combat = engine.start(
+        game,
+        (*game.party_ids, *game.enemy_ids),
+        collector,
+        board=board,
+        spawns=spawns,
+    )
+    _seat_first(combat, party[0])
+    collector.drain()
+    return engine, combat, collector, game, goblin
+
+
+def test_fly_grants_sixty_foot_fly_speed_and_upcasts_plus_twenty(ruleset):
+    wizard = _mobility_wizard(level=7)
+    ally = _buff_ally()
+    engine, combat, collector, game, goblin = _mobility_scene(
+        ruleset, 1, wizard, ally
+    )
+    rejected = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=wizard.id,
+            spell_id="fly",
+            slot_level=3,
+            target_id=goblin.id,
+        ),
+        collector,
+    )
+    assert (rejected.valid, rejected.error_code) == (False, "invalid_target")
+
+    proposal = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="fly",
+        slot_level=3,
+        target_id=ally.id,
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid, result.reason
+    effect = active_effects(combat, ally.id)[0]
+    assert effect.kind == "fly" and effect.value == 60
+    assert effect.concentration is True and effect.rounds_remaining is None
+    assert wizard.concentrating_on == "fly"
+    assert movement_modes(combat, ally.id) == frozenset({"walk", "fly"})
+    assert effective_speed_ft(combat, ally) == 60
+    while combat.active_actor() != ally.id:
+        engine.advance_turn(game, combat, collector)
+    assert combat.economy.movement_budget_ft == 60
+
+    while combat.active_actor() != wizard.id:
+        engine.advance_turn(game, combat, collector)
+    upcast = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="fly",
+        slot_level=4,
+        target_id=ally.id,
+    )
+    result = engine.resolve(game, combat, upcast, collector)
+    assert result.valid, result.reason
+    assert active_effects(combat, ally.id)[0].value == 80
+    assert effective_speed_ft(combat, ally) == 80
+    while combat.active_actor() != ally.id:
+        engine.advance_turn(game, combat, collector)
+    assert combat.economy.movement_budget_ft == 80
+
+
+def test_levitate_failed_con_save_suspends_target_and_stops_movement(ruleset):
+    wizard = _mobility_wizard(level=7)
+    seed = _seed_after(2, [5])
+    board = Board(width=10, height=10)
+    spawns = Spawns(party=(Square(0, 0),), enemies=(Square(1, 0),))
+    engine, combat, collector, game, goblin = _mobility_scene(
+        ruleset, seed, wizard, board=board, spawns=spawns
+    )
+    proposal = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="levitate",
+        slot_level=2,
+        target_id=goblin.id,
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid, result.reason
+    saves = _payloads(collector, "spell_save_resolved")
+    assert saves[-1]["spell_id"] == "levitate"
+    assert saves[-1]["success"] is False
+
+    effect = active_effects(combat, goblin.id)[0]
+    assert effect.kind == "levitate"
+    assert effect.modifiers == EFFECT_KINDS["levitate"]
+    assert effect.modifiers.speed_zero is True
+    assert effect.concentration is True and effect.caster_id == wizard.id
+    assert wizard.concentrating_on == "levitate"
+    assert "levitate" in movement_modes(combat, goblin.id)
+    assert effective_speed_ft(combat, goblin) == 0
+
+    while combat.active_actor() != goblin.id:
+        engine.advance_turn(game, combat, collector)
+    assert combat.economy.movement_budget_ft == 0
+    move = engine.resolve(
+        game,
+        combat,
+        MoveProposal(actor_id=goblin.id, square=Square(2, 0)),
+        collector,
+    )
+    assert (move.valid, move.error_code) == (False, "action_unavailable")
+    assert "movement" in move.reason
+    assert combat.positions[goblin.id] == Square(1, 0)
+    assert combat.economy.movement_used_ft == 0
+
+    assert engine.apply_condition(
+        game,
+        combat,
+        collector,
+        wizard.id,
+        ActiveCondition(type=ConditionType.STUNNED),
+    ).valid
+    assert wizard.concentrating_on is None
+    assert active_effects(combat, goblin.id) == []
+    assert effective_speed_ft(combat, goblin) == goblin.speed_ft
+    assert "walk" in movement_modes(combat, goblin.id)
+
+    # A condition speed-zero leaves no movement mode at all.
+    goblin.add_condition(ActiveCondition(type=ConditionType.RESTRAINED))
+    blocked = engine.resolve(
+        game,
+        combat,
+        MoveProposal(actor_id=goblin.id, square=Square(2, 0)),
+        collector,
+    )
+    assert (blocked.valid, blocked.error_code) == (False, "action_unavailable")
+    assert "has no movement mode" in blocked.reason
+
+
+def test_spider_climb_grants_climb_mode_and_concentration_break_ends_it(ruleset):
+    wizard = _mobility_wizard(level=7)
+    ally = _buff_ally()
+    engine, combat, collector, game, _goblin = _mobility_scene(
+        ruleset, 1, wizard, ally
+    )
+    proposal = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="spider_climb",
+        slot_level=2,
+        target_id=ally.id,
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid, result.reason
+    effect = active_effects(combat, ally.id)[0]
+    assert effect.kind == "spider_climb" and effect.value == 0
+    assert effect.concentration is True and effect.rounds_remaining is None
+    assert wizard.concentrating_on == "spider_climb"
+    assert movement_modes(combat, ally.id) == frozenset({"walk", "climb"})
+    assert effective_speed_ft(combat, ally) == ally.speed_ft
+    while combat.active_actor() != ally.id:
+        engine.advance_turn(game, combat, collector)
+    assert combat.economy.movement_budget_ft == ally.speed_ft == 30
+
+    assert engine.apply_condition(
+        game,
+        combat,
+        collector,
+        wizard.id,
+        ActiveCondition(type=ConditionType.STUNNED),
+    ).valid
+    assert wizard.concentrating_on is None
+    assert active_effects(combat, ally.id) == []
+    assert movement_modes(combat, ally.id) == frozenset({"walk"})
+    assert effective_speed_ft(combat, ally) == ally.speed_ft

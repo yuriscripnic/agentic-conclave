@@ -643,6 +643,7 @@ def _spell(row: dict[str, Any], where: str, spell_id: str) -> SpellData:
     _revive_shape(where, effect, concentration, scaling, duration_rounds)
     buff_kind = _buff_kind(row, where, spell_id, effect)
     buff_value = _buff_value(row, where, effect, buff_kind)
+    buff_value_per_slot = _buff_value_per_slot(row, where, effect)
     choices = _choices(row, where, effect, buff_kind)
     _buff_duration(
         where, effect, concentration, duration_rounds, until_turn_start
@@ -704,6 +705,7 @@ def _spell(row: dict[str, Any], where: str, spell_id: str) -> SpellData:
         hp_bonus_per_slot=hp_bonus_per_slot,
         buff_kind=buff_kind,
         buff_value=buff_value,
+        buff_value_per_slot=buff_value_per_slot,
         choices=choices,
         initial_condition=initial_condition,
         stage_fail_threshold=stage_fail_threshold,
@@ -769,6 +771,19 @@ def _buff_value(
         raise RulesetError(
             f"{where} buff_value must be >= 1 for buff_kind 'dragons_breath' "
             f"(base scaling dice count), got {value}"
+        )
+    return value
+
+
+def _buff_value_per_slot(row: dict[str, Any], where: str, effect: str) -> int:
+    """Per-slot buff scaling (mobility row 36): non-negative, buff rows only."""
+    if "buff_value_per_slot" not in row:
+        return 0
+    value = _non_negative(row, "buff_value_per_slot", where, default=0)
+    if effect not in {"buff", "save_buff", "aoe_save_buff"}:
+        raise RulesetError(
+            f"{where} buff_value_per_slot is only valid on buff rows, "
+            f"got effect {effect!r}"
         )
     return value
 
@@ -1485,9 +1500,10 @@ def _save_success(row: dict[str, Any], where: str, spell_id: str) -> str:
     value = _optional_string(row, "save_success", where)
     effect = _row_effect(row)
     if effect == "save_buff":
-        if value:
+        if value and value != "none":
             raise RulesetError(
-                f"{where} save_success must be empty for effect {effect!r}"
+                f"{where} save_success must be empty or 'none' for effect "
+                f"{effect!r}"
             )
     elif effect in _SAVE_EFFECTS:
         if value and value not in SAVE_SUCCESSES:

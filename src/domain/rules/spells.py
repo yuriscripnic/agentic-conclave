@@ -113,6 +113,9 @@ class SpellData:
     # points for ac, 0 for haste — its riders are fixed).
     buff_kind: str = ""
     buff_value: int = 0
+    # Per-slot buff_value scaling (mobility row 36): added to buff_value for
+    # each slot level above the spell's level (fly: +20/slot above 3).
+    buff_value_per_slot: int = 0
     # Closed per-spell choice values (effect-modifier-layer design §4): empty
     # for rows without a choice; a choice-bearing buff_kind requires them.
     choices: tuple[str, ...] = ()
@@ -200,6 +203,11 @@ class SpellData:
             raise ValidationError(
                 f"spell {self.spell_id!r} buff_value must be non-negative, "
                 f"got {self.buff_value}"
+            )
+        if self.buff_value_per_slot < 0:
+            raise ValidationError(
+                f"spell {self.spell_id!r} buff_value_per_slot must be "
+                f"non-negative, got {self.buff_value_per_slot}"
             )
         if any(
             not isinstance(choice, str) or not choice.strip()

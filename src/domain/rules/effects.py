@@ -56,6 +56,8 @@ class EffectModifiers:
     save_advantage_vs_damage_types: frozenset[str] = frozenset()
     save_advantage_vs_conditions: frozenset[str] = frozenset()
     ignores_difficult_terrain: bool = False
+    movement_modes: frozenset[str] = frozenset()
+    speed_zero: bool = False
 
 
 def _combine_dice(pairs: Iterable[tuple[int, int]]) -> tuple[int, int]:
@@ -120,6 +122,8 @@ def combine_modifiers(rows: Iterable[EffectModifiers]) -> EffectModifiers:
         save_advantage_vs_damage_types=union("save_advantage_vs_damage_types"),
         save_advantage_vs_conditions=union("save_advantage_vs_conditions"),
         ignores_difficult_terrain=any_of("ignores_difficult_terrain"),
+        movement_modes=union("movement_modes"),
+        speed_zero=any_of("speed_zero"),
     )
 
 
@@ -195,6 +199,12 @@ EFFECT_KINDS: dict[str, EffectModifiers] = {
     # Reaction-economy: shield's +5 AC until the start of the caster's next
     # turn.
     "shield": EffectModifiers(ac_bonus=5),
+    # Mobility and teleport (row 36): movement modes and speed zero.
+    "fly": EffectModifiers(movement_modes=frozenset({"fly"})),
+    "spider_climb": EffectModifiers(movement_modes=frozenset({"climb"})),
+    "levitate": EffectModifiers(
+        movement_modes=frozenset({"levitate"}), speed_zero=True
+    ),
 }
 
 #: fire_shield choice (the resisted type) -> the other type the retaliation

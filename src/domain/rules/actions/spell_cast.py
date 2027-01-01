@@ -1153,7 +1153,9 @@ class SpellCastResolver:
         if not spell.buff_kind:
             return  # bless keeps its dedicated d4 path (R9 9b)
         modifiers = effect_modifiers_for(spell.buff_kind, proposal.choice)
-        value = spell.buff_value
+        value = spell.buff_value + spell.buff_value_per_slot * (
+            proposal.slot_level - spell.level
+        )
         save_dc = self._dc(actor) if spell.buff_kind == "sanctuary" else 0
         if spell.buff_kind == "magic_weapon":
             bonus = magic_weapon_bonus(proposal.slot_level)

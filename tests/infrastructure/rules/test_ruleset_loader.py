@@ -2365,3 +2365,85 @@ def test_shipped_reaction_spell_rows_are_active() -> None:
     assert ruleset.spell("feather_fall").duration_rounds == 10
     assert ruleset.spell("counterspell").range_ft == 60
     assert ruleset.spell("counterspell").level == 3
+
+
+# --- mobility Task 1: buff_value_per_slot ------------------------------------
+
+
+def test_buff_value_per_slot_validated_on_buff_rows_only(
+    tmp_path: Path,
+) -> None:
+    buff = _load_spell(
+        tmp_path,
+        "buff",
+        _reactive_buff_fields(
+            spell_id='"test_fly"',
+            name='"Test Fly"',
+            level=3,
+            range_ft=5,
+            concentration="true",
+            duration_rounds=100,
+            buff_kind='"fly"',
+            buff_value=60,
+            buff_value_per_slot=20,
+            choices=None,
+        ),
+    ).spell("test_fly")
+    assert buff.buff_value == 60 and buff.buff_value_per_slot == 20
+
+    saved = _load_spell(
+        tmp_path,
+        "save_buff",
+        _save_buff_fields(
+            spell_id='"test_lev"',
+            name='"Test Lev"',
+            save_ability='"con"',
+            save_success='"none"',
+            targets_count=1,
+            buff_kind='"levitate"',
+            buff_value_per_slot=0,
+        ),
+    ).spell("test_lev")
+    assert saved.buff_value_per_slot == 0
+
+    plain = _load_spell(
+        tmp_path,
+        "plain",
+        _reactive_buff_fields(
+            spell_id='"test_plain"',
+            name='"Test Plain"',
+            level=3,
+            range_ft=5,
+            concentration="true",
+            duration_rounds=100,
+            buff_kind='"fly"',
+            buff_value=60,
+            choices=None,
+        ),
+    ).spell("test_plain")
+    assert plain.buff_value_per_slot == 0
+
+    base_buff = dict(
+        level=3,
+        range_ft=5,
+        concentration="true",
+        duration_rounds=100,
+        buff_kind='"fly"',
+        buff_value=60,
+        choices=None,
+    )
+    cases = {
+        "negative": _reactive_buff_fields(
+            spell_id='"bad_neg"', name='"Bad Neg"',
+            buff_value_per_slot=-1, **base_buff,
+        ),
+        "non-int": _reactive_buff_fields(
+            spell_id='"bad_str"', name='"Bad Str"',
+            buff_value_per_slot='"20"', **base_buff,
+        ),
+        "utility": _utility_fields(buff_value_per_slot=5),
+        "utility-zero": _utility_fields(buff_value_per_slot=0),
+    }
+    for name, fields in cases.items():
+        with pytest.raises(RulesetError, match="buff_value_per_slot"):
+            _load_spell(tmp_path, name, fields)

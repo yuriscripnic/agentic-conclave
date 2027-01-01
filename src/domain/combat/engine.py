@@ -95,10 +95,9 @@ from domain.rules.effects import (
     expire_turn_start_effects,
     modifiers_for,
     remove_effect_entry,
-    speed_bonus,
-    speed_doubled,
     tick_duration_effects,
 )
+from domain.rules.mobility import effective_speed_ft
 from domain.rules.ruleset import Ruleset
 from domain.rules.spells import bless_d4_bonus
 from domain.space.board import Board, Spawns
@@ -408,14 +407,8 @@ class CombatEngine:
                 combat.round_number += 1
             combat.turn_index = index
             self._auto_clear_grapple(game, combat, collector, candidate)
-            economy = game.characters[candidate]
-            if effects_for(economy).speed_zero:
-                speed = 0
-            else:
-                speed = economy.speed_ft
-                if speed_doubled(combat, candidate):
-                    speed *= 2
-                speed += speed_bonus(combat, candidate)
+            candidate_character = game.characters[candidate]
+            speed = effective_speed_ft(combat, candidate_character)
             combat.economy = ActionEconomy(movement_budget_ft=speed)
             combat.clear_turn_effects(candidate)
             # Effects lasting until the start of their owner's next turn

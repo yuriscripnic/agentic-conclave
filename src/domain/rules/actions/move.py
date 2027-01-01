@@ -39,6 +39,7 @@ from domain.rules.actions.base import (
 from domain.rules.actions.protocol import validate_turn
 from domain.rules.conditions import effects_for
 from domain.rules.effects import effects_of_kind
+from domain.rules.mobility import movement_modes
 from domain.space.geometry import distance_ft, line_of_sight
 from domain.space.square import Square
 from domain.world.game import Game
@@ -96,6 +97,13 @@ class MoveResolver:
             return ValidationResult.reject(
                 f"{proposal.actor_id} has no position on the battle map",
                 "invalid_action",
+            )
+        actor = game.characters.get(proposal.actor_id)
+        if not movement_modes(
+            combat, proposal.actor_id, character=actor
+        ):
+            return ValidationResult.reject(
+                "the mover has no movement mode", "action_unavailable"
             )
         if not combat.board.in_bounds(proposal.square):
             return ValidationResult.reject(
