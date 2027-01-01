@@ -34,7 +34,16 @@ from domain.character.weapon import Weapon
 from domain.combat.engine import CombatEngine
 from domain.combat.healing import heal_and_wake
 from domain.combat.policy import SimpleMeleeEnemyPolicy
-from domain.combat.state import Combat, CombatStatus, OpportunityAttackTrigger
+from domain.combat.state import (
+    Combat,
+    CombatStatus,
+    OpportunityAttackTrigger,
+    ReactionSpellTrigger,
+    ReactionTrigger,
+    ReadiedActionTrigger,
+    SuspendedSpellCast,
+    SuspendedWeaponAttack,
+)
 from domain.common.errors import (
     AgentDecisionFailedError,
     CombatNotActiveError,
@@ -54,7 +63,6 @@ from domain.events.events import (
     ItemGained,
     LevelGained,
     LongRestCompleted,
-    OpportunityAttackDeclined,
     ShortRestCompleted,
     SpellCast,
     SpellEffectApplied,
@@ -67,8 +75,12 @@ from domain.rules.actions import (
     GenericActionProposal,
     MoveProposal,
     OpportunityAttackProposal,
+    ReactionSpellProposal,
+    ReadiedAttackProposal,
     SpellCastProposal,
+    build_reaction_proposal,
 )
+from domain.rules.actions.reaction import ReactionProposal
 from domain.rules.conditions import ConditionType
 from domain.rules.dice import DiceRoller
 from domain.rules.errors import RulesetError, UnknownRuleEntry
@@ -110,12 +122,65 @@ def _weapon_from_spec(spec: WeaponSpec) -> Weapon:
     )
 
 
+def _trigger_owner(trigger: ReactionTrigger) -> CharacterId:
+    """The combatant entitled to answer a trigger (spec §2.1)."""
+    if isinstance(trigger, OpportunityAttackTrigger):
+        return trigger.enemy_id
+    return trigger.actor_id
+
+
+def _proposal_matches_trigger(
+    trigger: ReactionTrigger, proposal: ReactionProposal
+) -> bool:
+    """Application-side guard: a decider may only answer the trigger it was given."""
+    if isinstance(trigger, OpportunityAttackTrigger):
+        return (
+            isinstance(proposal, OpportunityAttackProposal)
+            and proposal.actor_id == trigger.enemy_id
+            and proposal.target_id == trigger.mover_id
+        )
+    if isinstance(trigger, ReadiedActionTrigger):
+        return (
+            isinstance(proposal, ReadiedAttackProposal)
+            and proposal.actor_id == trigger.actor_id
+            and proposal.target_id == trigger.target_id
+        )
+    if isinstance(trigger, ReactionSpellTrigger):
+        if not (
+            isinstance(proposal, ReactionSpellProposal)
+            and proposal.actor_id == trigger.actor_id
+            and proposal.spell_id == trigger.spell_id
+        ):
+            return False
+        if trigger.spell_id == "shield":
+            return proposal.target_id == trigger.actor_id and not proposal.target_ids
+        if trigger.spell_id == "counterspell":
+            return proposal.target_id == trigger.source_id and not proposal.target_ids
+        if trigger.spell_id == "feather_fall":
+            return (
+                proposal.target_id is None
+                and proposal.target_ids == trigger.falling_ids[:5]
+            )
+        return False
+    return False
+
+
+def _suspension_triggers(suspension: object) -> tuple[ReactionTrigger, ...]:
+    if isinstance(suspension, SuspendedWeaponAttack):
+        return (suspension.trigger,)
+    if isinstance(suspension, SuspendedSpellCast):
+        return tuple(suspension.triggers)
+    return ()
+
+
 class ReactionDecider(Protocol):
-    """Application port: decide an enemy's reaction through the agent pipeline."""
+    """Application port: decide any reaction trigger through the agent pipeline."""
 
     def decide(
-        self, game: Game, combat: Combat, trigger: OpportunityAttackTrigger
-    ) -> OpportunityAttackProposal | None: ...
+        self, game: Game, combat: Combat, trigger: ReactionTrigger
+    ) -> ReactionProposal | None: ...
+
+    def is_agent_controlled(self, actor_id: CharacterId) -> bool: ...
 
 
 class GameService:
@@ -143,6 +208,9 @@ class GameService:
         # Reaction-economy §2.6: enemy-held triggers are answered by the
         # agent pipeline; without a decider the deterministic fallback is decline.
         self._reaction_decider = reaction_decider
+        # Reaction-economy completion §6.1: what to finish once any reaction
+        # suspension clears ("player_action" | "enemy_chain"), per game.
+        self._pending_completion: dict[GameId, str] = {}
 
     # -- helpers ---------------------------------------------------------
 
@@ -330,6 +398,7 @@ class GameService:
             spawns=spawns,
         )
         self._combats[game.game_id] = combat
+        self._pending_completion.pop(game.game_id, None)
 
     def submit_action(self, command: SubmitActionCommand) -> TurnReport:
         game = self._game(command.game_id)
@@ -338,19 +407,27 @@ class GameService:
         combat = self._combats.get(command.game_id)
         if combat is None:
             raise CombatNotActiveError("no active combat for this game")
+        if combat.suspended_resolution is not None:
+            # Reaction-economy §2.2: a reaction window owns the resolution; no
+            # action may mutate state until it is answered.
+            return TurnReport(
+                game_id=str(command.game_id),
+                accepted=False,
+                error_code="reaction_pending",
+                reason="a reaction is pending before actions can resume",
+                events=[],
+                view=self.get_view(command.game_id),
+                game_over=False,
+            )
 
+        collector = self._collector(game)
+        engine = self._engine(game)
         # R5: a dying (or stabilized — 0 hp, not dead) active actor proposes
         # nothing; their turn auto-passes, rolling the death save at its end.
         if self._active_actor_is_down(game, combat, command.actor_id):
-            collector = self._collector(game)
-            engine = self._engine(game)
-            if combat.status is CombatStatus.ACTIVE:
-                engine.advance_turn(game, combat, collector)
-                self._run_enemy_chain(game, combat, engine, collector)
-            game_over = combat.status is CombatStatus.ENDED
-            if game_over:
-                combat.pending_reactions.clear()
-                game.mark_ended()
+            self._pending_completion[game.game_id] = "player_action"
+            self._finish_resolution(game, combat, engine, collector)
+            game_over = self._finalize_combat(game, combat)
             events = self._persist(game)
             return TurnReport(
                 game_id=str(command.game_id),
@@ -363,23 +440,14 @@ class GameService:
             )
 
         proposal = self._proposal_from(command)
-        collector = self._collector(game)
-        engine = self._engine(game)
-
         result = engine.resolve(game, combat, proposal, collector)
         if result.valid:
             # A rejected proposal must not mutate state (CLAUDE.md §28): no turn
             # advance and no enemy chain — the game waits for a legal action.
-            if isinstance(proposal, MoveProposal):
-                self._drain_pending_reactions(game, combat, collector)
-            if combat.status is CombatStatus.ACTIVE:
-                engine.advance_turn(game, combat, collector)
-            self._run_enemy_chain(game, combat, engine, collector)
+            self._pending_completion[game.game_id] = "player_action"
+            self._finish_resolution(game, combat, engine, collector)
 
-        game_over = combat.status is CombatStatus.ENDED
-        if game_over:
-            combat.pending_reactions.clear()
-            game.mark_ended()
+        game_over = self._finalize_combat(game, combat)
         events = self._persist(game)
         return TurnReport(
             game_id=str(command.game_id),
@@ -391,71 +459,148 @@ class GameService:
             game_over=game_over,
         )
 
+    def _clear_reaction_state(self, game_id: GameId, combat: Combat) -> None:
+        combat.pending_reactions.clear()
+        combat.suspended_resolution = None
+        self._pending_completion.pop(game_id, None)
+
+    def _finalize_combat(self, game: Game, combat: Combat) -> bool:
+        if combat.status is not CombatStatus.ENDED:
+            return False
+        self._clear_reaction_state(game.game_id, combat)
+        game.mark_ended()
+        return True
+
+    def _finish_resolution(
+        self,
+        game: Game,
+        combat: Combat,
+        engine: CombatEngine,
+        collector: EventCollector,
+    ) -> None:
+        """Drain AI reactions, then finish the pending turn/chain step (§6.1).
+
+        A suspended resolution pauses everything: the pending completion stays
+        recorded until the blocking trigger is answered by ``submit_reaction``
+        (or resolved by the AI drain).
+        """
+        game_id = game.game_id
+        if combat.status is not CombatStatus.ACTIVE:
+            self._clear_reaction_state(game_id, combat)
+            return
+        self._drain_pending_reactions(game, combat, collector)
+        if combat.status is not CombatStatus.ACTIVE:
+            self._clear_reaction_state(game_id, combat)
+            return
+        if combat.suspended_resolution is not None:
+            return
+        completion = self._pending_completion.pop(game_id, None)
+        if completion not in ("player_action", "enemy_chain"):
+            return
+        # The action (or paused enemy-chain step) is finished: close its turn
+        # and run any consecutive enemy turns until a party actor or a pause.
+        if combat.status is CombatStatus.ACTIVE:
+            engine.advance_turn(game, combat, collector)
+        if combat.status is CombatStatus.ACTIVE:
+            self._run_enemy_chain(game, combat, engine, collector)
+
+    def _is_ai_owned(self, game: Game, actor_id: CharacterId) -> bool:
+        """Enemy-side actors and agent-controlled party members (§6.1)."""
+        if game.side_of(actor_id) == "enemies":
+            return True
+        if self._reaction_decider is None:
+            return False
+        is_agent = getattr(self._reaction_decider, "is_agent_controlled", None)
+        return bool(is_agent(actor_id)) if is_agent is not None else False
+
     def _drain_pending_reactions(
         self,
         game: Game,
         combat: Combat,
         collector: EventCollector,
     ) -> None:
-        """Answer pending triggers in the order they were raised (design §2.6).
+        """Answer AI-owned triggers in queue order through the engine (§6.1).
 
-        Enemy-side (AI) triggers go through the wired agent decision pipeline
-        (``ReactionTurnService``); its proposal is resolved here through the
-        normal engine reaction path, and a decline, model failure, invalid
-        decision, or retry exhaustion records ``OpportunityAttackDeclined``
-        (the deterministic fallback is always decline). Each enemy trigger is
-        popped before its decision so a crash cannot replay it. Party-held
-        triggers stay queued for ``submit_reaction`` and surface in the view.
-        If combat ends, every leftover trigger is discarded.
+        Human party triggers stay queued for ``submit_reaction``. An AI
+        trigger is answered via the wired decider (fallback decline on None,
+        error, mismatch, or model failure); enemies without a decider decline
+        immediately through the engine's reaction path. A human-owned trigger
+        of the active suspension stops the drain so the combat stays
+        suspended. If combat ends, all leftover reaction state is cleared.
         """
         if combat.status is not CombatStatus.ACTIVE:
-            combat.pending_reactions.clear()
+            self._clear_reaction_state(game.game_id, combat)
             return
         engine = self._engine(game)
-        index = 0
-        while index < len(combat.pending_reactions):
+        while combat.status is CombatStatus.ACTIVE:
+            suspension = combat.suspended_resolution
+            if suspension is not None:
+                stop = False
+                suspension_triggers = _suspension_triggers(suspension)
+                for pending in combat.pending_reactions:
+                    if any(
+                        pending is candidate
+                        for candidate in suspension_triggers
+                    ):
+                        stop = not self._is_ai_owned(
+                            game, _trigger_owner(pending)
+                        )
+                        break
+                if stop:
+                    return
+            index = next(
+                (
+                    position
+                    for position, pending in enumerate(combat.pending_reactions)
+                    if self._is_ai_owned(game, _trigger_owner(pending))
+                ),
+                None,
+            )
+            if index is None:
+                return
             trigger = combat.pending_reactions[index]
-            if game.side_of(trigger.enemy_id) != "enemies":
-                # A party combatant answers through submit_reaction, which
-                # validates ownership of the OLDEST pending trigger.
-                index += 1
-                continue
-            # Pop before deciding/resolving: a crash mid-chain can never
-            # replay a trigger whose reaction may already be spent.
-            trigger = combat.pending_reactions.pop(index)
-            proposal: OpportunityAttackProposal | None = None
-            if self._reaction_decider is not None:
-                try:
-                    proposal = self._reaction_decider.decide(game, combat, trigger)
-                except Exception:
-                    # Any unexpected decider failure degrades to the
-                    # deterministic fallback: decline, never an attack.
-                    proposal = None
-                if proposal is not None and (
-                    proposal.actor_id != trigger.enemy_id
-                    or proposal.target_id != trigger.mover_id
-                ):
-                    proposal = None  # only the trigger's actor/mover are legal
-            if proposal is not None:
-                engine.resolve(game, combat, proposal, collector)
-            else:
-                collector.record(
-                    OpportunityAttackDeclined(
-                        enemy_id=trigger.enemy_id, mover_id=trigger.mover_id
-                    )
+            # Detach everything ahead of this trigger so the engine's FIFO
+            # answer_reaction sees it at the head; restore them afterwards.
+            prefix = combat.pending_reactions[:index]
+            del combat.pending_reactions[:index]
+            try:
+                proposal: ReactionProposal | None = None
+                if self._reaction_decider is not None:
+                    try:
+                        candidate = self._reaction_decider.decide(
+                            game, combat, trigger
+                        )
+                    except Exception:
+                        candidate = None
+                    if candidate is not None and _proposal_matches_trigger(
+                        trigger, candidate
+                    ):
+                        proposal = candidate
+                engine.answer_reaction(
+                    game,
+                    combat,
+                    trigger,
+                    collector,
+                    take=proposal is not None,
+                    proposal=proposal,
                 )
-            if combat.status is CombatStatus.ENDED:
-                combat.pending_reactions.clear()
+            finally:
+                for offset, earlier in enumerate(prefix):
+                    combat.pending_reactions.insert(offset, earlier)
+            if combat.status is not CombatStatus.ACTIVE:
+                self._clear_reaction_state(game.game_id, combat)
                 return
 
     def submit_reaction(self, command: SubmitReactionCommand) -> TurnReport:
-        """Answer the oldest pending reaction trigger (reaction-economy §2.7).
+        """Answer the oldest pending reaction trigger (reaction-economy §6.1).
 
         The actor must own the trigger (``InvalidActionError`` otherwise).
-        Taking builds an ``OpportunityAttackProposal`` resolved through the
-        engine's reaction path; declining records ``OpportunityAttackDeclined``.
-        The trigger is popped either way, including when the engine rejects
-        the attack (a rejected reaction spends no reaction pool).
+        Taking builds the trigger's proposal with ``build_reaction_proposal``
+        and answers through ``CombatEngine.answer_reaction``; declining records
+        the trigger kind's decline event. The trigger is popped either way,
+        including when the engine rejects the proposal (a rejected reaction
+        spends no reaction pool). A resumed suspension is finished inside the
+        same response by ``_finish_resolution``.
         """
         game = self._game(command.game_id)
         if game.status is not GameStatus.RUNNING:
@@ -466,43 +611,34 @@ class GameService:
         if not combat.pending_reactions:
             raise InvalidActionError("there is no pending reaction to answer")
         trigger = combat.pending_reactions[0]
-        if trigger.enemy_id != command.actor_id:
+        if _trigger_owner(trigger) != command.actor_id:
             raise InvalidActionError(
                 f"'{command.actor_id}' does not own the oldest pending reaction"
             )
         collector = self._collector(game)
         engine = self._engine(game)
-        accepted = True
-        error_code = ""
-        reason = ""
+        proposal: ReactionProposal | None = None
         if command.take:
-            proposal = OpportunityAttackProposal(
-                actor_id=command.actor_id,
-                target_id=trigger.mover_id,
-                provoking_square=trigger.from_square,
-            )
-            result = engine.resolve(game, combat, proposal, collector)
-            accepted = result.valid
-            error_code = result.error_code
-            reason = result.reason
-        else:
-            collector.record(
-                OpportunityAttackDeclined(
-                    enemy_id=trigger.enemy_id, mover_id=trigger.mover_id
-                )
-            )
-        combat.pending_reactions.pop(0)
-        if combat.status is CombatStatus.ENDED:
-            combat.pending_reactions.clear()
-        game_over = combat.status is CombatStatus.ENDED
-        if game_over:
-            game.mark_ended()
+            try:
+                proposal = build_reaction_proposal(trigger, self._ruleset)
+            except (ValueError, RulesetError) as error:
+                raise InvalidActionError(str(error)) from error
+        result = engine.answer_reaction(
+            game,
+            combat,
+            trigger,
+            collector,
+            take=command.take,
+            proposal=proposal,
+        )
+        self._finish_resolution(game, combat, engine, collector)
+        game_over = self._finalize_combat(game, combat)
         events = self._persist(game)
         return TurnReport(
             game_id=str(command.game_id),
-            accepted=accepted,
-            error_code=error_code,
-            reason=reason,
+            accepted=result.valid,
+            error_code=result.error_code,
+            reason=result.reason,
             events=events,
             view=self.get_view(command.game_id),
             game_over=game_over,
@@ -665,6 +801,8 @@ class GameService:
             and combat.active_actor().value
             not in self._deferred_actors.get(game.game_id, ())
         ):
+            if combat.suspended_resolution is not None:
+                return
             actor_id = combat.active_actor()
             actor = game.characters[actor_id]
             if actor.hit_points.is_defeated and not actor.is_dead():
@@ -678,6 +816,25 @@ class GameService:
                 ):
                     proposal = SimpleMeleeEnemyPolicy().decide(game, actor_id)
                     engine.resolve(game, combat, proposal, collector)
+                    if combat.suspended_resolution is not None:
+                        # Pause before ending the enemy's turn; the resumed
+                        # completion advances it once the window is answered.
+                        self._pending_completion[game.game_id] = "enemy_chain"
+                        self._drain_pending_reactions(game, combat, collector)
+                        if combat.status is not CombatStatus.ACTIVE:
+                            self._clear_reaction_state(game.game_id, combat)
+                            return
+                        if combat.suspended_resolution is not None:
+                            return
+                        self._pending_completion.pop(game.game_id, None)
+                    elif combat.status is CombatStatus.ACTIVE:
+                        self._drain_pending_reactions(game, combat, collector)
+                        if combat.status is not CombatStatus.ACTIVE:
+                            self._clear_reaction_state(game.game_id, combat)
+                            return
+                        if combat.suspended_resolution is not None:
+                            self._pending_completion[game.game_id] = "enemy_chain"
+                            return
                 # else: no opponent left to attack — the turn passes instead
                 # of raising, so the chain never hangs the CLI (R5).
                 if combat.status is CombatStatus.ACTIVE:
@@ -691,6 +848,16 @@ class GameService:
         combat = self._combats.get(game_id)
         if combat is None:
             raise CombatNotActiveError("no active combat for this game")
+        if combat.suspended_resolution is not None:
+            return TurnReport(
+                game_id=str(game_id),
+                accepted=False,
+                error_code="reaction_pending",
+                reason="a reaction is pending before actions can resume",
+                events=[],
+                view=self.get_view(game_id),
+                game_over=False,
+            )
 
         collector = self._collector(game)
         engine = self._engine(game)
@@ -700,10 +867,7 @@ class GameService:
         ):
             self._run_enemy_chain(game, combat, engine, collector)
 
-        game_over = combat.status is CombatStatus.ENDED
-        if game_over:
-            combat.pending_reactions.clear()
-            game.mark_ended()
+        game_over = self._finalize_combat(game, combat)
         events = self._persist(game)
         return TurnReport(
             game_id=str(game_id),
@@ -729,15 +893,22 @@ class GameService:
         combat = self._combats.get(game_id)
         if combat is None:
             raise CombatNotActiveError("no active combat for this game")
+        if combat.suspended_resolution is not None:
+            return TurnReport(
+                game_id=str(game_id),
+                accepted=False,
+                error_code="reaction_pending",
+                reason="a reaction is pending before actions can resume",
+                events=[],
+                view=self.get_view(game_id),
+                game_over=False,
+            )
         collector = self._collector(game)
         engine = self._engine(game)
         if combat.status is CombatStatus.ACTIVE:
             engine.advance_turn(game, combat, collector)
             self._run_enemy_chain(game, combat, engine, collector)
-        game_over = combat.status is CombatStatus.ENDED
-        if game_over:
-            combat.pending_reactions.clear()
-            game.mark_ended()
+        game_over = self._finalize_combat(game, combat)
         events = self._persist(game)
         return TurnReport(
             game_id=str(game_id),
@@ -1430,23 +1601,68 @@ class GameService:
     ) -> list[PendingReactionView]:
         if combat is None:
             return []
-        views: list[PendingReactionView] = []
-        for trigger in combat.pending_reactions:
-            enemy = game.characters.get(trigger.enemy_id)
-            mover = game.characters.get(trigger.mover_id)
-            enemy_name = enemy.name if enemy is not None else str(trigger.enemy_id)
-            mover_name = mover.name if mover is not None else str(trigger.mover_id)
-            views.append(
-                PendingReactionView(
-                    enemy_id=str(trigger.enemy_id),
-                    mover_id=str(trigger.mover_id),
-                    message=(
-                        f"{enemy_name} may make an opportunity attack "
-                        f"against {mover_name}"
-                    ),
-                )
+        return [
+            self._pending_reaction_view(game, trigger)
+            for trigger in combat.pending_reactions
+        ]
+
+    @staticmethod
+    def _pending_reaction_view(
+        game: Game, trigger: ReactionTrigger
+    ) -> PendingReactionView:
+        def display_name(character_id: CharacterId) -> str:
+            character = game.characters.get(character_id)
+            return (
+                character.name if character is not None else str(character_id)
             )
-        return views
+
+        if isinstance(trigger, OpportunityAttackTrigger):
+            return PendingReactionView(
+                enemy_id=str(trigger.enemy_id),
+                mover_id=str(trigger.mover_id),
+                message=(
+                    f"{display_name(trigger.enemy_id)} may make an "
+                    f"opportunity attack against {display_name(trigger.mover_id)}"
+                ),
+            )
+        if isinstance(trigger, ReadiedActionTrigger):
+            return PendingReactionView(
+                enemy_id=str(trigger.actor_id),
+                mover_id=str(trigger.target_id),
+                message=(
+                    f"{display_name(trigger.actor_id)} may take a readied "
+                    f"attack against {display_name(trigger.target_id)}"
+                ),
+                kind="readied_action",
+            )
+        if isinstance(trigger, ReactionSpellTrigger):
+            owner = trigger.actor_id
+            source = trigger.source_id
+            if source is not None:
+                message = (
+                    f"{display_name(owner)} may cast {trigger.spell_id} "
+                    f"against {display_name(source)}"
+                )
+                mover_id = str(source)
+            else:
+                message = f"{display_name(owner)} may cast {trigger.spell_id}"
+                mover_id = (
+                    str(trigger.falling_ids[0])
+                    if trigger.falling_ids
+                    else ""
+                )
+            return PendingReactionView(
+                enemy_id=str(owner),
+                mover_id=mover_id,
+                message=message,
+                kind="reaction_spell",
+                spell_id=trigger.spell_id,
+            )
+        return PendingReactionView(
+            enemy_id=str(_trigger_owner(trigger)),
+            mover_id="",
+            message="",
+        )
 
     def _enemy_views(self, game: Game, combat: Combat | None) -> list[CharacterView]:
         """Enemies visible to the viewer.

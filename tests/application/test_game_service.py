@@ -15,6 +15,7 @@ from application.game_service import GameService
 from application.views import PendingReactionView
 from application.world_catalog import BattleMap
 from domain.character.inventory import ItemCategory
+from domain.combat.state import ReactionSpellTrigger, ReadiedActionTrigger
 from domain.common.errors import (
     CombatNotActiveError,
     GameNotFoundError,
@@ -1313,11 +1314,14 @@ def _spell_service() -> GameService:
 
 
 def _wizard_command(
-    name: str = "Wiz", level: int = 1, intelligence: int = 16
+    name: str = "Wiz",
+    level: int = 1,
+    intelligence: int = 16,
+    character_type: str = "player",
 ) -> AddCharacterCommand:
     return AddCharacterCommand(
         name=name,
-        character_type="player",
+        character_type=character_type,
         character_class="wizard",
         level=level,
         strength=10,
@@ -2216,3 +2220,395 @@ def test_long_rest_clears_temporary_hp() -> None:
     assert arin.hit_points.temporary == 0
     assert borin.hit_points.current == 12
     assert borin.hit_points.temporary == 0
+
+
+# --- Reaction economy task 5: generalised drain, answer, and continuations ---
+
+
+def _rules_board_service(
+    *,
+    party_spawns: tuple[Square, ...] = (Square(2, 2),),
+    enemy_spawns: tuple[Square, ...] = (Square(3, 2),),
+) -> GameService:
+    """A GameService wired with the real SRD ruleset and a battle map."""
+    from infrastructure.rules.loader import load_ruleset
+
+    event_store = InMemoryEventRepository()
+    return GameService(
+        InMemoryGameRepository(event_store),
+        event_store,
+        battle_map=BattleMap(
+            board=Board(width=10, height=10),
+            spawns=Spawns(party=party_spawns, enemies=enemy_spawns),
+        ),
+        ruleset=load_ruleset(DATA_RULES),
+    )
+
+
+def _shield_window_game(
+    seed: int,
+) -> tuple[GameService, GameId, CharacterId, CharacterId]:
+    """Wizard at (2,2) with shield prepared vs goblin at (3,2), goblin active."""
+    service = _rules_board_service()
+    game_id = service.create_game(CreateGameCommand(seed=seed, campaign_name="Ruins"))
+    wiz_id = service.add_character(game_id, _wizard_command(name="Wiz"))
+    gob_id = service.add_character(game_id, _goblin_command())
+    service.prepare_spells(game_id, wiz_id, ["fire_bolt", "shield"])
+    service.start_combat(game_id)
+    view = service.get_view(game_id)
+    assert view.combat is not None
+    assert view.combat.active_actor_id == str(gob_id), (
+        "seed must give the goblin initiative first"
+    )
+    return service, game_id, wiz_id, gob_id
+
+
+def test_shield_window_surfaces_pending_reaction() -> None:
+    seed = _seed_with_rolls([5, 10, 13])  # initiative goblin first, then a hit
+    service, game_id, wiz_id, gob_id = _shield_window_game(seed)
+
+    report = service.submit_action(
+        SubmitActionCommand(
+            game_id=game_id,
+            actor_id=gob_id,
+            action_type="attack",
+            target_id=wiz_id,
+        )
+    )
+
+    assert report.accepted is True, report.reason
+    types = [event.event_type for event in report.events]
+    assert "reaction_spell_triggered" in types
+    assert "attack_resolved" not in types
+    combat = service._combats[game_id]
+    assert combat.suspended_resolution is not None
+    assert combat.active_actor() == gob_id
+    assert len(combat.pending_reactions) == 1
+    trigger = combat.pending_reactions[0]
+    assert isinstance(trigger, ReactionSpellTrigger)
+    assert (trigger.actor_id, trigger.spell_id, trigger.source_id) == (
+        wiz_id,
+        "shield",
+        gob_id,
+    )
+    assert report.view.pending_reactions == [
+        PendingReactionView(
+            enemy_id=str(wiz_id),
+            mover_id=str(gob_id),
+            message="Wiz may cast shield against Goblin",
+            kind="reaction_spell",
+            spell_id="shield",
+        )
+    ]
+    assert service._pending_completion[game_id] == "player_action"
+
+
+def test_submit_reaction_shield_resumes_attack() -> None:
+    seed = _seed_with_rolls([5, 10, 13])
+    service, game_id, wiz_id, gob_id = _shield_window_game(seed)
+    service.submit_action(
+        SubmitActionCommand(
+            game_id=game_id,
+            actor_id=gob_id,
+            action_type="attack",
+            target_id=wiz_id,
+        )
+    )
+
+    report = service.submit_reaction(
+        SubmitReactionCommand(game_id=game_id, actor_id=wiz_id, take=True)
+    )
+
+    assert report.accepted is True, report.reason
+    types = [event.event_type for event in report.events]
+    assert "spell_cast" in types
+    assert "slot_spent" in types
+    resolved = next(
+        event for event in report.events if event.event_type == "attack_resolved"
+    )
+    assert resolved.payload["hit"] is False
+    assert resolved.payload["target_ac"] == 16  # base 11 + shield 5
+    assert "damage_applied" not in types
+    combat = service._combats[game_id]
+    assert combat.suspended_resolution is None
+    assert combat.pending_reactions == []
+    assert combat.active_actor() == wiz_id  # the goblin's turn ended on resume
+    assert game_id not in service._pending_completion
+    assert report.view.pending_reactions == []
+    wiz = next(member for member in report.view.party if member.id == str(wiz_id))
+    assert wiz.spell_slots[0] == 1  # 2 first-level slots minus shield
+
+
+def test_submit_reaction_decline_resumes_attack_unchanged() -> None:
+    seed = _seed_with_rolls([5, 10, 13])
+    service, game_id, wiz_id, gob_id = _shield_window_game(seed)
+    service.submit_action(
+        SubmitActionCommand(
+            game_id=game_id,
+            actor_id=gob_id,
+            action_type="attack",
+            target_id=wiz_id,
+        )
+    )
+
+    report = service.submit_reaction(
+        SubmitReactionCommand(game_id=game_id, actor_id=wiz_id, take=False)
+    )
+
+    assert report.accepted is True, report.reason
+    types = [event.event_type for event in report.events]
+    assert "reaction_spell_declined" in types
+    assert "spell_cast" not in types
+    declined = next(
+        event for event in report.events if event.event_type == "reaction_spell_declined"
+    )
+    assert declined.payload == {
+        "actor_id": str(wiz_id),
+        "spell_id": "shield",
+        "source_id": str(gob_id),
+    }
+    resolved = next(
+        event for event in report.events if event.event_type == "attack_resolved"
+    )
+    assert resolved.payload["hit"] is True
+    assert resolved.payload["target_ac"] == 11
+    assert "damage_applied" in types
+    combat = service._combats[game_id]
+    assert combat.suspended_resolution is None
+    assert combat.pending_reactions == []
+    assert wiz_id not in combat.reaction_used
+    assert combat.active_actor() == wiz_id
+    wiz = next(member for member in report.view.party if member.id == str(wiz_id))
+    assert wiz.spell_slots[0] == 2  # no slot spent
+
+
+def test_counterspell_window_ai_declines_by_default() -> None:
+    seed = _seed_with_rolls([15, 5])  # party wizard acts first
+    service = _rules_board_service()
+    game_id = service.create_game(CreateGameCommand(seed=seed, campaign_name="Ruins"))
+    wiz_id = service.add_character(game_id, _wizard_command(name="Wiz", level=5))
+    counter_id = service.add_character(
+        game_id,
+        _wizard_command(name="Counter", level=5, character_type="enemy"),
+    )
+    service.prepare_spells(game_id, wiz_id, ["fire_bolt", "magic_missile"])
+    service.prepare_spells(game_id, counter_id, ["fire_bolt", "counterspell"])
+    service.start_combat(game_id)
+    view = service.get_view(game_id)
+    assert view.combat is not None
+    assert view.combat.active_actor_id == str(wiz_id)
+
+    report = service.submit_action(
+        SubmitActionCommand(
+            game_id=game_id,
+            actor_id=wiz_id,
+            action_type="cast_spell",
+            spell_id="magic_missile",
+            target_id=counter_id,
+        )
+    )
+
+    assert report.accepted is True, report.reason
+    types = [event.event_type for event in report.events]
+    assert "reaction_spell_triggered" in types
+    assert "reaction_spell_declined" in types
+    assert "spell_countered" not in types
+    assert "damage_applied" in types
+    triggered = next(
+        event for event in report.events if event.event_type == "reaction_spell_triggered"
+    )
+    assert triggered.payload == {
+        "actor_id": str(counter_id),
+        "spell_id": "counterspell",
+        "source_id": str(wiz_id),
+    }
+    declined = next(
+        event for event in report.events if event.event_type == "reaction_spell_declined"
+    )
+    assert declined.payload == {
+        "actor_id": str(counter_id),
+        "spell_id": "counterspell",
+        "source_id": str(wiz_id),
+    }
+    combat = service._combats[game_id]
+    assert combat.suspended_resolution is None
+    assert combat.pending_reactions == []
+    assert counter_id not in combat.reaction_used
+    counter = next(member for member in report.view.enemies if member.id == str(counter_id))
+    assert counter.spell_slots[2] == 2  # level-3 slots untouched
+    wiz = next(member for member in report.view.party if member.id == str(wiz_id))
+    assert wiz.spell_slots[0] == 3  # magic_missile's first-level slot spent
+
+
+def test_readied_action_trigger_surfaces_and_takes() -> None:
+    # Initiative d20s: Arin 15 (+1 = 16), Brix 8 (+1 = 9), Goblin 10 (+2 = 12);
+    # the fourth d20 is the readied attack roll (15, a hit).
+    seed = _seed_with_rolls([15, 8, 10, 15])
+    service = _rules_board_service(
+        party_spawns=(Square(2, 2), Square(2, 0)),
+        enemy_spawns=(Square(4, 2),),
+    )
+    game_id = service.create_game(CreateGameCommand(seed=seed, campaign_name="Ruins"))
+    arin_id = service.add_character(game_id, _fighter_command("Arin"))
+    brix_id = service.add_character(game_id, _fighter_command("Brix"))
+    gob_id = service.add_character(game_id, _goblin_command())
+    service.defer_turns_to(game_id, [str(gob_id)])
+    service.start_combat(game_id)
+    view = service.get_view(game_id)
+    assert view.combat is not None
+    assert view.combat.active_actor_id == str(arin_id)
+
+    ready = service.submit_action(
+        SubmitActionCommand(
+            game_id=game_id,
+            actor_id=arin_id,
+            action_type="ready",
+            trigger="hostile_enters_reach",
+            ready_response="weapon_attack",
+        )
+    )
+    assert ready.accepted is True, ready.reason
+    combat = service._combats[game_id]
+    assert combat.active_actor() == gob_id  # deferred enemy chain stops on goblin
+
+    move = service.submit_action(
+        SubmitActionCommand(
+            game_id=game_id,
+            actor_id=gob_id,
+            action_type="move",
+            square=(3, 2),
+        )
+    )
+    assert move.accepted is True, move.reason
+    types = [event.event_type for event in move.events]
+    assert "readied_action_triggered" in types
+    triggered = next(
+        event for event in move.events if event.event_type == "readied_action_triggered"
+    )
+    assert triggered.payload == {
+        "actor_id": str(arin_id),
+        "trigger": "hostile_enters_reach",
+        "target_id": str(gob_id),
+    }
+    assert [type(t) for t in combat.pending_reactions] == [ReadiedActionTrigger]
+    assert combat.active_actor() == brix_id  # goblin's move ended his turn
+    assert arin_id in combat.readied  # mark survives until Arin's next turn start
+    assert move.view.pending_reactions == [
+        PendingReactionView(
+            enemy_id=str(arin_id),
+            mover_id=str(gob_id),
+            message="Arin may take a readied attack against Goblin",
+            kind="readied_action",
+            spell_id="",
+        )
+    ]
+
+    report = service.submit_reaction(
+        SubmitReactionCommand(game_id=game_id, actor_id=arin_id, take=True)
+    )
+
+    assert report.accepted is True, report.reason
+    types = [event.event_type for event in report.events]
+    assert "attack_requested" in types
+    assert "attack_resolved" in types
+    resolved = next(
+        event for event in report.events if event.event_type == "attack_resolved"
+    )
+    assert resolved.payload["attacker_id"] == str(arin_id)
+    assert resolved.payload["target_id"] == str(gob_id)
+    assert resolved.payload["hit"] is True
+    assert combat.pending_reactions == []
+    assert report.view.pending_reactions == []
+    assert arin_id not in combat.readied
+    assert arin_id in combat.reaction_used
+
+
+def test_suspended_combat_rejects_submit_action_with_reaction_pending() -> None:
+    seed = _seed_with_rolls([5, 10, 13])
+    service, game_id, wiz_id, gob_id = _shield_window_game(seed)
+    service.submit_action(
+        SubmitActionCommand(
+            game_id=game_id,
+            actor_id=gob_id,
+            action_type="attack",
+            target_id=wiz_id,
+        )
+    )
+    combat = service._combats[game_id]
+    pending_before = list(combat.pending_reactions)
+    suspended_before = combat.suspended_resolution
+    events_before = len(service.get_events(game_id))
+
+    report = service.submit_action(
+        SubmitActionCommand(game_id=game_id, actor_id=gob_id, action_type="dodge")
+    )
+
+    assert report.accepted is False
+    assert report.error_code == "reaction_pending"
+    assert report.events == []
+    assert combat.pending_reactions == pending_before
+    assert combat.suspended_resolution is suspended_before
+    assert combat.active_actor() == gob_id
+    assert len(service.get_events(game_id)) == events_before
+    assert len(report.view.pending_reactions) == 1
+    assert report.view.pending_reactions[0].kind == "reaction_spell"
+    assert report.view.pending_reactions[0].spell_id == "shield"
+
+
+def test_enemy_chain_stops_while_suspended_and_resumes() -> None:
+    # Initiative d20s: Wex 15 (+1 = 16), Goblin A 10 (+2 = 12), Goblin B 8
+    # (+2 = 10); the fourth d20 is Goblin A's attack roll (15, a hit on AC 11).
+    seed = _seed_with_rolls([15, 10, 8, 15])
+    service = _rules_board_service(
+        party_spawns=(Square(2, 2),),
+        enemy_spawns=(Square(3, 2), Square(2, 3)),
+    )
+    game_id = service.create_game(CreateGameCommand(seed=seed, campaign_name="Ruins"))
+    wiz_id = service.add_character(game_id, _wizard_command(name="Wex"))
+    gob_a = service.add_character(game_id, _goblin_command("Goblin A"))
+    gob_b = service.add_character(game_id, _goblin_command("Goblin B"))
+    service.prepare_spells(game_id, wiz_id, ["fire_bolt", "shield"])
+    service.start_combat(game_id)
+    view = service.get_view(game_id)
+    assert view.combat is not None
+    assert [entry.name for entry in view.combat.initiative_order] == [
+        "Wex",
+        "Goblin A",
+        "Goblin B",
+    ]
+
+    report = service.submit_action(
+        SubmitActionCommand(game_id=game_id, actor_id=wiz_id, action_type="dodge")
+    )
+
+    assert report.accepted is True, report.reason
+    types = [event.event_type for event in report.events]
+    assert "reaction_spell_triggered" in types
+    assert "attack_resolved" not in types
+    attack_requests = [
+        event for event in report.events if event.event_type == "attack_requested"
+    ]
+    assert [event.payload["attacker_id"] for event in attack_requests] == [str(gob_a)]
+    combat = service._combats[game_id]
+    assert combat.suspended_resolution is not None
+    assert combat.active_actor() == gob_a
+    assert service._pending_completion[game_id] == "enemy_chain"
+    assert [trigger.actor_id for trigger in combat.pending_reactions] == [wiz_id]
+
+    resumed = service.submit_reaction(
+        SubmitReactionCommand(game_id=game_id, actor_id=wiz_id, take=True)
+    )
+
+    assert resumed.accepted is True, resumed.reason
+    resumed_types = [event.event_type for event in resumed.events]
+    assert "attack_resolved" in resumed_types
+    attacks = [
+        event for event in resumed.events if event.event_type == "attack_requested"
+    ]
+    assert [event.payload["attacker_id"] for event in attacks] == [str(gob_b)]
+    combat = service._combats[game_id]
+    assert combat.suspended_resolution is None
+    assert combat.pending_reactions == []
+    assert combat.active_actor() == wiz_id  # the chain ran through Goblin B and stopped
+    assert game_id not in service._pending_completion
+    assert resumed.view.pending_reactions == []

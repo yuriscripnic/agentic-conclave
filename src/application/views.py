@@ -65,6 +65,10 @@ class PendingReactionView:
     enemy_id: str
     mover_id: str
     message: str = ""
+    # Additive (reaction-economy §6.4): trigger kind and reaction spell id;
+    # defaults keep legacy opportunity-attack views equal.
+    kind: str = "opportunity_attack"
+    spell_id: str = ""
 
 
 @dataclass(frozen=True)

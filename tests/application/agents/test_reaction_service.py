@@ -7,7 +7,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
+
+import pytest
 
 from ai.agents.retry import RetryPolicy
 from ai.agents.runtime import AgentRuntime
@@ -18,6 +21,7 @@ from ai.models.types import ModelRequest, StructuredModelResponse
 from application.agents.character_agent import (
     DECISION_SCHEMA,
     CharacterAgent,
+    InvalidAgentDecisionError,
     ReactionContext,
 )
 from application.agents.perception import AgentPerception, OpponentBrief
@@ -32,12 +36,22 @@ from application.commands import (
 from application.game_service import GameService
 from application.views import CharacterView
 from application.world_catalog import BattleMap
+from domain.combat.state import ReactionSpellTrigger, ReadiedActionTrigger
 from domain.common.ids import CharacterId, GameId
-from domain.rules.actions import AttackProposal, OpportunityAttackProposal
+from domain.rules.actions import (
+    AttackProposal,
+    OpportunityAttackProposal,
+    ReactionSpellProposal,
+    ReadiedAttackProposal,
+)
+from domain.rules.dice import DiceRoller
 from domain.space.board import Board, Spawns
 from domain.space.square import Square
 from infrastructure.events.in_memory import InMemoryEventRepository
 from infrastructure.persistence.in_memory import InMemoryGameRepository
+from infrastructure.rules.loader import load_ruleset
+
+_DATA_RULES = Path("data/rules/dnd5e-srd-5.2")
 
 _MODEL_CATALOG = ModelProfileCatalog(
     default_provider="fake",
@@ -407,3 +421,273 @@ def test_missing_model_profile_falls_back_to_decline() -> None:
     assert goblin_id not in combat.reaction_used
     # Misconfiguration declines immediately: no model call and no retries.
     assert fake.invocations == []
+
+
+# --- Reaction economy task 5: generalised agent decisions -------------------
+
+
+_WIZARD_PROFILE = AgentProfile(
+    name="wex",
+    character_name="Wex",
+    character_class="wizard",
+    persona="A wary evoker who wards herself before all else.",
+    objective="Survive the skirmish.",
+    model_profile="player",
+    stats=_GOBLIN_STATS,
+)
+
+
+def _seed_with_rolls(rolls: list[int]) -> int:
+    for seed in range(100_000):
+        roller = DiceRoller(seed=seed)
+        if [roller.roll_d20().natural for _ in rolls] == rolls:
+            return seed
+    raise AssertionError("no seed produced the requested rolls")
+
+
+def _wizard_command(name: str = "Wex", level: int = 1) -> AddCharacterCommand:
+    return AddCharacterCommand(
+        name=name,
+        character_type="player",
+        character_class="wizard",
+        level=level,
+        strength=8,
+        dexterity=13,
+        constitution=12,
+        intelligence=16,
+        wisdom=10,
+        charisma=10,
+        armor_class=11,
+        speed_ft=30,
+        max_hp=8,
+    )
+
+
+def _rules_wizard_game(
+    seed: int,
+) -> tuple[GameService, GameId, CharacterId, CharacterId]:
+    """Ruleset-backed Wex (wizard) vs Goblin; goblin acts first on this seed."""
+    event_store = InMemoryEventRepository()
+    service = GameService(
+        InMemoryGameRepository(event_store),
+        event_store,
+        ruleset=load_ruleset(_DATA_RULES),
+    )
+    game_id = service.create_game(CreateGameCommand(seed=seed, campaign_name="Ruins"))
+    wiz_id = service.add_character(game_id, _wizard_command())
+    gob_id = service.add_character(game_id, _goblin_command())
+    service.start_combat(game_id)
+    view = service.get_view(game_id)
+    assert view.combat is not None
+    assert view.combat.active_actor_id == str(gob_id), (
+        "seed must give the goblin initiative first"
+    )
+    return service, game_id, wiz_id, gob_id
+
+
+def test_agent_readied_decision_builds_readied_attack() -> None:
+    service, game_id, arin_id, _brix_id, goblin_id = _reaction_game()
+    trigger = ReadiedActionTrigger(
+        actor_id=goblin_id,
+        trigger="hostile_enters_reach",
+        target_id=arin_id,
+    )
+    combat = service._combats[game_id]
+    combat.pending_reactions.append(trigger)
+    fake = FakeModelGateway()
+    fake.enqueue_structured(
+        {
+            "action_type": "readied_action",
+            "target_id": str(arin_id),  # the mapper fixes the trigger target
+            "public_message": "Strike the moment they close!",
+        }
+    )
+    reaction = _reaction_service(service, fake, goblin_id)
+
+    proposal = reaction.decide(service._game(game_id), combat, trigger)
+
+    assert isinstance(proposal, ReadiedAttackProposal)
+    assert proposal.actor_id == goblin_id
+    assert proposal.target_id == arin_id
+    assert combat.pending_reactions == [trigger]
+    assert goblin_id not in combat.reaction_used
+
+
+def test_agent_shield_decision_builds_reaction_spell_proposal() -> None:
+    # Seed 1: either actor may be active; decide() does not require active.
+    service, game_id, wiz_id, gob_id = _rules_wizard_game(seed=1)
+    trigger = ReactionSpellTrigger(
+        actor_id=wiz_id,
+        spell_id="shield",
+        source_id=gob_id,
+    )
+    combat = service._combats[game_id]
+    combat.pending_reactions.append(trigger)
+    fake = _CapturingFake()
+    fake.enqueue_structured(
+        {
+            "action_type": "reaction_spell",
+            "spell_id": "fireball",  # the model cannot choose the spell
+            "target_id": str(gob_id),
+            "public_message": "Shield!",
+        }
+    )
+    reaction = _reaction_service(service, fake, wiz_id, profile=_WIZARD_PROFILE)
+
+    proposal = reaction.decide(service._game(game_id), combat, trigger)
+
+    assert isinstance(proposal, ReactionSpellProposal)
+    assert proposal.actor_id == wiz_id
+    assert proposal.spell_id == "shield"
+    assert proposal.slot_level == 1
+    assert proposal.target_id == wiz_id  # shield always targets the caster
+    assert proposal.target_ids == ()
+    assert proposal.trigger_kind == "shield"
+    assert proposal.source_spell_id == ""
+    assert combat.pending_reactions == [trigger]
+    assert wiz_id not in combat.reaction_used
+    assert service._game(game_id).characters[wiz_id].spell_slots_used == (0,) * 9
+    user_prompt = fake.requests[-1].messages[-1].content
+    assert "shield" in user_prompt.lower()
+    schema_enum = DECISION_SCHEMA["properties"]["action_type"]["enum"]
+    assert "readied_action" in schema_enum
+    assert "reaction_spell" in schema_enum
+
+
+def test_agent_counterspell_decision_target_fixed_to_caster() -> None:
+    service, game_id, wiz_id, gob_id = _rules_wizard_game(seed=1)
+    trigger = ReactionSpellTrigger(
+        actor_id=wiz_id,
+        spell_id="counterspell",
+        source_id=gob_id,
+        source_spell_id="magic_missile",
+    )
+    combat = service._combats[game_id]
+    combat.pending_reactions.append(trigger)
+    fake = _CapturingFake()
+    fake.enqueue_structured(
+        {
+            "action_type": "reaction_spell",
+            "spell_id": "shield",
+            "target_id": "someone-else",
+            "public_message": "No.",
+        }
+    )
+    reaction = _reaction_service(service, fake, wiz_id, profile=_WIZARD_PROFILE)
+
+    proposal = reaction.decide(service._game(game_id), combat, trigger)
+
+    assert isinstance(proposal, ReactionSpellProposal)
+    assert proposal.spell_id == "counterspell"
+    assert proposal.target_id == gob_id  # fixed to the opposing caster
+    assert proposal.slot_level == 3
+    assert proposal.trigger_kind == "counterspell"
+    assert proposal.source_spell_id == "magic_missile"
+    user_prompt = fake.requests[-1].messages[-1].content
+    assert "magic_missile" in user_prompt
+    assert "Goblin" in user_prompt
+
+
+def test_reaction_spell_model_failure_falls_back_to_decline() -> None:
+    seed = _seed_with_rolls([5, 10, 13])  # goblin first, then a hit on AC 11
+    service, game_id, wiz_id, gob_id = _rules_wizard_game(seed)
+    service.prepare_spells(game_id, wiz_id, ["fire_bolt", "shield"])
+    fake = FakeModelGateway()
+    fake.enqueue_error(ModelTimeoutError("timed out"))
+    _reaction_service(
+        service,
+        fake,
+        wiz_id,
+        max_action_retries=0,
+        retry_attempts=1,
+        profile=_WIZARD_PROFILE,
+    )
+
+    report = service.submit_action(
+        SubmitActionCommand(
+            game_id=game_id,
+            actor_id=gob_id,
+            action_type="attack",
+            target_id=wiz_id,
+        )
+    )
+
+    assert report.accepted is True, report.reason
+    types = _types(report)
+    assert "reaction_spell_triggered" in types
+    assert "reaction_spell_declined" in types
+    assert "spell_cast" not in types
+    resolved = next(
+        event for event in report.events if event.event_type == "attack_resolved"
+    )
+    assert resolved.payload["hit"] is True
+    combat = service._combats[game_id]
+    assert combat.suspended_resolution is None
+    assert combat.pending_reactions == []
+    assert wiz_id not in combat.reaction_used
+    assert service._game(game_id).characters[wiz_id].spell_slots_used == (0,) * 9
+    assert len(fake.invocations) == 1
+
+
+def test_agent_cannot_choose_spell_for_trigger() -> None:
+    me = CharacterView(
+        id="goblin",
+        name="Goblin",
+        character_class="wizard",
+        level=1,
+        hp_current=7,
+        hp_max=7,
+        armor_class=13,
+        conditions=[],
+        is_defeated=False,
+    )
+    caster = OpponentBrief(
+        id="arin",
+        name="Arin",
+        is_defeated=False,
+        square=Square(3, 2),
+        distance_ft=5,
+    )
+    perception = AgentPerception(
+        round_number=1,
+        active_actor_id="goblin",
+        self_view=me,
+        opponents=(caster,),
+        initiative_order=("Goblin", "Arin"),
+    )
+    context = ReactionContext(
+        actor_id=CharacterId("goblin"),
+        perception=perception,
+        mover=caster,
+        provoking_square=Square(2, 2),
+        trigger_kind="reaction_spell",
+        spell_id="shield",
+        spell_level=1,
+    )
+    agent = CharacterAgent(_GOBLIN_PROFILE)
+
+    with pytest.raises(InvalidAgentDecisionError):
+        agent.map_reaction_decision(
+            {
+                "action_type": "cast_spell",
+                "spell_id": "fireball",
+                "public_message": "Fireball!",
+            },
+            context,
+        )
+
+    decision = agent.map_reaction_decision(
+        {
+            "action_type": "reaction_spell",
+            "spell_id": "fireball",
+            "target_id": "arin",
+            "public_message": "Shield up.",
+        },
+        context,
+    )
+
+    assert decision is not None
+    assert isinstance(decision.proposal, ReactionSpellProposal)
+    assert decision.proposal.spell_id == "shield"
+    assert decision.proposal.target_id == CharacterId("goblin")
+    assert "reaction_spell" in agent.build_reaction_system_prompt("reaction_spell")
