@@ -2447,3 +2447,161 @@ def test_buff_value_per_slot_validated_on_buff_rows_only(
     for name, fields in cases.items():
         with pytest.raises(RulesetError, match="buff_value_per_slot"):
             _load_spell(tmp_path, name, fields)
+
+
+# --- mobility Task 2: teleport rows -------------------------------------------
+
+
+def _teleport_fields(**overrides: object) -> dict[str, object]:
+    fields: dict[str, object] = {
+        "spell_id": '"test_misty"',
+        "name": '"Test Misty"',
+        "level": 2,
+        "classes": '["fighter"]',
+        "casting_time": '"bonus_action"',
+        "range_ft": 0,
+        "aoe": '""',
+        "concentration": "false",
+        "ritual": "false",
+        "effect": '"teleport"',
+        "damage_die_count": 0,
+        "damage_die_size": 0,
+        "damage_type": '""',
+        "scaling": '"none"',
+        "save_ability": '""',
+        "save_success": '""',
+        "condition": '""',
+        "duration_rounds": 0,
+        "teleport_range_ft": 30,
+        "teleport_requires_sight": "true",
+        "teleport_carries_ally": "false",
+        "status": '"active"',
+    }
+    fields.update(overrides)
+    return fields
+
+
+def test_teleport_fields_validated_and_rejected_elsewhere(tmp_path: Path) -> None:
+    misty = _load_spell(tmp_path, "misty", _teleport_fields()).spell("test_misty")
+    assert misty.effect == "teleport"
+    assert misty.casting_time == "bonus_action"
+    assert misty.teleport_range_ft == 30
+    assert misty.teleport_requires_sight is True
+    assert misty.teleport_carries_ally is False
+
+    door = _load_spell(
+        tmp_path,
+        "door",
+        _teleport_fields(
+            spell_id='"test_door"',
+            name='"Test Door"',
+            level=4,
+            casting_time='"action"',
+            range_ft=500,
+            teleport_range_ft=500,
+            teleport_requires_sight="false",
+            teleport_carries_ally="true",
+        ),
+    ).spell("test_door")
+    assert door.teleport_range_ft == 500
+    assert door.teleport_requires_sight is False
+    assert door.teleport_carries_ally is True
+
+    defaults = _load_spell(
+        tmp_path,
+        "defaults",
+        _teleport_fields(
+            spell_id='"test_defaults"',
+            teleport_requires_sight=None,
+            teleport_carries_ally=None,
+        ),
+    ).spell("test_defaults")
+    assert defaults.teleport_requires_sight is True
+    assert defaults.teleport_carries_ally is False
+
+    invalid = {
+        "missing-range": (
+            _teleport_fields(teleport_range_ft=None),
+            "teleport_range_ft",
+        ),
+        "zero-range": (
+            _teleport_fields(teleport_range_ft=0),
+            "teleport_range_ft",
+        ),
+        "negative-range": (
+            _teleport_fields(teleport_range_ft=-5),
+            "teleport_range_ft",
+        ),
+        "string-range": (
+            _teleport_fields(teleport_range_ft='"30"'),
+            "teleport_range_ft",
+        ),
+        "bad-sight": (
+            _teleport_fields(teleport_requires_sight='"yes"'),
+            "teleport_requires_sight",
+        ),
+        "bad-carry": (
+            _teleport_fields(teleport_carries_ally=1),
+            "teleport_carries_ally",
+        ),
+        "aoe": (_teleport_fields(aoe='"sphere(20)"'), "aoe"),
+        "concentration": (
+            _teleport_fields(concentration="true"),
+            "concentration",
+        ),
+        "duration": (_teleport_fields(duration_rounds=10), "duration_rounds"),
+        "dice": (
+            _teleport_fields(damage_die_count=1, damage_die_size=6),
+            "damage dice",
+        ),
+        "damage-type": (
+            _teleport_fields(damage_type='"fire"'),
+            "damage_type",
+        ),
+        "save-ability": (
+            _teleport_fields(save_ability='"dex"'),
+            "save_ability",
+        ),
+        "save-success": (
+            _teleport_fields(save_success='"half"'),
+            "save_success",
+        ),
+        "condition": (_teleport_fields(condition='"prone"'), "condition"),
+        "buff-kind": (_teleport_fields(buff_kind='"fly"'), "buff_kind"),
+        "buff-value": (_teleport_fields(buff_value=2), "buff_value"),
+        "buff-slot": (
+            _teleport_fields(buff_value_per_slot=1),
+            "buff_value_per_slot",
+        ),
+        "damage-bonus": (_teleport_fields(damage_bonus=1), "damage_bonus"),
+        "targets-count": (_teleport_fields(targets_count=2), "targets_count"),
+    }
+    for name, (fields, match) in invalid.items():
+        with pytest.raises(RulesetError, match=match):
+            _load_spell(tmp_path, f"bad-{name}", fields)
+
+    rejected_elsewhere = {
+        "range": _utility_fields(teleport_range_ft=30),
+        "range-zero": _utility_fields(teleport_range_ft=0),
+        "sight": _utility_fields(teleport_requires_sight="false"),
+        "carry": _utility_fields(teleport_carries_ally="false"),
+    }
+    for name, fields in rejected_elsewhere.items():
+        with pytest.raises(RulesetError, match="teleport"):
+            _load_spell(tmp_path, f"elsewhere-{name}", fields)
+
+    shipped = load_ruleset(SHIPPED)
+    misty_row = shipped.spell("misty_step")
+    assert misty_row.status == "active" and not misty_row.is_deferred
+    assert misty_row.level == 2 and misty_row.casting_time == "bonus_action"
+    assert misty_row.range_ft == 0 and misty_row.teleport_range_ft == 30
+    assert misty_row.teleport_requires_sight is True
+    assert misty_row.teleport_carries_ally is False
+    assert set(misty_row.classes) == {"wizard"}
+    door_row = shipped.spell("dimension_door")
+    assert door_row.status == "active" and not door_row.is_deferred
+    assert door_row.level == 4 and door_row.casting_time == "action"
+    assert door_row.range_ft == 500 and door_row.teleport_range_ft == 500
+    assert door_row.teleport_requires_sight is False
+    assert door_row.teleport_carries_ally is True
+    assert set(door_row.classes) == {"wizard"}

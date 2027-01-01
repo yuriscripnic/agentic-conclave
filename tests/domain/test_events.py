@@ -33,7 +33,9 @@ from domain.events.events import (
     Stabilized,
     StabilizeRequested,
     StabilizeResolved,
+    Teleported,
 )
+from domain.space.square import Square
 
 
 def test_event_type_is_derived_snake_case() -> None:
@@ -293,4 +295,21 @@ def test_damage_applied_payload_omits_zero_temp_fields() -> None:
         "damage_type": "fire",
         "temp_hp_before": 5,
         "temp_hp_after": 1,
+    }
+
+
+def test_teleported_event_payload_is_past_tense_square_pair() -> None:
+    character = CharacterId.generate()
+    event = Teleported(
+        character_id=character,
+        spell_id="misty_step",
+        from_square=Square(0, 1),
+        to_square=Square(6, 1),
+    )
+    assert event.event_type == "teleported"
+    assert event.to_payload() == {
+        "character_id": str(character),
+        "spell_id": "misty_step",
+        "from_square": {"x": 0, "y": 1},
+        "to_square": {"x": 6, "y": 1},
     }

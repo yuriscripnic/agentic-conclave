@@ -705,6 +705,9 @@ class GameService:
                 # Square validates bounds/non-negativity; a malformed pair is
                 # a ValidationError the caller (CLI) renders as a domain error.
                 origin = Square(command.origin[0], command.origin[1])
+            destination: Square | None = None
+            if command.destination is not None:
+                destination = Square(*command.destination)
             return SpellCastProposal(
                 actor_id=command.actor_id,
                 spell_id=command.spell_id,
@@ -715,6 +718,7 @@ class GameService:
                 target_ids=tuple(command.target_ids),
                 choice=command.choice,
                 condition_choice=command.condition_choice or "",
+                destination=destination,
             )
         if command.action_type not in self._GENERIC_ACTION_TYPES:
             raise InvalidActionError(f"unsupported action type: {command.action_type}")

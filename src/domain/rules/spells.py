@@ -48,6 +48,7 @@ SPELL_EFFECTS: frozenset[str] = frozenset(
         "hp_bonus",
         "counter_spell",
         "slow_fall",
+        "teleport",
     }
 )
 
@@ -156,6 +157,12 @@ class SpellData:
     # Reaction-economy: a buff that lasts until the start of the caster's
     # next turn (shield) instead of a round count.
     until_turn_start: bool = False
+    # Teleport verb (mobility row 36, design §2.2): the straight-line
+    # destination range in feet, whether the caster may carry one willing
+    # ally, and whether the destination must be visible.
+    teleport_range_ft: int = 0
+    teleport_carries_ally: bool = False
+    teleport_requires_sight: bool = True
 
     @property
     def is_deferred(self) -> bool:
@@ -208,6 +215,11 @@ class SpellData:
             raise ValidationError(
                 f"spell {self.spell_id!r} buff_value_per_slot must be "
                 f"non-negative, got {self.buff_value_per_slot}"
+            )
+        if self.teleport_range_ft < 0:
+            raise ValidationError(
+                f"spell {self.spell_id!r} teleport_range_ft must be "
+                f"non-negative, got {self.teleport_range_ft}"
             )
         if any(
             not isinstance(choice, str) or not choice.strip()

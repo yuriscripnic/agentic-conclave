@@ -17,6 +17,8 @@ from domain.rules.effects import (
     speed_bonus,
     speed_doubled,
 )
+from domain.space.geometry import distance_ft, line_of_sight
+from domain.space.square import Square
 
 if TYPE_CHECKING:
     from domain.character.character import Character
@@ -74,3 +76,93 @@ def effective_speed_ft(combat: Combat, character: Character) -> int:
         return walk
     fly = max(fly_values) * factor + bonus
     return max(walk, fly)
+
+
+def teleport_destination_error(
+    combat: Combat,
+    actor_id: CharacterId,
+    destination: Square,
+    *,
+    max_range_ft: int,
+    requires_sight: bool,
+    diagonal_rule: str = "5_10_5",
+) -> tuple[str, str] | None:
+    """Return ``(reason, error_code)`` for an invalid teleport destination.
+
+    Rules in order (design §2.2): the map and the actor's position exist,
+    the destination is in bounds, is not a wall, is unoccupied by another
+    character, differs from the actor's current square, is within the
+    straight-line range, and has line of sight when the spell requires it.
+    """
+    board = combat.board
+    if board is None:
+        return ("a teleport needs a battle map", "invalid_action")
+    actor_square = combat.positions.get(actor_id)
+    if actor_square is None:
+        return ("the caster is not part of this encounter", "invalid_target")
+    if not board.in_bounds(destination):
+        return ("destination is outside the battle map", "invalid_action")
+    if board.is_wall(destination):
+        return ("destination is a wall", "invalid_action")
+    if any(
+        square == destination
+        for character_id, square in combat.positions.items()
+        if character_id != actor_id
+    ):
+        return ("destination is occupied", "invalid_target")
+    if destination == actor_square:
+        return ("destination is your current square", "invalid_action")
+    if (
+        distance_ft(actor_square, destination, diagonal_rule=diagonal_rule)
+        > max_range_ft
+    ):
+        return ("destination is out of range", "invalid_target")
+    if requires_sight and not line_of_sight(board, actor_square, destination):
+        return ("no line of sight to destination", "invalid_target")
+    return None
+
+
+def carried_landing_square(
+    combat: Combat,
+    destination: Square,
+    *,
+    moving: frozenset[CharacterId],
+    diagonal_rule: str = "5_10_5",
+) -> Square | None:
+    """First free square within 5 ft of ``destination`` in Square sort order.
+
+    The destination itself is treated as occupied by the teleporting caster;
+    every id in ``moving`` is treated as vacating its square. A square is
+    free when it is in bounds, not a wall, and not occupied by anyone else.
+    """
+    board = combat.board
+    if board is None:
+        return None
+    occupied = {
+        square
+        for character_id, square in combat.positions.items()
+        if character_id not in moving
+    }
+    occupied.add(destination)
+    candidates: list[Square] = []
+    for dx in (-1, 0, 1):
+        for dy in (-1, 0, 1):
+            if dx == 0 and dy == 0:
+                continue
+            x, y = destination.x + dx, destination.y + dy
+            if x < 0 or y < 0:
+                continue
+            candidate = Square(x, y)
+            if not board.in_bounds(candidate) or board.is_wall(candidate):
+                continue
+            if candidate in occupied:
+                continue
+            if (
+                distance_ft(destination, candidate, diagonal_rule=diagonal_rule)
+                > 5
+            ):
+                continue
+            candidates.append(candidate)
+    if not candidates:
+        return None
+    return min(candidates)

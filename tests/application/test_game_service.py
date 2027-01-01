@@ -1488,6 +1488,64 @@ def test_cast_spell_passes_target_ids_through() -> None:
     assert proposal.target_ids == (gob_id, wiz_id)
 
 
+def test_teleport_destination_threaded_from_command_and_api(monkeypatch) -> None:
+    from fastapi.testclient import TestClient
+
+    from interfaces.api.app import ActionRequest, create_app
+
+    service, game_id, wiz_id, _ = _spell_game(seed=1)
+    proposal = service._proposal_from(
+        SubmitActionCommand(
+            game_id=game_id,
+            actor_id=wiz_id,
+            action_type="cast_spell",
+            spell_id="misty_step",
+            destination=(3, 4),
+        )
+    )
+    assert proposal.destination == Square(3, 4)
+    plain = service._proposal_from(
+        SubmitActionCommand(
+            game_id=game_id,
+            actor_id=wiz_id,
+            action_type="cast_spell",
+            spell_id="misty_step",
+        )
+    )
+    assert plain.destination is None
+
+    request = ActionRequest(action_type="cast_spell", destination=[2, 5])
+    assert request.destination == [2, 5]
+
+    # The API route threads the destination pair into SubmitActionCommand.
+    captured: dict[str, tuple[int, int] | None] = {}
+    original_submit = GameService.submit_action
+
+    def capture(self, command: SubmitActionCommand):
+        if command.action_type == "cast_spell":
+            captured["destination"] = command.destination
+            raise InvalidActionError("captured")
+        return original_submit(self, command)
+
+    monkeypatch.setattr(GameService, "submit_action", capture)
+    client = TestClient(
+        create_app(agent_mode="fake", gm_mode="fake"),
+        raise_server_exceptions=False,
+    )
+    created = client.post(
+        "/api/v1/games",
+        json={"seed": 7},
+        headers={"Idempotency-Key": "teleport-create"},
+    )
+    api_game_id = created.json()["game_id"]
+    client.post(
+        f"/api/v1/games/{api_game_id}/actions",
+        json={"action_type": "cast_spell", "destination": [2, 3]},
+        headers={"Idempotency-Key": "teleport-destination"},
+    )
+    assert captured["destination"] == (2, 3)
+
+
 def test_cast_spell_requires_a_spell_id() -> None:
     service, game_id, wiz_id, _ = _spell_game(seed=1)
     with pytest.raises(InvalidActionError):

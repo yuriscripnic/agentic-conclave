@@ -632,6 +632,12 @@ def _spell(row: dict[str, Any], where: str, spell_id: str) -> SpellData:
     revive_hp = _revive_fields(row, where, effect)
     range_ft = _non_negative(row, "range_ft", where, default=0)
     (
+        teleport_range_ft,
+        teleport_carries_ally,
+        teleport_requires_sight,
+    ) = _teleport_fields(row, where, effect)
+    _teleport_shape(where, effect, aoe, concentration, duration_rounds)
+    (
         temp_hp_die_count,
         temp_hp_die_size,
         temp_hp_bonus,
@@ -712,6 +718,9 @@ def _spell(row: dict[str, Any], where: str, spell_id: str) -> SpellData:
         stage_success_threshold=stage_success_threshold,
         repeat_save=repeat_save,
         until_turn_start=until_turn_start,
+        teleport_range_ft=teleport_range_ft,
+        teleport_carries_ally=teleport_carries_ally,
+        teleport_requires_sight=teleport_requires_sight,
         status=status,
     )
 
@@ -773,6 +782,68 @@ def _buff_value(
             f"(base scaling dice count), got {value}"
         )
     return value
+
+
+def _teleport_fields(
+    row: dict[str, Any], where: str, effect: str
+) -> tuple[int, bool, bool]:
+    """Teleport fields (mobility row 36 design §3): teleport rows only.
+
+    ``teleport_range_ft`` must be >= 1 and every other effect rejects its
+    presence; the two booleans are rejected by key presence on every other
+    effect and default to no-carried-ally / sight-required on teleport rows.
+    """
+    if effect != "teleport":
+        if "teleport_range_ft" in row:
+            raise RulesetError(
+                f"{where} teleport_range_ft is only valid on teleport rows, "
+                f"got effect {effect!r}"
+            )
+        for key in ("teleport_carries_ally", "teleport_requires_sight"):
+            if key in row:
+                raise RulesetError(
+                    f"{where} {key} is only valid on teleport rows, "
+                    f"got effect {effect!r}"
+                )
+        return 0, False, True
+    teleport_range_ft = _non_negative(row, "teleport_range_ft", where, default=0)
+    if teleport_range_ft < 1:
+        raise RulesetError(
+            f"{where} teleport row requires teleport_range_ft >= 1, "
+            f"got {teleport_range_ft}"
+        )
+    carries = _bool(row, "teleport_carries_ally", where)
+    requires_sight = (
+        _bool(row, "teleport_requires_sight", where)
+        if "teleport_requires_sight" in row
+        else True
+    )
+    return teleport_range_ft, carries, requires_sight
+
+
+def _teleport_shape(
+    where: str,
+    effect: str,
+    aoe: str,
+    concentration: bool,
+    duration_rounds: int,
+) -> None:
+    """Teleport rows are instantaneous, non-concentrated, non-area spells."""
+    if effect != "teleport":
+        return
+    if aoe:
+        raise RulesetError(
+            f"{where} teleport row requires an empty aoe, got {aoe!r}"
+        )
+    if concentration:
+        raise RulesetError(
+            f"{where} teleport row requires concentration = false"
+        )
+    if duration_rounds != 0:
+        raise RulesetError(
+            f"{where} teleport row requires duration_rounds = 0, "
+            f"got {duration_rounds}"
+        )
 
 
 def _buff_value_per_slot(row: dict[str, Any], where: str, effect: str) -> int:

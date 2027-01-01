@@ -73,6 +73,7 @@ from domain.events.events import (
     SpellEffectApplied,
     SpellSaveResolved,
     Stabilized,
+    Teleported,
 )
 from domain.rules.actions.attack import (
     consume_mirror_image_hit,
@@ -116,6 +117,10 @@ from domain.rules.effects import (
     target_attack_roll_mode,
 )
 from domain.rules.errors import UnknownRuleEntry
+from domain.rules.mobility import (
+    carried_landing_square,
+    teleport_destination_error,
+)
 from domain.rules.progression import proficiency_bonus
 from domain.rules.spells import (
     MAX_SPELL_LEVEL,
@@ -381,6 +386,8 @@ class SpellCastResolver:
             # True Strike's range is the equipped weapon's reach, not the
             # spell row's range (SRD 5.2: Range Self).
             return self._weapon_attack_geometry_check(game, combat, proposal)
+        if spell.effect == "teleport":
+            return self._teleport_geometry_check(game, combat, spell, proposal)
         if spell.aoe:
             return self._aoe_geometry_check(game, combat, spell, proposal)
         if spell.max_targets != 0:
@@ -388,6 +395,84 @@ class SpellCastResolver:
         if spell.targets_count > 1:
             return self._multi_target_geometry_check(game, combat, spell, proposal)
         return self._single_target_geometry_check(game, combat, spell, proposal)
+
+    def _teleport_geometry_check(
+        self,
+        game: Game,
+        combat: Combat,
+        spell: SpellData,
+        proposal: SpellCastProposal,
+    ) -> ValidationResult | None:
+        """Teleport destination validation before the slot is spent (§2.2)."""
+        if combat.board is None:
+            return ValidationResult.reject(
+                "a teleport needs a battle map", "invalid_action"
+            )
+        if proposal.actor_id not in combat.positions:
+            return ValidationResult.reject(
+                "the caster is not part of this encounter", "invalid_target"
+            )
+        if proposal.destination is None:
+            return ValidationResult.reject(
+                "teleport needs a destination", "invalid_action"
+            )
+        destination_error = teleport_destination_error(
+            combat,
+            proposal.actor_id,
+            proposal.destination,
+            max_range_ft=spell.teleport_range_ft,
+            requires_sight=spell.teleport_requires_sight,
+            diagonal_rule=self._diagonal_rule,
+        )
+        if destination_error is not None:
+            return ValidationResult.reject(*destination_error)
+        if not spell.teleport_carries_ally:
+            if proposal.target_id is not None:
+                return ValidationResult.reject(
+                    "this teleport cannot carry another creature",
+                    "invalid_action",
+                )
+            return None
+        if proposal.target_id is None:
+            return None
+        target = game.characters.get(proposal.target_id)
+        if target is None or target.id == proposal.actor_id:
+            return ValidationResult.reject("invalid target", "invalid_target")
+        if target.is_dead() or target.is_defeated():
+            return ValidationResult.reject("invalid target", "invalid_target")
+        if game.side_of(target.id) != game.side_of(proposal.actor_id):
+            return ValidationResult.reject(
+                "cannot carry a member of the other side", "invalid_target"
+            )
+        if proposal.target_id not in combat.positions:
+            return ValidationResult.reject(
+                "the carried creature is not part of this encounter",
+                "invalid_target",
+            )
+        actor_square = combat.positions[proposal.actor_id]
+        ally_square = combat.positions[target.id]
+        if (
+            distance_ft(
+                actor_square, ally_square, diagonal_rule=self._diagonal_rule
+            )
+            > 5
+        ):
+            return ValidationResult.reject(
+                "the carried creature is out of reach", "invalid_target"
+            )
+        if (
+            carried_landing_square(
+                combat,
+                proposal.destination,
+                moving=frozenset({proposal.actor_id, target.id}),
+                diagonal_rule=self._diagonal_rule,
+            )
+            is None
+        ):
+            return ValidationResult.reject(
+                "no room for the carried creature", "invalid_target"
+            )
+        return None
 
     def _weapon_attack_geometry_check(
         self,
@@ -1063,6 +1148,8 @@ class SpellCastResolver:
             self._temp_hp(collector, actor, spell, proposal)
         elif spell.effect == "hp_bonus":
             self._hp_bonus(combat, collector, actor, target, spell, proposal)
+        elif spell.effect == "teleport":
+            self._teleport(game, combat, collector, actor, spell, proposal)
         elif spell.effect == "utility":
             self._utility(collector, actor, spell)
         elif spell.effect == "aoe_save_damage":
@@ -1592,6 +1679,58 @@ class SpellCastResolver:
             )
         )
 
+    def _teleport(
+        self,
+        game: Game,
+        combat: Combat,
+        collector: EventCollector,
+        actor,
+        spell: SpellData,
+        proposal: SpellCastProposal,
+    ) -> None:
+        """Move the caster (and optional carried ally) to the destination (§2.2).
+
+        Teleport is not a move: ``combat.positions`` updates directly with one
+        ``Teleported`` event per mover (caster first), no opportunity attacks
+        trigger, and no movement is spent.
+        """
+        destination = proposal.destination
+        if destination is None:  # pragma: no cover - validate guarantees
+            raise ValidationError("teleport needs a destination")
+        ally_id: CharacterId | None = None
+        landing: Square | None = None
+        if spell.teleport_carries_ally and proposal.target_id is not None:
+            ally_id = proposal.target_id
+            landing = carried_landing_square(
+                combat,
+                destination,
+                moving=frozenset({actor.id, ally_id}),
+                diagonal_rule=self._diagonal_rule,
+            )
+            if landing is None:  # pragma: no cover - validate guarantees
+                raise ValidationError("no room for the carried creature")
+        from_square = combat.positions[actor.id]
+        combat.positions[actor.id] = destination
+        collector.record(
+            Teleported(
+                character_id=actor.id,
+                spell_id=spell.spell_id,
+                from_square=from_square,
+                to_square=destination,
+            )
+        )
+        if ally_id is not None and landing is not None:
+            ally_from = combat.positions[ally_id]
+            combat.positions[ally_id] = landing
+            collector.record(
+                Teleported(
+                    character_id=ally_id,
+                    spell_id=spell.spell_id,
+                    from_square=ally_from,
+                    to_square=landing,
+                )
+            )
+
     def _slow_fall(
         self,
         combat: Combat,
@@ -1643,6 +1782,8 @@ class SpellCastResolver:
         single-target dispatch carries one today). A multi-target row
         (``targets_count > 1``) resolves ``target_ids`` in proposal order.
         """
+        if spell.effect == "teleport":
+            return (proposal.target_id,) if proposal.target_id is not None else ()
         if spell.max_targets != 0:
             return tuple(proposal.target_ids)
         if spell.targets_count > 1:

@@ -177,6 +177,8 @@ class SpellCastProposal:
     # Closed condition choice for restore_condition rows (restoration-life-
     # effects design §4); empty selects the first present ends_conditions entry.
     condition_choice: str = ""
+    # Teleport verb destination square (mobility row 36, design §2.2).
+    destination: Square | None = None
 
     @property
     def action_type(self) -> ActionType:

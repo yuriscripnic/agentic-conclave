@@ -55,6 +55,16 @@ class Moved(BaseEvent):
 
 
 @dataclass(frozen=True)
+class Teleported(BaseEvent):
+    """A teleport spell moved a creature to a destination square (row 36)."""
+
+    character_id: CharacterId
+    spell_id: str
+    from_square: Square
+    to_square: Square
+
+
+@dataclass(frozen=True)
 class OpportunityAttackTriggered(BaseEvent):
     """A mover left an enemy's reach, opening an opportunity attack."""
 

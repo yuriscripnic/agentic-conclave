@@ -6725,3 +6725,300 @@ def test_spider_climb_grants_climb_mode_and_concentration_break_ends_it(ruleset)
     assert active_effects(combat, ally.id) == []
     assert movement_modes(combat, ally.id) == frozenset({"walk"})
     assert effective_speed_ft(combat, ally) == ally.speed_ft
+
+
+# --- mobility and teleport Task 2: misty_step, dimension_door --------------------
+
+
+def _teleport_wizard(level: int = 7) -> Character:
+    wizard = Character(
+        id=CharacterId.generate(),
+        name="Wex",
+        character_type=CharacterType.PLAYER_CHARACTER,
+        character_class=CharacterClass.WIZARD,
+        level=level,
+        ability_scores=AbilityScores(
+            strength=8,
+            dexterity=13,
+            constitution=12,
+            intelligence=16,
+            wisdom=10,
+            charisma=10,
+        ),
+        armor_class=12,
+        speed_ft=30,
+        hit_points=HitPoints(current=10 * level, maximum=10 * level),
+    )
+    wizard.prepare_spells(
+        cantrips=("fire_bolt",),
+        prepared=("misty_step", "dimension_door"),
+    )
+    return wizard
+
+
+def test_misty_step_teleports_thirty_feet_without_opportunity_attacks(ruleset):
+    wizard = _teleport_wizard(level=7)
+    board = Board(width=12, height=5)
+    spawns = Spawns(party=(Square(0, 0),), enemies=(Square(1, 0),))
+    engine, combat, collector, game, goblin = _mobility_scene(
+        ruleset, 1, wizard, board=board, spawns=spawns
+    )
+    assert combat.economy.movement_budget_ft == 30
+    proposal = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="misty_step",
+        slot_level=2,
+        destination=Square(6, 0),
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid, result.reason
+    assert combat.positions[wizard.id] == Square(6, 0)
+    assert combat.positions[goblin.id] == Square(1, 0)
+    # Bonus action spent, action kept, movement untouched; no opportunity
+    # attack even though the caster started adjacent to the enemy.
+    assert combat.economy.bonus_action_taken is True
+    assert combat.economy.action_taken is False
+    assert combat.economy.movement_used_ft == 0
+    assert combat.economy.movement_budget_ft == 30
+    assert combat.pending_reactions == []
+    assert wizard.spell_slots_used[1] == 1
+    assert _payloads(collector, "teleported") == [
+        {
+            "character_id": str(wizard.id),
+            "spell_id": "misty_step",
+            "from_square": {"x": 0, "y": 0},
+            "to_square": {"x": 6, "y": 0},
+        }
+    ]
+
+
+def test_misty_step_rejects_wall_occupied_out_of_range_and_unseen_destinations(
+    ruleset,
+):
+    wizard = _teleport_wizard(level=7)
+    board = Board(
+        width=10,
+        height=4,
+        walls=frozenset(
+            {Square(3, 0), Square(3, 1), Square(3, 2), Square(3, 3)}
+        ),
+    )
+    spawns = Spawns(party=(Square(0, 1),), enemies=(Square(1, 1),))
+    engine, combat, collector, game, goblin = _mobility_scene(
+        ruleset, 1, wizard, board=board, spawns=spawns
+    )
+    cases = (
+        (None, "teleport needs a destination", "invalid_action"),
+        (
+            Square(10, 0),
+            "destination is outside the battle map",
+            "invalid_action",
+        ),
+        (Square(3, 2), "destination is a wall", "invalid_action"),
+        (Square(1, 1), "destination is occupied", "invalid_target"),
+        (
+            Square(0, 1),
+            "destination is your current square",
+            "invalid_action",
+        ),
+        (Square(9, 1), "destination is out of range", "invalid_target"),
+        (
+            Square(4, 1),
+            "no line of sight to destination",
+            "invalid_target",
+        ),
+    )
+    for destination, reason, error_code in cases:
+        result = engine.resolve(
+            game,
+            combat,
+            SpellCastProposal(
+                actor_id=wizard.id,
+                spell_id="misty_step",
+                slot_level=2,
+                destination=destination,
+            ),
+            collector,
+        )
+        assert (result.valid, result.error_code) == (False, error_code), destination
+        assert result.reason == reason, destination
+        assert wizard.spell_slots_used == (0, 0, 0, 0, 0, 0, 0, 0, 0)
+        assert combat.economy.bonus_action_taken is False
+        assert combat.positions[wizard.id] == Square(0, 1)
+    assert _payloads(collector, "teleported") == []
+
+    # A teleport needs a battle map before any destination rule is consulted.
+    no_board = _mobility_scene(ruleset, 1, wizard)
+    result = no_board[0].resolve(
+        no_board[3],
+        no_board[1],
+        SpellCastProposal(
+            actor_id=wizard.id,
+            spell_id="misty_step",
+            slot_level=2,
+            destination=Square(1, 0),
+        ),
+        no_board[2],
+    )
+    assert (result.valid, result.error_code) == (False, "invalid_action")
+    assert "battle map" in result.reason
+
+
+def test_dimension_door_carries_one_willing_ally_to_a_landing_square(ruleset):
+    wizard = _teleport_wizard(level=7)
+    ally = _buff_ally()
+    board = Board(
+        width=16,
+        height=10,
+        walls=frozenset(Square(4, y) for y in range(10)),
+    )
+    spawns = Spawns(
+        party=(Square(0, 0), Square(1, 1)),
+        enemies=(Square(0, 1),),
+    )
+    engine, combat, collector, game, goblin = _mobility_scene(
+        ruleset, 1, wizard, ally, board=board, spawns=spawns
+    )
+    proposal = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="dimension_door",
+        slot_level=4,
+        target_id=ally.id,
+        destination=Square(10, 5),
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid, result.reason
+    assert combat.positions[wizard.id] == Square(10, 5)
+    # First unoccupied square within 5 ft of the destination in Square order.
+    assert combat.positions[ally.id] == Square(9, 4)
+    assert combat.positions[goblin.id] == Square(0, 1)
+    assert combat.economy.action_taken is True
+    assert combat.economy.bonus_action_taken is False
+    assert combat.economy.movement_used_ft == 0
+    assert combat.economy.movement_budget_ft == 30
+    assert combat.pending_reactions == []
+    assert wizard.spell_slots_used[3] == 1
+    assert _payloads(collector, "teleported") == [
+        {
+            "character_id": str(wizard.id),
+            "spell_id": "dimension_door",
+            "from_square": {"x": 0, "y": 0},
+            "to_square": {"x": 10, "y": 5},
+        },
+        {
+            "character_id": str(ally.id),
+            "spell_id": "dimension_door",
+            "from_square": {"x": 1, "y": 1},
+            "to_square": {"x": 9, "y": 4},
+        },
+    ]
+
+    # Rejections: an enemy and an ally beyond 5 ft spend neither slot nor action.
+    reject_wizard = _teleport_wizard(level=7)
+    reject_ally = _buff_ally()
+    reject_enemy = _goblin()
+    reject_board = Board(width=12, height=8)
+    reject_spawns = Spawns(
+        party=(Square(0, 0), Square(2, 0)), enemies=(Square(1, 0),)
+    )
+    r_engine, r_combat, r_collector, r_game, _ = _mobility_scene(
+        ruleset,
+        1,
+        reject_wizard,
+        reject_ally,
+        enemy=reject_enemy,
+        board=reject_board,
+        spawns=reject_spawns,
+    )
+    for target_id, reason in (
+        (reject_enemy.id, "cannot carry a member of the other side"),
+        (reject_ally.id, "the carried creature is out of reach"),
+    ):
+        rejected = r_engine.resolve(
+            r_game,
+            r_combat,
+            SpellCastProposal(
+                actor_id=reject_wizard.id,
+                spell_id="dimension_door",
+                slot_level=4,
+                target_id=target_id,
+                destination=Square(8, 4),
+            ),
+            r_collector,
+        )
+        assert (rejected.valid, rejected.error_code) == (
+            False,
+            "invalid_target",
+        ), target_id
+        assert rejected.reason == reason, target_id
+        assert reject_wizard.spell_slots_used == (0, 0, 0, 0, 0, 0, 0, 0, 0)
+        assert r_combat.economy.action_taken is False
+        assert r_combat.positions[reject_wizard.id] == Square(0, 0)
+    assert _payloads(r_collector, "teleported") == []
+
+    # The carried ally is optional: the caster may teleport alone.
+    alone = r_engine.resolve(
+        r_game,
+        r_combat,
+        SpellCastProposal(
+            actor_id=reject_wizard.id,
+            spell_id="dimension_door",
+            slot_level=4,
+            destination=Square(8, 4),
+        ),
+        r_collector,
+    )
+    assert alone.valid, alone.reason
+    assert r_combat.positions[reject_wizard.id] == Square(8, 4)
+    assert r_combat.positions[reject_ally.id] == Square(2, 0)
+    assert reject_wizard.spell_slots_used[3] == 1
+    assert len(_payloads(r_collector, "teleported")) == 1
+
+    # A carried ally needs a landing square within 5 ft of the destination.
+    boxed_wizard = _teleport_wizard(level=7)
+    boxed_ally = _buff_ally()
+    boxed_enemy = _goblin()
+    boxed_board = Board(
+        width=5,
+        height=5,
+        walls=frozenset(
+            {
+                Square(1, 1),
+                Square(1, 2),
+                Square(1, 3),
+                Square(2, 1),
+                Square(2, 3),
+                Square(3, 1),
+                Square(3, 2),
+                Square(3, 3),
+            }
+        ),
+    )
+    boxed_spawns = Spawns(
+        party=(Square(0, 0), Square(1, 0)), enemies=(Square(4, 4),)
+    )
+    b_engine, b_combat, b_collector, b_game, _ = _mobility_scene(
+        ruleset,
+        1,
+        boxed_wizard,
+        boxed_ally,
+        enemy=boxed_enemy,
+        board=boxed_board,
+        spawns=boxed_spawns,
+    )
+    boxed = b_engine.resolve(
+        b_game,
+        b_combat,
+        SpellCastProposal(
+            actor_id=boxed_wizard.id,
+            spell_id="dimension_door",
+            slot_level=4,
+            target_id=boxed_ally.id,
+            destination=Square(2, 2),
+        ),
+        b_collector,
+    )
+    assert (boxed.valid, boxed.error_code) == (False, "invalid_target")
+    assert boxed.reason == "no room for the carried creature"
+    assert boxed_wizard.spell_slots_used == (0, 0, 0, 0, 0, 0, 0, 0, 0)
+    assert b_combat.economy.action_taken is False

@@ -98,6 +98,9 @@ class SubmitActionCommand:
     choice: str = ""
     # Restoration-life-effects Task 3: condition choice for restore_condition.
     condition_choice: str | None = None
+    # Mobility row 36 Task 2: teleport destination, parsed into a Square at
+    # the boundary.
+    destination: tuple[int, int] | None = None
 
 
 @dataclass(frozen=True)

@@ -6,6 +6,7 @@ map results to DTOs — no game rules live here (CLAUDE.md §40).
 """
 import secrets
 from collections.abc import Callable
+from typing import cast
 
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
@@ -57,6 +58,7 @@ class ActionRequest(BaseModel):
     ready_response: str | None = None
     choice: str | None = None
     condition_choice: str | None = None
+    destination: list[int] | None = None
 
 
 class ReactionRequest(BaseModel):
@@ -171,6 +173,11 @@ def create_app(*, agent_mode: str = "llm", gm_mode: str = "off") -> FastAPI:
                         ready_response=action.ready_response,
                         choice=action.choice or "",
                         condition_choice=action.condition_choice,
+                        destination=(
+                            cast(tuple[int, int], tuple(action.destination))
+                            if action.destination is not None
+                            else None
+                        ),
                     )
                 )
             return turn_report_response(report)

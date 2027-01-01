@@ -15,9 +15,13 @@ from domain.rules.effects import (
 )
 from domain.rules.mobility import (
     MOVEMENT_MODES,
+    carried_landing_square,
     effective_speed_ft,
     movement_modes,
+    teleport_destination_error,
 )
+from domain.space.board import Board
+from domain.space.square import Square
 
 
 def _character() -> Character:
@@ -143,3 +147,142 @@ def test_effective_speed_ft_uses_max_fly_and_returns_zero_when_suspended() -> No
     _add(other_combat, other, "fly", "fly", 60)
     other.add_condition(ActiveCondition(type=ConditionType.GRAPPLED))
     assert effective_speed_ft(other_combat, other) == 0
+
+
+# --- teleport helpers (design §2.2) ---------------------------------------------
+
+
+def test_teleport_destination_error_checks_bounds_wall_occupancy_self_range_sight() -> None:
+    actor_id = CharacterId.generate()
+    other_id = CharacterId.generate()
+    board = Board(
+        width=10,
+        height=4,
+        walls=frozenset(
+            {Square(3, 0), Square(3, 1), Square(3, 2), Square(3, 3)}
+        ),
+    )
+    combat = Combat(
+        entries=[],
+        economy=ActionEconomy(movement_budget_ft=30),
+        board=board,
+        positions={actor_id: Square(0, 1), other_id: Square(1, 1)},
+    )
+
+    def error(destination, *, max_range_ft=30, requires_sight=True):
+        return teleport_destination_error(
+            combat,
+            actor_id,
+            destination,
+            max_range_ft=max_range_ft,
+            requires_sight=requires_sight,
+        )
+
+    assert error(Square(10, 0)) == (
+        "destination is outside the battle map",
+        "invalid_action",
+    )
+    assert error(Square(3, 2)) == ("destination is a wall", "invalid_action")
+    assert error(Square(1, 1)) == ("destination is occupied", "invalid_target")
+    assert error(Square(0, 1)) == (
+        "destination is your current square",
+        "invalid_action",
+    )
+    assert error(Square(8, 1)) == (
+        "destination is out of range",
+        "invalid_target",
+    )
+    assert error(Square(4, 1)) == (
+        "no line of sight to destination",
+        "invalid_target",
+    )
+    # Dimension Door's no-sight clause ignores the wall column.
+    assert error(Square(4, 1), max_range_ft=500, requires_sight=False) is None
+    assert error(Square(2, 1)) is None
+
+    no_board = Combat(
+        entries=[],
+        economy=ActionEconomy(movement_budget_ft=30),
+        positions={actor_id: Square(0, 0)},
+    )
+    assert teleport_destination_error(
+        no_board,
+        actor_id,
+        Square(1, 0),
+        max_range_ft=30,
+        requires_sight=True,
+    ) == ("a teleport needs a battle map", "invalid_action")
+
+
+def test_carried_landing_square_picks_first_free_neighbor_and_honours_moving() -> None:
+    caster_id = CharacterId.generate()
+    ally_id = CharacterId.generate()
+    bystander_id = CharacterId.generate()
+    destination = Square(5, 5)
+    board = Board(
+        width=10,
+        height=10,
+        walls=frozenset({Square(4, 6)}),
+    )
+    combat = Combat(
+        entries=[],
+        economy=ActionEconomy(movement_budget_ft=30),
+        board=board,
+        positions={
+            caster_id: Square(4, 4),
+            ally_id: Square(1, 1),
+            bystander_id: Square(4, 5),
+        },
+    )
+    # The caster's (4,4) is vacated, so it is the first free square in
+    # Square sort order; (4,5) stays occupied by the bystander and (4,6)
+    # is a wall.
+    assert carried_landing_square(
+        combat, destination, moving=frozenset({caster_id, ally_id})
+    ) == Square(4, 4)
+
+    # The caster's square only counts when the caster is in ``moving``.
+    assert carried_landing_square(
+        combat, destination, moving=frozenset({ally_id})
+    ) == Square(5, 4)
+
+    # Destination on a corner only considers in-bounds squares.
+    comb = Combat(
+        entries=[],
+        economy=ActionEconomy(movement_budget_ft=30),
+        board=Board(width=3, height=3),
+        positions={caster_id: Square(0, 0), ally_id: Square(1, 0)},
+    )
+    assert carried_landing_square(
+        comb, Square(0, 0), moving=frozenset({caster_id, ally_id})
+    ) == Square(0, 1)
+
+    # No room when every neighbour is walled or occupied.
+    boxed_board = Board(
+        width=3,
+        height=3,
+        walls=frozenset(
+            {
+                Square(0, 0),
+                Square(0, 1),
+                Square(0, 2),
+                Square(1, 0),
+                Square(1, 2),
+                Square(2, 0),
+                Square(2, 1),
+                Square(2, 2),
+            }
+        ),
+    )
+    boxed = Combat(
+        entries=[],
+        economy=ActionEconomy(movement_budget_ft=30),
+        board=boxed_board,
+        positions={caster_id: Square(0, 0)},
+    )
+    assert (
+        carried_landing_square(
+            boxed, Square(1, 1), moving=frozenset({caster_id})
+        )
+        is None
+    )
