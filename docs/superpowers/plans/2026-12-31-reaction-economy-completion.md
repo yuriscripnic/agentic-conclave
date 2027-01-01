@@ -1,6 +1,6 @@
 # Reaction Economy Completion Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Finish the reaction economy deferred by row 29: activate the three reaction-cast spells (`shield`, `counterspell`, `feather_fall`) with deterministic reaction windows, give readied actions a closed trigger/response vocabulary that actually fires, add weapon reach > 5 ft, and wire the production composition root plus the human pending-reaction path (CLI, API, web).
 
@@ -138,8 +138,8 @@ tests/...                                   # per-task new/extended suites liste
 - [x] **Step 1: update the report** — spells: 3 rows flip active; expected lockstep after rows 33-34 are 100 active / 185 deferred of 285 (baseline row 32 was 57/228; verify against the freshly generated report and adjust only from it). Remove the now-empty `reaction cast is not in implemented vocabulary` bucket key from `DEFERRED_BUCKETS`; update the effect bucket counts from the generated output; the actions section gains `readied_attack` resolved by `AttackResolver` (shared instance, reaction path; count follows row 33's `breath_weapon`, so 21 total). Rewrite the row-29 reaction note: opportunity attacks use weapon reach, readied triggers/spells/counterspell/feather-fall are live; add spec §7 deviations to the report list and to `DEVIATIONS` in `tests/docs/test_rules_coverage.py` (readied narrow vocabulary, readied triggers only on `move`, counterspell components/ally/recursion, shield trigger scope, feather fall no-fall-physics, reach armed-only, human reaction no timeout, no-new-AI note).
 - [x] **Step 2: extend conformance** — `test_spell_conformance.py`: `test_shield_conformance` (hit turned to miss at +5 AC, expiry at next turn start, magic missile negation), `test_counterspell_conformance` (failed Con save counters + slot preserved + action wasted; passed save spell resolves), `test_feather_fall_conformance` (up to five markers); `test_actions_conformance.py`: `test_readied_attack_conformance`, `test_reach_weapon_opportunity_attack_conformance`, plus the named updates to `test_ready_holds` / `test_actions` state assertions.
 - [x] **Step 3: regenerate `docs/rules-coverage.md`** via the report builder; freshness gate byte-for-byte.
-- [ ] **Step 4: flip roadmap row 35** in `docs/superpowers/plans/README.md` (Complete + completion note recording counts, commits, deviations, parked minors); roadmap-consistency tests stay green.
-- [ ] **Step 5: full suite + commit** — `docs(rules): record the reaction economy completion in the coverage report`.
+- [x] **Step 4: flip roadmap row 35** in `docs/superpowers/plans/README.md` (Complete + completion note recording counts, commits, deviations, parked minors); roadmap-consistency tests stay green.
+- [x] **Step 5: full suite + commit** — `docs(rules): record the reaction economy completion in the coverage report`.
 
 ## Self-Review Checklist
 
