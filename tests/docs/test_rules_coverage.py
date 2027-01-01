@@ -69,19 +69,34 @@ DEVIATIONS = (
     "concentration effects do not expire at their spell's duration",
     "the stabilize check is a flat Wisdom check",
     "cone origin is accepted from the proposal",
+    "700-point pool is allocated to the named targets in proposal order",
+    "Prone reaction stand-up is not modeled",
+    "restricted to the caster's side",
+    "one-hour riders",
+    "ignore the time-since-death limits",
+    "-4 penalty to D20 Tests",
+    "ten-day limit and willingness clause",
+    "one-hour casting times are modeled as actions",
+    "only `poisoned` is ended on revival",
+    "recorded no-op",
+    "Hit-Point-maximum-reduction vocabulary",
+    "end one condition per cast",
+    "keep-or-replace choice is pinned to keeping the larger pool",
+    "do not reverse XP already awarded at death",
+    "only the shipped cleric/wizard classes",
+    "diamonds, prayer wheel, white cloth, alcohol",
 )
 
 # Deferred-reason buckets after the spell-vocabulary-growth activations,
 # the Task 4 reason refresh, flesh_to_stone's activation in the
-# petrified-condition row, and the effect-modifier layer's activation of
-# the 27 buff/debuff spells (84 active / 201 deferred of 285).
+# petrified-condition row, the effect-modifier layer's activation of the
+# 27 buff/debuff spells, and the restoration-life-effects row's 14
+# activations (98 active / 187 deferred of 285).
 DEFERRED_BUCKETS = {
     "bespoke spell semantics are not in implemented vocabulary": 4,
     "condition or forced behavior is not in implemented vocabulary": 25,
-    "effect is not in implemented vocabulary": 69,
+    "effect is not in implemented vocabulary": 58,
     "effect not in implemented vocabulary": 1,
-    "flat no-dice healing is not in implemented vocabulary": 1,
-    "max-HP or temporary-HP change is not in implemented vocabulary": 2,
     "multi-area template placement is not in implemented vocabulary": 2,
     "out-of-combat or ritual utility is not in implemented vocabulary": 10,
     "raising or creating undead is not in implemented vocabulary": 2,
@@ -178,7 +193,7 @@ def test_report_spells_section_pins_deferred_reason_buckets() -> None:
     ruleset = _ruleset()
     report = build_coverage_report(ruleset)
     assert "unmapped vocabulary gap" not in report
-    assert sum(DEFERRED_BUCKETS.values()) == 201
+    assert sum(DEFERRED_BUCKETS.values()) == 187
     buckets: dict[str, int] = {}
     for line in report.splitlines():
         if line.startswith("| ") and line.endswith(" |") and " | " in line:

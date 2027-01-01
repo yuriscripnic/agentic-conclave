@@ -486,6 +486,45 @@ _DEVIATIONS: tuple[str, ...] = (
     " not applied (effect-modifier layer);",
     "- the breath weapon's cone origin is accepted from the proposal when in"
     " bounds, not pinned to the breather's square (effect-modifier layer).",
+    "- `mass_heal`'s 700-point pool is allocated to the named targets in proposal"
+    " order up to each target's missing Hit Points; the caster's chosen division"
+    " is not modeled.",
+    "- `power_word_heal`'s Prone reaction stand-up is not modeled; the target"
+    " stays Prone.",
+    "- `aid` targets are restricted to the caster's side, and its 8-hour bonus is"
+    " combat-scoped: it ends when combat ends or after its duration ticks out.",
+    "- `regenerate`'s one-hour riders (advantage on saves to avoid/end the six"
+    " conditions, the first drop to 0 becoming 1, and instant-death negation) are"
+    " not modeled; only the 4d8+15 immediate healing ships.",
+    "- `revivify`, `resurrection` and `true_resurrection` ignore the"
+    " time-since-death limits and the old-age and missing-body clauses; a dead"
+    " target on the board is revivable regardless of elapsed rounds.",
+    "- `resurrection`'s -4 penalty to D20 Tests and its long-rest decay are not"
+    " modeled; `true_resurrection` has no replacement-body clause.",
+    "- `raise_dead`'s one-hour casting time is modeled as an action and its"
+    " ten-day limit and willingness clause are not modeled; its poison"
+    " neutralization is the `poisoned` end only.",
+    "- `resurrection`'s and `true_resurrection`'s one-hour casting times are"
+    " modeled as actions (like `prayer_of_healing`'s 10-minute cast).",
+    "- `resurrection` and `true_resurrection` have no disease, magical-contagion"
+    " or curse vocabulary: only `poisoned` is ended on revival.",
+    "- `remove_curse` succeeds as a recorded no-op: the engine has no curse,"
+    " cursed-item or attunement state.",
+    "- `greater_restoration` has no Hit-Point-maximum-reduction vocabulary: it"
+    " removes one exhaustion level, `charmed`, or `petrified`.",
+    "- `lesser_restoration` and `greater_restoration` end one condition per cast;"
+    " without a `condition_choice` the first present condition in the row's"
+    " `ends_conditions` order is ended, and a cast with no removable condition is"
+    " rejected before the slot is spent.",
+    "- `false_life`'s 1-hour duration is not ticked; temporary Hit Points persist"
+    " until consumed or a long rest, and the SRD keep-or-replace choice is pinned"
+    " to keeping the larger pool.",
+    "- Revive spells clear the dead marker and restore HP, but do not reverse XP"
+    " already awarded at death.",
+    "- `spells.toml` rows list only the shipped cleric/wizard classes until the"
+    " class framework (row 48) completes the SRD class lists.",
+    "- Material components (diamonds, prayer wheel, white cloth, alcohol) are"
+    " out of scope programme-wide; no component data exists.",
 )
 
 

@@ -39,12 +39,13 @@ from conformance._helpers import (
 from conformance._helpers import (
     types as _types,
 )
-from domain.rules.conditions import ActiveCondition, ConditionType
+from domain.rules.conditions import ActiveCondition, ConditionType, find
 from domain.character.abilities import AbilityScores, AbilityType
 from domain.character.character import Character, CharacterClass, CharacterType
 from domain.character.vitals import HitPoints
 from domain.character.weapon import Weapon
 from domain.combat.damage import apply_damage_and_drop
+from domain.combat.death import confirm_death
 from domain.combat.engine import CombatEngine
 from domain.combat.state import Combat
 from domain.common.ids import CharacterId
@@ -429,14 +430,14 @@ def test_one_template_case_per_spell_type() -> None:
 
 def test_active_deferred_split_matches_curation() -> None:
     """The R9 SRD curation plus the spell-vocabulary-growth activations,
-    flesh_to_stone's activation, and the effect-modifier layer's 27
-    buff/debuff activations: 84 spells active (mechanically shippable under
-    the closed effect vocabulary), 201 deferred with a reason — 285 rows,
-    the SRD 5.2 wizard/cleric list. wish is the canonical deferred
-    9th-level row: its open-ended effect has no engine vocabulary, so it is
-    uncastable."""
+    flesh_to_stone's activation, the effect-modifier layer's 27 buff/debuff
+    activations, and the restoration-life-effects row's 14 activations: 98
+    spells active (mechanically shippable under the closed effect
+    vocabulary), 187 deferred with a reason — 285 rows, the SRD 5.2
+    wizard/cleric list. wish is the canonical deferred 9th-level row: its
+    open-ended effect has no engine vocabulary, so it is uncastable."""
     ruleset = load_srd_ruleset()
-    assert spell_coverage(ruleset) == (84, 201)
+    assert spell_coverage(ruleset) == (98, 187)
     wish = ruleset.spell("wish")
     assert wish.is_deferred
     assert wish.deferred_reason.strip()
@@ -1794,3 +1795,590 @@ def test_invisibility_lifecycle_ends_on_attack_and_on_cast() -> None:
     assert not wizard2.has_condition(ConditionType.INVISIBLE)
     assert active_effects(combat2, wizard2.id) == []
     assert wizard2.concentrating_on is None
+
+
+# --- restoration and life effects (restoration-life-effects design §5-§6) --------
+
+
+def test_heal_flat_and_upcast_conformance() -> None:
+    """SRD 5.2 heal: a 6th-level action, range 60 ft, restores 70 Hit Points
+    (100 in a 9th-level slot: +10 per slot above 6th) and ends blinded,
+    charmed, deafened, frightened, paralyzed, and poisoned. Flat healing
+    rolls no dice."""
+    ruleset = load_srd_ruleset()
+    spell = ruleset.spell("heal")
+    assert spell.effect == "heal"
+    assert spell.level == 6 and spell.casting_time == "action"
+    assert spell.range_ft == 60 and spell.scaling == "none"
+    assert spell.flat_heal == 70 and spell.flat_heal_per_slot == 10
+    listed = (
+        ConditionType.BLINDED,
+        ConditionType.CHARMED,
+        ConditionType.DEAFENED,
+        ConditionType.FRIGHTENED,
+        ConditionType.PARALYZED,
+        ConditionType.POISONED,
+    )
+    assert spell.ends_conditions == tuple(c.value for c in listed)
+
+    # 6th-level slot: 4 -> 74, the six listed conditions end (stunned stays).
+    cleric = _cleric(level=11)
+    cleric.prepare_spells(["sacred_flame"], ["heal"])
+    ally = _fighter()
+    ally.hit_points = HitPoints(current=4, maximum=100)
+    for condition in (*listed, ConditionType.STUNNED):
+        ally.add_condition(ActiveCondition(type=condition))
+    game, engine, combat, collector = _scene(
+        _seed_with_rolls([15, 3]), cleric, ally, first=cleric, ruleset=ruleset
+    )
+    proposal = SpellCastProposal(
+        actor_id=cleric.id, spell_id="heal", slot_level=6, target_id=ally.id
+    )
+    assert engine.resolve(game, combat, proposal, collector).valid
+    healing = _last(collector, "healing_applied").payload
+    assert healing == {
+        "character_id": str(ally.id),
+        "amount": 70,
+        "hp_before": 4,
+        "hp_after": 74,
+    }
+    assert ally.hit_points.current == 74
+    assert not any(ally.has_condition(condition) for condition in listed)
+    assert ally.has_condition(ConditionType.STUNNED)
+    assert _last(collector, "slot_spent").payload["level"] == 6
+
+    # 9th-level slot: +10 per slot above 6th -> 100 (70 + 3 * 10).
+    cleric2 = _cleric(level=17)
+    cleric2.prepare_spells(["sacred_flame"], ["heal"])
+    ally2 = _fighter()
+    ally2.hit_points = HitPoints(current=10, maximum=200)
+    game2, engine2, combat2, collector2 = _scene(
+        _seed_with_rolls([15, 3]), cleric2, ally2, first=cleric2, ruleset=ruleset
+    )
+    proposal2 = SpellCastProposal(
+        actor_id=cleric2.id, spell_id="heal", slot_level=9, target_id=ally2.id
+    )
+    assert engine2.resolve(game2, combat2, proposal2, collector2).valid
+    assert ally2.hit_points.current == 110
+    assert _last(collector2, "healing_applied").payload["amount"] == 100
+    assert _last(collector2, "slot_spent").payload["level"] == 9
+
+
+def test_mass_heal_pool_and_conditions_conformance() -> None:
+    """SRD 5.2 mass heal: a 9th-level action, range 60 ft, restores up to 700
+    Hit Points among any number of creatures and ends the six conditions.
+    Documented deviation: the pool is spent in proposal order up to each
+    target's missing Hit Points; the caster's chosen division is not
+    modeled."""
+    ruleset = load_srd_ruleset()
+    spell = ruleset.spell("mass_heal")
+    assert spell.effect == "heal" and spell.level == 9
+    assert spell.range_ft == 60 and spell.scaling == "none"
+    assert spell.heal_pool == 700 and spell.max_targets == -1
+    assert spell.ends_conditions == (
+        "blinded", "charmed", "deafened", "frightened", "paralyzed", "poisoned",
+    )
+
+    cleric = _cleric(level=17)
+    cleric.prepare_spells(["sacred_flame"], ["mass_heal"])
+    allies = []
+    for index, current in enumerate((4, 10, 186, 300), start=1):
+        ally = _fighter()
+        ally.name = f"Ally {index}"
+        ally.hit_points = HitPoints(current=current, maximum=300)
+        allies.append(ally)
+    allies[2].add_condition(ActiveCondition(type=ConditionType.FRIGHTENED))
+    allies[3].add_condition(ActiveCondition(type=ConditionType.POISONED))
+    game, engine, combat, collector = _scene(
+        _seed_with_rolls([15, 3]), cleric, *allies, first=cleric, ruleset=ruleset
+    )
+    order = tuple(ally.id for ally in allies)
+    proposal = SpellCastProposal(
+        actor_id=cleric.id, spell_id="mass_heal", slot_level=9, target_ids=order
+    )
+    assert engine.resolve(game, combat, proposal, collector).valid
+    healing = [
+        e.payload for e in collector.events if e.event_type == "healing_applied"
+    ]
+    # 296 + 290 + 114 = 700; the fourth target gets a zero grant and still
+    # has its listed condition ended.
+    assert [payload["character_id"] for payload in healing] == [
+        str(target) for target in order[:3]
+    ]
+    assert [payload["amount"] for payload in healing] == [296, 290, 114]
+    assert [ally.hit_points.current for ally in allies] == [300, 300, 300, 300]
+    assert not allies[2].has_condition(ConditionType.FRIGHTENED)
+    assert not allies[3].has_condition(ConditionType.POISONED)
+    assert _last(collector, "slot_spent").payload["level"] == 9
+
+
+def test_power_word_heal_conformance() -> None:
+    """SRD 5.2 power word heal: a 9th-level action, range 60 ft, one creature
+    regains all Hit Points and charmed, frightened, paralyzed, stunned end.
+    Documented deviation: the Prone reaction stand-up is not modeled."""
+    ruleset = load_srd_ruleset()
+    spell = ruleset.spell("power_word_heal")
+    assert spell.effect == "heal" and spell.level == 9
+    assert spell.range_ft == 60 and spell.heal_to_max is True
+    listed = (
+        ConditionType.CHARMED,
+        ConditionType.FRIGHTENED,
+        ConditionType.PARALYZED,
+        ConditionType.STUNNED,
+    )
+    assert spell.ends_conditions == tuple(c.value for c in listed)
+
+    cleric = _cleric(level=17)
+    cleric.prepare_spells(["sacred_flame"], ["power_word_heal"])
+    ally = _fighter()
+    ally.hit_points = HitPoints(current=3, maximum=50)
+    for condition in (*listed, ConditionType.POISONED):
+        ally.add_condition(ActiveCondition(type=condition))
+    game, engine, combat, collector = _scene(
+        _seed_with_rolls([15, 3]), cleric, ally, first=cleric, ruleset=ruleset
+    )
+    proposal = SpellCastProposal(
+        actor_id=cleric.id,
+        spell_id="power_word_heal",
+        slot_level=9,
+        target_id=ally.id,
+    )
+    assert engine.resolve(game, combat, proposal, collector).valid
+    assert ally.hit_points.current == 50
+    assert _last(collector, "healing_applied").payload["amount"] == 47
+    assert not any(ally.has_condition(condition) for condition in listed)
+    assert ally.has_condition(ConditionType.POISONED)
+
+
+def test_regenerate_dice_conformance() -> None:
+    """SRD 5.2 regenerate: a 7th-level action, touch range, 4d8 + 15 Hit
+    Points (no spellcasting-ability modifier) and no upcast dice scaling;
+    the 4d8 share the seeded stream. Documented deviation: only the
+    immediate healing ships, not the one-hour riders."""
+    ruleset = load_srd_ruleset()
+    spell = ruleset.spell("regenerate")
+    assert spell.effect == "heal" and spell.level == 7
+    assert spell.range_ft == 5 and spell.casting_time == "action"
+    assert (spell.damage_die_count, spell.damage_die_size) == (4, 8)
+    assert spell.heal_dice_bonus == 15
+    assert spell.heal_uses_caster_modifier is False
+    assert spell.scaling == "none"
+    assert spell.duration_rounds == 4800
+
+    cleric = _cleric(level=13)  # WIS 16 (+3): must NOT be added to the roll
+    cleric.prepare_spells(["sacred_flame"], ["regenerate"])
+    ally = _fighter()
+    ally.hit_points = HitPoints(current=4, maximum=100)
+    seed = _seed_with_rolls([15, 3])
+    game, engine, combat, collector = _scene(
+        seed, cleric, ally, first=cleric, ruleset=ruleset
+    )
+    proposal = SpellCastProposal(
+        actor_id=cleric.id,
+        spell_id="regenerate",
+        slot_level=7,
+        target_id=ally.id,
+    )
+    assert engine.resolve(game, combat, proposal, collector).valid
+    mirror = DiceRoller(seed=seed)
+    mirror.roll_d20()
+    mirror.roll_d20()  # the two initiative rolls
+    expected = mirror.roll(4, 8).total + 15
+    assert _last(collector, "healing_applied").payload["amount"] == expected
+    assert ally.hit_points.current == 4 + expected
+    assert _last(collector, "slot_spent").payload["level"] == 7
+
+
+def test_spare_the_dying_conformance() -> None:
+    """SRD 5.2 spare the dying: a cantrip action, range 15 ft, stabilizes a
+    non-dead 0-HP creature (dropping its death-save tracker and recording
+    Stabilized) without spending a slot."""
+    ruleset = load_srd_ruleset()
+    spell = ruleset.spell("spare_the_dying")
+    assert spell.effect == "stabilize" and spell.level == 0
+    assert spell.casting_time == "action" and spell.range_ft == 15
+    assert spell.scaling == "cantrip"
+
+    cleric = _cleric(level=1)
+    cleric.prepare_spells(["spare_the_dying"], [])
+    ally = _fighter()
+    game, engine, combat, collector = _scene(
+        _seed_with_rolls([15, 3]), cleric, ally, first=cleric, ruleset=ruleset
+    )
+    apply_damage_and_drop(
+        game, combat, collector, ally, ally.hit_points.current, dice=DiceRoller(seed=0)
+    )
+    assert ally.id in combat.dying
+    collector.drain()
+    proposal = SpellCastProposal(
+        actor_id=cleric.id,
+        spell_id="spare_the_dying",
+        slot_level=0,
+        target_id=ally.id,
+    )
+    assert engine.resolve(game, combat, proposal, collector).valid
+    assert ally.id not in combat.dying
+    assert ally.hit_points.current == 0
+    assert not ally.is_dead()
+    assert not any(e.event_type == "slot_spent" for e in collector.events)
+    assert combat.economy.action_taken is True
+    assert _last(collector, "stabilized").payload["character_id"] == str(ally.id)
+    assert _last(collector, "spell_effect_applied").payload["kind"] == "stabilize"
+
+
+def _dead_ally(game, combat, collector, ally) -> None:
+    """Confirm an ally's death after combat started (corpse, no tracker)."""
+    apply_damage_and_drop(
+        game, combat, collector, ally, ally.hit_points.current, dice=DiceRoller(seed=0)
+    )
+    confirm_death(game, combat, collector, ally.id)
+    collector.drain()
+
+
+def test_revive_ladder_conformance() -> None:
+    """SRD 5.2 revive ladder: revivify (3rd, 1 HP), raise_dead (5th, 1 HP,
+    poison neutralized), resurrection (7th, all HP, poison neutralized), and
+    true_resurrection (9th, all HP, poison neutralized) each touch a dead
+    creature and restore it to life; the revived creature re-enters turn
+    order. Documented deviations: casting times are modeled as actions,
+    time-since-death/old-age/missing-body clauses are not modeled, and only
+    the poisoned condition is ended."""
+    ruleset = load_srd_ruleset()
+    rows = {
+        "revivify": (3, 5, 1, ()),
+        "raise_dead": (5, 9, 1, ("poisoned",)),
+        "resurrection": (7, 13, 0, ("poisoned",)),
+        "true_resurrection": (9, 17, 0, ("poisoned",)),
+    }
+    for spell_id, (spell_level, caster_level, revive_hp, ends) in rows.items():
+        spell = ruleset.spell(spell_id)
+        assert spell.effect == "revive", spell_id
+        assert spell.level == spell_level, spell_id
+        assert spell.casting_time == "action" and spell.range_ft == 5, spell_id
+        assert spell.revive_hp == revive_hp, spell_id
+        assert spell.ends_conditions == ends, spell_id
+
+        cleric = _cleric(level=caster_level)
+        cleric.prepare_spells(["sacred_flame"], [spell_id])
+        ally = _fighter()
+        ally.name = "Fallen"
+        ally.hit_points = HitPoints(current=20, maximum=20)
+        ally.add_condition(ActiveCondition(type=ConditionType.POISONED))
+        ally.add_condition(ActiveCondition(type=ConditionType.BLINDED))
+        goblin = _goblin(hp=60)
+        game, engine, combat, collector = _scene(
+            _seed_with_rolls([15, 3]), cleric, ally, goblin, first=cleric,
+            ruleset=ruleset,
+        )
+        _dead_ally(game, combat, collector, ally)
+        assert ally.is_dead(), spell_id
+
+        proposal = SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id=spell_id,
+            slot_level=spell_level,
+            target_id=ally.id,
+        )
+        assert engine.resolve(game, combat, proposal, collector).valid, spell_id
+        expected_hp = revive_hp if revive_hp else 20
+        assert not ally.is_dead(), spell_id
+        assert ally.hit_points.current == expected_hp, spell_id
+        assert _last(collector, "healing_applied").payload == {
+            "character_id": str(ally.id),
+            "amount": expected_hp,
+            "hp_before": 0,
+            "hp_after": expected_hp,
+        }, spell_id
+        assert _last(collector, "spell_effect_applied").payload["kind"] == "revive"
+        if "poisoned" in ends:
+            assert not ally.has_condition(ConditionType.POISONED), spell_id
+        else:
+            assert ally.has_condition(ConditionType.POISONED), spell_id
+        assert ally.has_condition(ConditionType.BLINDED), spell_id
+        assert _last(collector, "slot_spent").payload["level"] == spell_level
+
+        # The revived character re-enters the initiative order.
+        assert ally.id not in engine._dead_ids(game, combat), spell_id
+        for _ in range(2):
+            engine.advance_turn(game, combat, collector)
+            if combat.active_actor() == ally.id:
+                break
+        assert combat.active_actor() == ally.id, spell_id
+
+
+def test_restoration_condition_choice_conformance() -> None:
+    """SRD 5.2 restoration: lesser_restoration (2nd, bonus action, one of
+    blinded/deafened/paralyzed/poisoned), greater_restoration (5th, one
+    exhaustion level, charmed, or petrified), and remove_curse (3rd, a
+    recorded no-op: no curse state exists). Documented deviations: one
+    condition per cast, no condition_choice ends the first present condition
+    in row order, and a cast with no removable condition is rejected before
+    the slot is spent."""
+    ruleset = load_srd_ruleset()
+    lesser = ruleset.spell("lesser_restoration")
+    greater = ruleset.spell("greater_restoration")
+    curse = ruleset.spell("remove_curse")
+    assert lesser.effect == "restore_condition" and lesser.level == 2
+    assert lesser.casting_time == "bonus_action" and lesser.range_ft == 5
+    assert lesser.ends_conditions == ("blinded", "deafened", "paralyzed", "poisoned")
+    assert greater.effect == "restore_condition" and greater.level == 5
+    assert greater.ends_conditions == ("exhausted", "charmed", "petrified")
+    assert curse.effect == "remove_curse" and curse.level == 3
+    assert set(curse.classes) == {"cleric", "wizard"}
+
+    def _lesser_scene():
+        cleric = _cleric(level=3)
+        cleric.prepare_spells(["sacred_flame"], ["lesser_restoration"])
+        ally = _fighter()
+        ally.hit_points = HitPoints(current=20, maximum=20)
+        ally.add_condition(ActiveCondition(type=ConditionType.BLINDED))
+        ally.add_condition(ActiveCondition(type=ConditionType.POISONED))
+        game, engine, combat, collector = _scene(
+            _seed_with_rolls([15, 3]), cleric, ally, first=cleric, ruleset=ruleset
+        )
+        return cleric, ally, game, engine, combat, collector
+
+    # No choice: row order ends blinded; poisoned remains; bonus action used.
+    cleric, ally, game, engine, combat, collector = _lesser_scene()
+    proposal = SpellCastProposal(
+        actor_id=cleric.id,
+        spell_id="lesser_restoration",
+        slot_level=2,
+        target_id=ally.id,
+    )
+    assert engine.resolve(game, combat, proposal, collector).valid
+    assert not ally.has_condition(ConditionType.BLINDED)
+    assert ally.has_condition(ConditionType.POISONED)
+    assert _last(collector, "condition_removed").payload["condition_type"] == "blinded"
+    assert _last(collector, "spell_effect_applied").payload["kind"] == "restore_condition"
+    assert combat.economy.bonus_action_taken is True
+    assert combat.economy.action_taken is False
+
+    # Explicit condition_choice selects poisoned instead.
+    cleric, ally, game, engine, combat, collector = _lesser_scene()
+    proposal = SpellCastProposal(
+        actor_id=cleric.id,
+        spell_id="lesser_restoration",
+        slot_level=2,
+        target_id=ally.id,
+        condition_choice="poisoned",
+    )
+    assert engine.resolve(game, combat, proposal, collector).valid
+    assert ally.has_condition(ConditionType.BLINDED)
+    assert not ally.has_condition(ConditionType.POISONED)
+
+    # Unlisted choice and absent condition both reject before the slot.
+    cleric, ally, game, engine, combat, collector = _lesser_scene()
+    unlisted = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="lesser_restoration",
+            slot_level=2,
+            target_id=ally.id,
+            condition_choice="exhausted",
+        ),
+        collector,
+    )
+    assert not unlisted.valid and unlisted.error_code == "invalid_action"
+    absent = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="lesser_restoration",
+            slot_level=2,
+            target_id=ally.id,
+            condition_choice="paralyzed",
+        ),
+        collector,
+    )
+    assert not absent.valid and absent.error_code == "invalid_target"
+    assert cleric.spell_slots_used == (0,) * 9
+    assert ally.has_condition(ConditionType.BLINDED)
+    assert ally.has_condition(ConditionType.POISONED)
+
+    # greater_restoration decrements exhaustion by one level (3 -> 2).
+    cleric2 = _cleric(level=9)
+    cleric2.prepare_spells(["sacred_flame"], ["greater_restoration"])
+    ally2 = _fighter()
+    ally2.add_condition(
+        ActiveCondition(type=ConditionType.EXHAUSTED, exhaustion_level=3)
+    )
+    game2, engine2, combat2, collector2 = _scene(
+        _seed_with_rolls([15, 3]), cleric2, ally2, first=cleric2, ruleset=ruleset
+    )
+    proposal2 = SpellCastProposal(
+        actor_id=cleric2.id,
+        spell_id="greater_restoration",
+        slot_level=5,
+        target_id=ally2.id,
+    )
+    assert engine2.resolve(game2, combat2, proposal2, collector2).valid
+    assert ally2.has_condition(ConditionType.EXHAUSTED)
+    assert find(ally2, ConditionType.EXHAUSTED).exhaustion_level == 2
+    removed = _last(collector2, "condition_removed").payload
+    assert removed["condition_type"] == "exhausted"
+    assert removed["exhaustion_level"] == 3
+    applied = _last(collector2, "condition_applied").payload
+    assert applied["condition_type"] == "exhausted"
+    assert applied["source_id"] is None and applied["exhaustion_level"] == 2
+
+    # greater_restoration also removes petrified.
+    cleric3 = _cleric(level=9)
+    cleric3.prepare_spells(["sacred_flame"], ["greater_restoration"])
+    ally3 = _fighter()
+    ally3.add_condition(ActiveCondition(type=ConditionType.PETRIFIED))
+    game3, engine3, combat3, collector3 = _scene(
+        _seed_with_rolls([15, 3]), cleric3, ally3, first=cleric3, ruleset=ruleset
+    )
+    proposal3 = SpellCastProposal(
+        actor_id=cleric3.id,
+        spell_id="greater_restoration",
+        slot_level=5,
+        target_id=ally3.id,
+    )
+    assert engine3.resolve(game3, combat3, proposal3, collector3).valid
+    assert not ally3.has_condition(ConditionType.PETRIFIED)
+
+    # remove_curse is a recorded no-op; no condition is stripped.
+    cleric4 = _cleric(level=5)
+    cleric4.prepare_spells(["sacred_flame"], ["remove_curse"])
+    ally4 = _fighter()
+    ally4.add_condition(ActiveCondition(type=ConditionType.BLINDED))
+    game4, engine4, combat4, collector4 = _scene(
+        _seed_with_rolls([15, 3]), cleric4, ally4, first=cleric4, ruleset=ruleset
+    )
+    proposal4 = SpellCastProposal(
+        actor_id=cleric4.id,
+        spell_id="remove_curse",
+        slot_level=3,
+        target_id=ally4.id,
+    )
+    assert engine4.resolve(game4, combat4, proposal4, collector4).valid
+    assert ally4.has_condition(ConditionType.BLINDED)
+    assert not any(
+        e.event_type == "condition_removed" for e in collector4.events
+    )
+    assert _last(collector4, "spell_effect_applied").payload["kind"] == "remove_curse"
+
+
+def test_false_life_and_aid_conformance() -> None:
+    """SRD 5.2 false life (1st-level action, self, 2d4+4 temporary HP, +5
+    per slot above 1st) and aid (2nd-level action, range 30 ft, up to three
+    creatures gain +5 to Hit Point maximum and current Hit Points, +5 per
+    slot above 2nd, for 8 hours). Documented deviations: false_life's
+    duration is not ticked and the larger temporary pool is kept; aid's
+    bonus is combat-scoped and targets only the caster's side."""
+    ruleset = load_srd_ruleset()
+    false_life = ruleset.spell("false_life")
+    aid = ruleset.spell("aid")
+    assert false_life.effect == "temp_hp" and false_life.level == 1
+    assert false_life.casting_time == "action" and false_life.range_ft == 0
+    assert (false_life.temp_hp_die_count, false_life.temp_hp_die_size) == (2, 4)
+    assert false_life.temp_hp_bonus == 4 and false_life.temp_hp_per_slot == 5
+    assert false_life.duration_rounds == 600
+    assert aid.effect == "hp_bonus" and aid.level == 2
+    assert aid.casting_time == "action" and aid.range_ft == 30
+    assert aid.max_targets == 3 and aid.hp_bonus == 5
+    assert aid.hp_bonus_per_slot == 5 and aid.duration_rounds == 4800
+
+    def _cast_false_life(wizard_level: int, slot_level: int) -> None:
+        wizard = _wizard(level=wizard_level)
+        wizard.prepare_spells(["fire_bolt"], ["false_life"])
+        goblin = _goblin(hp=60)
+        seed = _seed_with_rolls([15, 3])
+        game, engine, combat, collector = _scene(
+            seed, wizard, goblin, first=wizard, ruleset=ruleset
+        )
+        proposal = SpellCastProposal(
+            actor_id=wizard.id, spell_id="false_life", slot_level=slot_level
+        )
+        assert engine.resolve(game, combat, proposal, collector).valid
+        mirror = DiceRoller(seed=seed)
+        mirror.roll_d20()
+        mirror.roll_d20()  # the two initiative rolls
+        expected = mirror.roll(2, 4).total + 4 + 5 * (slot_level - 1)
+        assert wizard.hit_points.temporary == expected
+        assert wizard.hit_points.current == 6 * wizard_level
+        assert _last(collector, "spell_effect_applied").payload["kind"] == "temp_hp"
+        assert _last(collector, "slot_spent").payload["level"] == slot_level
+
+    _cast_false_life(1, 1)
+    _cast_false_life(3, 2)
+
+    # aid: +5 to max and current for up to three allies, combat-scoped.
+    cleric = _cleric(level=3)
+    cleric.prepare_spells(["sacred_flame"], ["aid"])
+    allies = []
+    for index, (current, maximum) in enumerate(((4, 20), (20, 20), (1, 5)), start=1):
+        ally = _fighter()
+        ally.name = f"Ally {index}"
+        ally.hit_points = HitPoints(current=current, maximum=maximum)
+        allies.append(ally)
+    game, engine, combat, collector = _scene(
+        _seed_with_rolls([15, 3]), cleric, *allies, first=cleric, ruleset=ruleset
+    )
+    proposal = SpellCastProposal(
+        actor_id=cleric.id,
+        spell_id="aid",
+        slot_level=2,
+        target_ids=tuple(ally.id for ally in allies),
+    )
+    assert engine.resolve(game, combat, proposal, collector).valid
+    assert [(ally.hit_points.current, ally.hit_points.maximum) for ally in allies] == [
+        (9, 25),
+        (25, 25),
+        (6, 10),
+    ]
+    for ally in allies:
+        bonus = combat.hp_bonuses[ally.id]
+        assert bonus.spell_id == "aid" and bonus.bonus == 5
+        assert bonus.rounds_remaining == 4800
+    assert [
+        e.payload["kind"]
+        for e in collector.events
+        if e.event_type == "spell_effect_applied"
+    ] == ["hp_bonus"] * 3
+
+    # Upcast aid: +10 (+5 base, +5 for a 3rd-level slot).
+    cleric2 = _cleric(level=5)
+    cleric2.prepare_spells(["sacred_flame"], ["aid"])
+    ally2 = _fighter()
+    ally2.hit_points = HitPoints(current=10, maximum=20)
+    game2, engine2, combat2, collector2 = _scene(
+        _seed_with_rolls([15, 3]), cleric2, ally2, first=cleric2, ruleset=ruleset
+    )
+    proposal2 = SpellCastProposal(
+        actor_id=cleric2.id,
+        spell_id="aid",
+        slot_level=3,
+        target_ids=(ally2.id,),
+    )
+    assert engine2.resolve(game2, combat2, proposal2, collector2).valid
+    assert (ally2.hit_points.current, ally2.hit_points.maximum) == (20, 30)
+    assert combat2.hp_bonuses[ally2.id].bonus == 10
+
+    # More than three targets is rejected before the slot is spent.
+    extra = []
+    for index in range(4):
+        ally = _fighter()
+        ally.name = f"Ally {index + 1}"
+        extra.append(ally)
+    cleric3 = _cleric(level=3)
+    cleric3.prepare_spells(["sacred_flame"], ["aid"])
+    game3, engine3, combat3, collector3 = _scene(
+        _seed_with_rolls([15, 3]), cleric3, *extra, first=cleric3, ruleset=ruleset
+    )
+    too_many = SpellCastProposal(
+        actor_id=cleric3.id,
+        spell_id="aid",
+        slot_level=2,
+        target_ids=tuple(ally.id for ally in extra),
+    )
+    result = engine3.resolve(game3, combat3, too_many, collector3)
+    assert not result.valid and result.error_code == "invalid_action"
+    assert cleric3.spell_slots_used == (0,) * 9
+    assert combat3.hp_bonuses == {}
+    assert all(ally.hit_points.maximum == 12 for ally in extra)
