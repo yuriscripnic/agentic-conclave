@@ -558,3 +558,149 @@ def test_apply_input_unequip_reaches_the_engine() -> None:
     # rejects it — the pin is that the verb reached the engine at all.
     assert outcome.turn_report.accepted is False
     assert outcome.turn_report.error_code == "invalid_action"
+
+
+# --- reaction-economy completion task 6: react verb and suspension pause -----
+
+
+def _inject_oa_trigger(session) -> tuple[str, str]:
+    """Append a human-owned opportunity-attack trigger to the live combat."""
+    from domain.combat.state import OpportunityAttackTrigger
+    from domain.common.ids import CharacterId
+    from domain.space.geometry import distance_ft
+
+    service = session.game_service
+    view = service.get_view(session.game_id)
+    arin = next(member for member in view.party if member.name == "Arin")
+    combat = service._combats[session.game_id]
+    arin_square = combat.positions[CharacterId(arin.id)]
+    target = next(
+        enemy
+        for enemy in view.enemies
+        if not enemy.is_defeated
+        and distance_ft(
+            arin_square, combat.positions[CharacterId(enemy.id)]
+        )
+        <= 5
+    )
+    combat.pending_reactions.append(
+        OpportunityAttackTrigger(
+            mover_id=CharacterId(target.id),
+            enemy_id=CharacterId(arin.id),
+            from_square=arin_square,
+            to_square=combat.positions[CharacterId(target.id)],
+        )
+    )
+    return arin.id, target.id
+
+
+def test_parse_input_react_verb() -> None:
+    assert parse_input("react take") == ("react", "take")
+    assert parse_input("react decline") == ("react", "decline")
+    assert parse_input("  REACT TAKE  ") == ("react", "take")
+    assert parse_input("react") == ("usage", "react")
+    assert parse_input("react maybe") == ("usage", "react maybe")
+
+
+def test_apply_input_react_decline_answers_pending_trigger() -> None:
+    from domain.common.ids import CharacterId
+
+    session = open_session(SessionConfig(seed=42))
+    _drain(session)
+    arin_id, _target_id = _inject_oa_trigger(session)
+
+    outcome = apply_input(session, "react decline")
+
+    assert outcome.kind == "reaction"
+    assert outcome.turn_report is not None
+    assert outcome.turn_report.accepted is True
+    types = [event.event_type for event in outcome.turn_report.events]
+    assert "opportunity_attack_declined" in types
+    combat = session.game_service._combats[session.game_id]
+    assert combat.pending_reactions == []
+    assert CharacterId(arin_id) not in combat.reaction_used
+
+
+def test_apply_input_react_take_answers_pending_trigger() -> None:
+    from domain.common.ids import CharacterId
+
+    session = open_session(SessionConfig(seed=42))
+    _drain(session)
+    arin_id, _target_id = _inject_oa_trigger(session)
+
+    outcome = apply_input(session, "react take")
+
+    assert outcome.kind == "reaction"
+    assert outcome.turn_report is not None
+    assert outcome.turn_report.accepted is True
+    types = [event.event_type for event in outcome.turn_report.events]
+    assert "attack_requested" in types
+    assert "attack_resolved" in types
+    combat = session.game_service._combats[session.game_id]
+    assert CharacterId(arin_id) in combat.reaction_used
+
+
+def test_apply_input_react_without_pending_reports_error() -> None:
+    session = open_session(SessionConfig(seed=42))
+    _drain(session)
+
+    outcome = apply_input(session, "react take")
+
+    assert outcome.kind == "error"
+    assert outcome.error is not None
+    assert outcome.turn_report is None
+
+
+def test_advance_stops_for_human_reaction_when_suspended() -> None:
+    from domain.combat.state import (
+        ReactionSpellTrigger,
+        SuspendedAttackRoll,
+        SuspendedWeaponAttack,
+    )
+    from domain.common.ids import CharacterId
+    from domain.rules.actions import AttackProposal
+    from domain.rules.dice import RollMode
+    from domain.space.square import Square
+
+    session = open_session(SessionConfig(seed=42))
+    _drain(session)
+    service = session.game_service
+    view = service.get_view(session.game_id)
+    combat = service._combats[session.game_id]
+    arin = next(member for member in view.party if member.name == "Arin")
+    enemy = view.enemies[0]
+    enemy_id = CharacterId(enemy.id)
+    # Force the enemy active: without the pause, advance would try to run the
+    # enemy chain and return a rejected TurnReport instead of stopping.
+    combat.turn_index = next(
+        index
+        for index, entry in enumerate(combat.entries)
+        if entry.character_id == enemy_id
+    )
+    trigger = ReactionSpellTrigger(
+        actor_id=CharacterId(arin.id), spell_id="shield", source_id=enemy_id
+    )
+    combat.pending_reactions.append(trigger)
+    combat.suspended_resolution = SuspendedWeaponAttack(
+        proposal=AttackProposal(
+            actor_id=enemy_id, target_id=CharacterId(arin.id)
+        ),
+        attack_bonus=3,
+        roll=SuspendedAttackRoll(
+            roll=15,
+            recorded_bonus=3,
+            total=18,
+            target_ac=16,
+            critical=False,
+            mode=RollMode.NORMAL,
+        ),
+        target_square=Square(1, 1),
+        attacks_remaining=0,
+        trigger=trigger,
+    )
+
+    assert advance(session) is None
+    # The suspension was neither resolved nor advanced by advance().
+    assert combat.suspended_resolution is not None
+    assert combat.pending_reactions == [trigger]
+    assert combat.active_actor() == enemy_id

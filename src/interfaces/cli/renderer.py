@@ -47,6 +47,10 @@ def render_game_view(console: Console, view: GameView) -> None:
         + ", ".join(f"{e.name} ({e.total})" for e in combat.initiative_order)
     )
     _render_battle_map(console, view, combat)
+    if view.pending_reactions:
+        for pending in view.pending_reactions:
+            console.print(f"Pending reaction: {pending.message}")
+        console.print("Answer with: react take | react decline")
     console.print("Actions: attack <target> — /status /help /quit")
 
 
@@ -191,7 +195,36 @@ def describe_event(
         )
     if envelope.event_type == "readied_action":
         actor = name_by_id.get(str(payload["actor_id"]), str(payload["actor_id"]))
-        return f"⏳ {actor} readies an action: {payload['trigger']}"
+        response = payload.get("response", "")
+        detail = f" ({response})" if response else ""
+        return f"⏳ {actor} readies an action: {payload['trigger']}{detail}"
+    # Reaction-economy completion events: one line each; unknown stay silent.
+    if envelope.event_type in ("reaction_spell_triggered", "reaction_spell_declined"):
+        actor = _name(payload, name_by_id, "actor_id")
+        source = payload.get("source_id")
+        against = (
+            f" against {name_by_id.get(str(source), str(source))}" if source else ""
+        )
+        verb = "can cast" if envelope.event_type.endswith("triggered") else "declines to cast"
+        return f"✨ {actor} {verb} {payload['spell_id']}{against}."
+    if envelope.event_type == "spell_countered":
+        caster = _name(payload, name_by_id, "caster_id")
+        counterspeller = _name(payload, name_by_id, "counterspeller_id")
+        return f"⛔ {caster}'s {payload['spell_id']} is countered by {counterspeller}."
+    if envelope.event_type == "readied_action_triggered":
+        actor = _name(payload, name_by_id, "actor_id")
+        target = _name(payload, name_by_id, "target_id")
+        return (
+            f"⏳ {actor}'s readied action triggers"
+            f" ({payload['trigger']}) on {target}."
+        )
+    if envelope.event_type == "readied_action_declined":
+        actor = _name(payload, name_by_id, "actor_id")
+        target = _name(payload, name_by_id, "target_id")
+        return (
+            f"⏳ {actor} declines the readied action"
+            f" ({payload['trigger']}) on {target}."
+        )
     if envelope.event_type == "ability_check_resolved":
         detail = f" vs DC {payload['dc']}" if payload["dc"] is not None else ""
         return (

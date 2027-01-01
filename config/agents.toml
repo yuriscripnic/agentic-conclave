@@ -60,3 +60,25 @@ speed_ft = 30
 max_hp = 11
 
 weapon_id = "mace"
+
+# Reaction personas for encounter enemies (additive; stats live in statblocks).
+[enemy_agents.goblin_scout]
+character_name = "Goblin Scout"
+character_class = "fighter"
+persona = "A jittery skirmisher who takes any opening that presents itself."
+objective = "Strike the nearest foe that lowers its guard."
+model_profile = "cheap"
+
+[enemy_agents.goblin_skulker]
+character_name = "Goblin Skulker"
+character_class = "fighter"
+persona = "A sneaky opportunist who loves a free hit on a careless enemy."
+objective = "Punish any foe who drops its guard or turns away."
+model_profile = "cheap"
+
+[enemy_agents.orc_brute]
+character_name = "Orc Brute"
+character_class = "fighter"
+persona = "A blunt brawler who never passes up a chance to swing at a fleeing foe."
+objective = "Smash whichever enemy leaves an opening."
+model_profile = "cheap"

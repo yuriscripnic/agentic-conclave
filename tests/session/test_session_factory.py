@@ -30,6 +30,69 @@ def test_build_session_agent_off_has_an_empty_party() -> None:
 
     assert session.party_names == ()
     assert session.turn_service is None
+    assert session.reaction_service is None
+
+
+def test_factory_without_agent_mode_has_no_reaction_service() -> None:
+    session = build_session(SessionConfig(seed=42, agent_mode=None))
+
+    assert session.turn_service is None
+    assert session.reaction_service is None
+
+
+def test_load_enemy_profiles_reads_shipped_entries_and_ignores_additive_keys() -> None:
+    from application.agents.profiles import (
+        EnemyAgentProfile,
+        load_agent_profiles,
+        load_enemy_profiles,
+    )
+    from infrastructure.rules.loader import load_ruleset
+
+    config = Path(__file__).resolve().parents[2] / "config" / "agents.toml"
+    rules_data = Path(__file__).resolve().parents[2] / "data" / "rules" / "dnd5e-srd-5.2"
+    profiles = load_enemy_profiles(config)
+    assert set(profiles) == {"goblin_scout", "goblin_skulker", "orc_brute"}
+    assert profiles["goblin_scout"] == EnemyAgentProfile(
+        character_name="Goblin Scout",
+        character_class="fighter",
+        persona=profiles["goblin_scout"].persona,
+        objective=profiles["goblin_scout"].objective,
+        model_profile="cheap",
+    )
+    assert profiles["goblin_skulker"].character_name == "Goblin Skulker"
+    assert profiles["orc_brute"].character_name == "Orc Brute"
+    for profile in profiles.values():
+        assert profile.character_class == "fighter"
+        assert profile.persona and profile.objective
+    # The additive [enemy_agents.*] tables do not disturb the party agent loader.
+    catalog = load_agent_profiles(config, load_ruleset(rules_data))
+    assert set(catalog.agents) == {"brix", "mira", "sera"}
+
+
+def test_factory_wires_reaction_service_and_enemy_profiles() -> None:
+    from domain.common.ids import CharacterId
+
+    session = build_session(SessionConfig(seed=42, agent_mode="fake"))
+    service = session.reaction_service
+    assert service is not None
+    view = session.game_service.get_view(session.game_id)
+    party_agent_ids = [
+        member.id for member in view.party if member.name != "Arin"
+    ]
+    assert party_agent_ids
+    for actor_id in party_agent_ids:
+        assert service.is_agent_controlled(CharacterId(actor_id))
+    # The human's own party member is not agent-controlled.
+    arin = next(member for member in view.party if member.name == "Arin")
+    assert not service.is_agent_controlled(CharacterId(arin.id))
+    # Every shipped encounter enemy matched an [enemy_agents.*] profile.
+    assert [enemy.name for enemy in view.enemies] == [
+        "Goblin Scout",
+        "Goblin Skulker",
+        "Orc Brute",
+    ]
+    for enemy in view.enemies:
+        assert service.is_agent_controlled(CharacterId(enemy.id)), enemy.name
 
 
 def test_build_session_gm_off_has_no_director_or_opening() -> None:

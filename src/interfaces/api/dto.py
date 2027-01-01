@@ -35,6 +35,14 @@ class CombatResponse(BaseModel):
     initiative_order: list[InitiativeEntryResponse]
 
 
+class PendingReactionResponse(BaseModel):
+    enemy_id: str
+    mover_id: str
+    message: str
+    kind: str
+    spell_id: str
+
+
 class GameViewResponse(BaseModel):
     game_id: str
     campaign_name: str
@@ -42,6 +50,7 @@ class GameViewResponse(BaseModel):
     party: list[CharacterResponse]
     enemies: list[CharacterResponse]
     combat: CombatResponse | None
+    pending_reactions: list[PendingReactionResponse] = []
 
 
 class EventEnvelopeResponse(BaseModel):

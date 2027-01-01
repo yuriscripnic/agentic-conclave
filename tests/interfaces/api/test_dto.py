@@ -25,6 +25,35 @@ def test_game_view_response_mirrors_view() -> None:
     assert response.combat.round_number == 1
 
 
+def test_game_view_response_includes_pending_reactions() -> None:
+    from dataclasses import replace
+
+    from application.views import PendingReactionView
+
+    view = replace(
+        build_game_view(),
+        pending_reactions=[
+            PendingReactionView(
+                enemy_id="arin",
+                mover_id="goblin",
+                message="Arin may cast shield against Goblin",
+                kind="reaction_spell",
+                spell_id="shield",
+            )
+        ],
+    )
+
+    response = game_view_response(view)
+
+    assert len(response.pending_reactions) == 1
+    pending = response.pending_reactions[0]
+    assert pending.enemy_id == "arin"
+    assert pending.mover_id == "goblin"
+    assert pending.message == "Arin may cast shield against Goblin"
+    assert pending.kind == "reaction_spell"
+    assert pending.spell_id == "shield"
+
+
 def test_turn_report_response_serializes_report() -> None:
     report = build_turn_report()
 

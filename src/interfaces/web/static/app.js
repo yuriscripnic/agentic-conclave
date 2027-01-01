@@ -98,6 +98,18 @@ const EVENT_FORMATTERS = {
   action_rejected: (p, n) =>
     `${n(p.actor_id)}'s ${p.action_type ?? "-"} action rejected: ${p.reason ?? "-"}`,
   combat_ended: (p) => `Combat ends — ${p.winner_side ?? "-"} wins in round ${p.round_number ?? "-"}`,
+  reaction_spell_triggered: (p, n) =>
+    `${n(p.actor_id)} can cast ${p.spell_id ?? "-"}${p.source_id ? ` against ${n(p.source_id)}` : ""}`,
+  reaction_spell_declined: (p, n) =>
+    `${n(p.actor_id)} declines to cast ${p.spell_id ?? "-"}${p.source_id ? ` against ${n(p.source_id)}` : ""}`,
+  spell_countered: (p, n) =>
+    `${n(p.caster_id)}'s ${p.spell_id ?? "-"} is countered by ${n(p.counterspeller_id)}`,
+  readied_action_triggered: (p, n) =>
+    `${n(p.actor_id)}'s readied action triggers (${p.trigger ?? "-"}) on ${n(p.target_id)}`,
+  readied_action_declined: (p, n) =>
+    `${n(p.actor_id)} declines the readied action (${p.trigger ?? "-"}) on ${n(p.target_id)}`,
+  readied_action: (p, n) =>
+    `${n(p.actor_id)} readies an action: ${p.trigger ?? "-"}${p.response ? ` (${p.response})` : ""}`,
 };
 
 function formatEvent(envelope, nameById = {}) {
@@ -259,6 +271,57 @@ function renderCombatTracker(view) {
   tracker.appendChild(order);
 }
 
+// Reaction panel: lists the server's pending_reactions with Take / Decline
+// buttons. Messages come from the API view and are written via textContent
+// only; each POST uses a fresh Idempotency-Key and triggers an immediate refresh.
+function renderPendingReactions(view) {
+  const panel = document.getElementById("reaction-panel");
+  if (!panel) return;
+  const pending = (view && view.pending_reactions) || [];
+  if (pending.length === 0) {
+    panel.hidden = true;
+    panel.replaceChildren();
+    return;
+  }
+  panel.hidden = false;
+  panel.replaceChildren();
+  panel.appendChild(buildElement("h2", null, "Pending reactions"));
+  const list = buildElement("ul", "reaction-list");
+  const submitReaction = async (take) => {
+    const errorEl = document.getElementById("game-error");
+    const payload = take ? { take: true } : { take: false };
+    try {
+      await api(`POST /api/v1/games/${currentGameId}/reactions`, {
+        headers: {
+          "Content-Type": "application/json",
+          // Fresh key per submit; a key is never reused across submissions.
+          "Idempotency-Key": crypto.randomUUID(),
+        },
+        body: JSON.stringify(payload),
+      });
+      await refreshOnce(currentGameId, errorEl);
+    } catch (error) {
+      if (errorEl) showError(errorEl, error);
+    }
+  };
+  for (const reaction of pending) {
+    const item = buildElement("li", "reaction-item");
+    item.appendChild(
+      buildElement("span", "reaction-message", reaction.message ?? "-"),
+    );
+    const takeButton = buildElement("button", "reaction-take", "Take");
+    takeButton.type = "button";
+    takeButton.addEventListener("click", () => submitReaction(true));
+    const declineButton = buildElement("button", "reaction-decline", "Decline");
+    declineButton.type = "button";
+    declineButton.addEventListener("click", () => submitReaction(false));
+    item.appendChild(takeButton);
+    item.appendChild(declineButton);
+    list.appendChild(item);
+  }
+  panel.appendChild(list);
+}
+
 function render(status, view) {
   const statusLine = document.getElementById("status-line");
   if (!statusLine) return;
@@ -274,6 +337,7 @@ function render(status, view) {
   renderParty(document.getElementById("party-panel"), view && view.party, { isParty: true });
   renderParty(document.getElementById("enemies-panel"), view && view.enemies, { isParty: false });
   renderCombatTracker(view);
+  renderPendingReactions(view);
 }
 
 function nameMapFromView(view) {

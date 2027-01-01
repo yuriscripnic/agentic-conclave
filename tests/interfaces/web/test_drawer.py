@@ -78,7 +78,8 @@ def test_drawer_disabled_while_in_flight() -> None:
 def test_immediate_refresh_after_each_successful_post() -> None:
     js = _app_js()
     assert "async function refreshOnce(" in js
-    assert js.count("await refreshOnce(currentGameId, errorEl)") == 2
+    # Three POST paths now need an immediate refresh: speak, attack, reaction.
+    assert js.count("await refreshOnce(currentGameId, errorEl)") == 3
     # The refresh reuses the same in-flight guard as the poller, and a POST
     # issued while a poll is in flight still gets exactly one refresh later.
     # The former `refreshPendingReentry` flag has been removed: the deferred
@@ -132,4 +133,37 @@ def test_single_drawer_function_declarations() -> None:
 
 def test_drawer_uses_textcontent_only() -> None:
     js = _app_js()
+    assert "innerHTML" not in js
+
+
+# --- reaction-economy completion task 6: reaction panel ----------------------
+
+
+def _reaction_panel_body(js: str) -> str:
+    body = js.split("function renderPendingReactions", 1)[1]
+    return body.split("\nfunction ", 1)[0]
+
+
+def test_game_html_has_hidden_reaction_panel() -> None:
+    html = _game_html()
+    assert 'id="reaction-panel"' in html
+    assert re.search(r'<section[^>]*id="reaction-panel"[^>]*\bhidden\b', html)
+
+
+def test_reaction_panel_posts_take_and_decline_with_fresh_keys() -> None:
+    js = _app_js()
+    assert "renderPendingReactions(view);" in js
+    body = _reaction_panel_body(js)
+    assert "POST /api/v1/games/${currentGameId}/reactions" in body
+    assert '"Idempotency-Key": crypto.randomUUID()' in body
+    assert "{ take: true }" in body
+    assert "{ take: false }" in body
+    assert "await refreshOnce(currentGameId, errorEl)" in body
+
+
+def test_reaction_panel_uses_textcontent_only() -> None:
+    js = _app_js()
+    body = _reaction_panel_body(js)
+    assert "textContent" in body or "buildElement" in body
+    assert "reaction.message" in body
     assert "innerHTML" not in js

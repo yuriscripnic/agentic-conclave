@@ -61,6 +61,17 @@ class AgentProfileCatalog:
             raise AgentProfileNotFoundError(f"unknown agent profile: {name}") from None
 
 
+@dataclass(frozen=True)
+class EnemyAgentProfile:
+    """Reaction persona for an encounter enemy (no stats: the statblock owns them)."""
+
+    character_name: str
+    character_class: str
+    persona: str
+    objective: str
+    model_profile: str
+
+
 _STAT_INT_FIELDS = (
     "strength",
     "dexterity",
@@ -148,3 +159,54 @@ def load_agent_profiles(path: str | Path, ruleset: Ruleset) -> AgentProfileCatal
         )
 
     return AgentProfileCatalog(max_action_retries=retries, agents=agents)
+
+
+def _validate_persona_fields(entry: Mapping[str, Any], where: str) -> dict[str, str]:
+    """Validate the non-stat profile fields shared by AgentProfile/EnemyAgentProfile."""
+    required = {"character_name", "character_class", "persona", "objective", "model_profile"}
+    missing = required - set(entry)
+    if missing:
+        raise AgentProfileError(f"{where} missing fields: {sorted(missing)}")
+    try:
+        CharacterClass(entry["character_class"])
+    except ValueError:
+        valid = ", ".join(cls.value for cls in CharacterClass)
+        raise AgentProfileError(
+            f"{where} character_class '{entry['character_class']}' "
+            f"is not one of: {valid}"
+        ) from None
+    for field_name in ("character_name", "persona", "objective", "model_profile"):
+        value = entry[field_name]
+        if not isinstance(value, str) or not value:
+            raise AgentProfileError(f"{where} {field_name} must be a non-empty string")
+    return {
+        "character_name": entry["character_name"],
+        "character_class": entry["character_class"],
+        "persona": entry["persona"],
+        "objective": entry["objective"],
+        "model_profile": entry["model_profile"],
+    }
+
+
+def load_enemy_profiles(path: str | Path) -> dict[str, EnemyAgentProfile]:
+    """Load the additive ``[enemy_agents.<statblock_id>]`` tables; optional.
+
+    Keys not present in the file yield an empty mapping so the section stays
+    additive to ``[agents.*]``. Validation matches ``AgentProfile``'s string
+    and class constraints, without stats (the statblock owns the stats).
+    """
+    with Path(path).open("rb") as handle:
+        data: dict[str, Any] = tomllib.load(handle)
+
+    enemy_table = data.get("enemy_agents", {})
+    if not isinstance(enemy_table, dict):
+        raise AgentProfileError("[enemy_agents] must be a table")
+
+    profiles: dict[str, EnemyAgentProfile] = {}
+    for statblock_id, entry in enemy_table.items():
+        where = f"[enemy_agents.{statblock_id}]"
+        if not isinstance(entry, dict):
+            raise AgentProfileError(f"{where} must be a table")
+        fields = _validate_persona_fields(entry, where)
+        profiles[statblock_id] = EnemyAgentProfile(**fields)
+    return profiles

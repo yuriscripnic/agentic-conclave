@@ -128,3 +128,20 @@ def test_event_feed_uses_textcontent_only() -> None:
     js = _app_js()
     assert "item.textContent" in js
     assert "innerHTML" not in js
+
+
+def test_event_formatters_cover_reaction_events() -> None:
+    js = _app_js()
+    expected = {
+        "reaction_spell_triggered": ("actor_id", "spell_id", "source_id"),
+        "reaction_spell_declined": ("actor_id", "spell_id", "source_id"),
+        "spell_countered": ("caster_id", "spell_id", "counterspeller_id"),
+        "readied_action_triggered": ("actor_id", "trigger", "target_id"),
+        "readied_action_declined": ("actor_id", "trigger", "target_id"),
+        "readied_action": ("actor_id", "trigger", "response"),
+    }
+    for event_type, fields in expected.items():
+        assert f"{event_type}:" in js, event_type
+        entry = _formatter_entry(js, event_type)
+        for field in fields:
+            assert field in entry, (event_type, field)

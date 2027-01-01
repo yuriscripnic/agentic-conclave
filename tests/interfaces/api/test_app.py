@@ -229,3 +229,133 @@ def test_input_idempotent_replay(game_id: str, client: TestClient) -> None:
 
     assert first.status_code == second.status_code == 200
     assert second.json() == first.json()
+
+
+# --- reaction-economy completion task 6: reactions route ----------------------
+
+
+def _capturing_app(monkeypatch) -> tuple[TestClient, dict]:
+    """Create the app while capturing its SessionRegistry for state injection."""
+    import interfaces.api.app as api_app
+
+    captured: dict = {}
+    original = api_app.SessionRegistry
+
+    class _CapturingRegistry(original):  # type: ignore[misc, valid-type]
+        def __init__(self, **kwargs) -> None:
+            super().__init__(**kwargs)
+            captured["registry"] = self
+
+    monkeypatch.setattr(api_app, "SessionRegistry", _CapturingRegistry)
+    app = api_app.create_app(agent_mode="fake", gm_mode="fake")
+    return TestClient(app, **_CLIENT_KWARGS), captured
+
+
+def _inject_arin_trigger(client: TestClient, captured: dict, game_id: str) -> tuple[str, str]:
+    """Append a human-owned opportunity-attack trigger to the session combat."""
+    from domain.combat.state import OpportunityAttackTrigger
+    from domain.common.ids import CharacterId
+    from domain.space.square import Square
+
+    session = captured["registry"].get(game_id)
+    view = session.game_service.get_view(session.game_id)
+    arin = next(member for member in view.party if member.name == "Arin")
+    enemy = view.enemies[0]
+    combat = session.game_service._combats[session.game_id]
+    combat.pending_reactions.append(
+        OpportunityAttackTrigger(
+            mover_id=CharacterId(enemy.id),
+            enemy_id=CharacterId(arin.id),
+            from_square=Square(1, 1),
+            to_square=Square(2, 1),
+        )
+    )
+    return arin.id, enemy.id
+
+
+def _new_game(client: TestClient, seed: int = 7, key: str = "react-create") -> str:
+    response = client.post(
+        "/api/v1/games", json={"seed": seed}, headers=_idem(key)
+    )
+    assert response.status_code == 201, response.text
+    return response.json()["game_id"]
+
+
+def test_reactions_route_answers_oldest_trigger(monkeypatch) -> None:
+    client, captured = _capturing_app(monkeypatch)
+    game_id = _new_game(client)
+    _inject_arin_trigger(client, captured, game_id)
+
+    response = client.post(
+        f"/api/v1/games/{game_id}/reactions",
+        json={"take": False},
+        headers=_idem(f"react-decline-{game_id}"),
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["accepted"] is True
+    types = [event["event_type"] for event in body["events"]]
+    assert "opportunity_attack_declined" in types
+    assert body["view"]["pending_reactions"] == []
+
+
+def test_reactions_route_idempotent_replay(monkeypatch) -> None:
+    client, captured = _capturing_app(monkeypatch)
+    game_id = _new_game(client)
+    _inject_arin_trigger(client, captured, game_id)
+
+    first = client.post(
+        f"/api/v1/games/{game_id}/reactions",
+        json={"take": False},
+        headers=_idem(f"react-replay-{game_id}"),
+    )
+    second = client.post(
+        f"/api/v1/games/{game_id}/reactions",
+        json={"take": False},
+        headers=_idem(f"react-replay-{game_id}"),
+    )
+
+    assert first.status_code == second.status_code == 200
+    assert second.json() == first.json()
+    assert len(first.json()["view"]["pending_reactions"]) == 0
+
+
+def test_reactions_route_without_pending_maps_error(monkeypatch) -> None:
+    client, _captured = _capturing_app(monkeypatch)
+    game_id = _new_game(client)
+
+    response = client.post(
+        f"/api/v1/games/{game_id}/reactions",
+        json={"take": True},
+        headers=_idem(f"react-none-{game_id}"),
+    )
+
+    assert response.status_code == 422
+    assert response.json()["error"] == "invalid_action"
+
+
+def test_action_request_threads_ready_response(monkeypatch) -> None:
+    client, captured = _capturing_app(monkeypatch)
+    game_id = _new_game(client)
+    session = captured["registry"].get(game_id)
+    captured_command = {}
+    original = session.game_service.submit_action
+
+    def spy(command):
+        captured_command["command"] = command
+        return original(command)
+
+    session.game_service.submit_action = spy
+    response = client.post(
+        f"/api/v1/games/{game_id}/actions",
+        json={
+            "action_type": "ready",
+            "trigger": "hostile_enters_reach",
+            "ready_response": "weapon_attack",
+        },
+        headers=_idem(f"ready-{game_id}"),
+    )
+
+    assert response.status_code == 200, response.text
+    assert captured_command["command"].ready_response == "weapon_attack"

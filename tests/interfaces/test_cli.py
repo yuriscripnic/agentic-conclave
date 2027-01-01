@@ -163,6 +163,16 @@ def test_main_help_text_lists_the_r3_verbs(monkeypatch: pytest.MonkeyPatch) -> N
         assert verb in output, verb
 
 
+def test_main_help_text_lists_react_verbs(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    console, buffer = _console()
+    code = main(argv=[], console=console, input_fn=_scripted("/help", "/quit"))
+    assert code == 0
+    output = buffer.getvalue()
+    assert "react take" in output
+    assert "react decline" in output
+
+
 def test_main_dodge_verb_reaches_the_engine(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("DATABASE_URL", raising=False)
     console, buffer = _console()

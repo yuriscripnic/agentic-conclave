@@ -10,6 +10,7 @@ from application.views import (
     CombatView,
     GameView,
     InitiativeEntryView,
+    PendingReactionView,
 )
 from domain.common.ids import EventId, GameId
 from domain.events.collector import EventEnvelope
@@ -411,6 +412,98 @@ def test_undescribed_events_return_none() -> None:
         )
         is None
     )
+
+
+def test_render_game_view_shows_pending_reactions() -> None:
+    from dataclasses import replace
+
+    console, buffer = _console()
+    view = replace(
+        _view(),
+        pending_reactions=[
+            PendingReactionView(
+                enemy_id="c1",
+                mover_id="c2",
+                message="Arin may cast shield against Goblin",
+                kind="reaction_spell",
+                spell_id="shield",
+            )
+        ],
+    )
+
+    render_game_view(console, view)
+
+    output = buffer.getvalue()
+    assert "Pending reaction" in output
+    assert "Arin may cast shield against Goblin" in output
+    assert "react take" in output and "react decline" in output
+
+
+def test_describe_reaction_spell_events() -> None:
+    names = {"c1": "Arin", "c2": "Goblin"}
+    triggered = describe_event(
+        _envelope(
+            "reaction_spell_triggered",
+            {"actor_id": "c1", "spell_id": "shield", "source_id": "c2"},
+        ),
+        names,
+    )
+    assert triggered is not None
+    assert "Arin" in triggered and "shield" in triggered and "Goblin" in triggered
+    declined = describe_event(
+        _envelope(
+            "reaction_spell_declined",
+            {"actor_id": "c1", "spell_id": "counterspell", "source_id": "c2"},
+        ),
+        names,
+    )
+    assert declined is not None and "declines" in declined
+    countered = describe_event(
+        _envelope(
+            "spell_countered",
+            {"caster_id": "c2", "spell_id": "fire_bolt", "counterspeller_id": "c1"},
+        ),
+        names,
+    )
+    assert countered is not None
+    assert "fire_bolt" in countered and "Arin" in countered
+    readied_triggered = describe_event(
+        _envelope(
+            "readied_action_triggered",
+            {
+                "actor_id": "c1",
+                "trigger": "hostile_enters_reach",
+                "target_id": "c2",
+            },
+        ),
+        names,
+    )
+    assert readied_triggered is not None and "Goblin" in readied_triggered
+    readied_declined = describe_event(
+        _envelope(
+            "readied_action_declined",
+            {
+                "actor_id": "c1",
+                "trigger": "hostile_enters_reach",
+                "target_id": "c2",
+            },
+        ),
+        names,
+    )
+    assert readied_declined is not None and "declines" in readied_declined
+    readied_with_response = describe_event(
+        _envelope(
+            "readied_action",
+            {
+                "actor_id": "c1",
+                "trigger": "hostile_enters_reach",
+                "response": "weapon_attack",
+            },
+        ),
+        names,
+    )
+    assert readied_with_response is not None
+    assert "weapon_attack" in readied_with_response
 
 
 def test_render_gm_result_prints_reply_and_narration() -> None:

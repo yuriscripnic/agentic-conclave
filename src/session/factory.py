@@ -21,7 +21,8 @@ from ai.models.profiles import ModelProfileCatalog, load_model_profiles
 from application.agents.agent_turn_service import AgentTurnService
 from application.agents.fake_script import ScriptedAgentGateway, ScriptedGmGateway
 from application.agents.party_board import PartyMessageBoard
-from application.agents.profiles import load_agent_profiles
+from application.agents.profiles import load_agent_profiles, load_enemy_profiles
+from application.agents.reaction_service import ReactionTurnService
 from application.commands import (
     AddCharacterCommand,
     CreateGameCommand,
@@ -117,6 +118,7 @@ class GameSession:
     gm_director: GmDirector | None
     scene_service: SceneService | None = None
     opening: GmResult | None = None
+    reaction_service: ReactionTurnService | None = None
 
 
 def build_service(
@@ -293,7 +295,13 @@ def _wire_party(
     board: PartyMessageBoard,
     telemetry: TelemetrySink,
     ruleset: Ruleset,
-) -> tuple[AgentTurnService, tuple[str, ...], AgentRuntime, ModelProfileCatalog]:
+) -> tuple[
+    AgentTurnService,
+    tuple[str, ...],
+    AgentRuntime,
+    ModelProfileCatalog,
+    ReactionTurnService,
+]:
     """Wire the agent stack and add the AI party members before combat starts."""
     agent_profiles = load_agent_profiles(CONFIG_DIR / "agents.toml", ruleset)
     model_catalog = load_model_profiles(CONFIG_DIR / "llm.toml")
@@ -347,6 +355,11 @@ def _wire_party(
         memory=memory,
         telemetry=telemetry,
     )
+    # Reaction decisions share the agent runtime/catalog; constructing this
+    # also registers it as the service's reaction decider (spec §6.3).
+    reaction_service = ReactionTurnService(
+        service, runtime, model_catalog, agent_profiles, telemetry=telemetry
+    )
     names: list[str] = []
     for profile in agent_profiles.agents.values():
         stats = profile.stats
@@ -369,9 +382,10 @@ def _wire_party(
             ),
         )
         agent_service.register(character_id, profile)
+        reaction_service.register(character_id, profile)
         names.append(profile.character_name)
     # No join line here: rendering belongs to the caller, which reads party_names.
-    return agent_service, tuple(names), runtime, model_catalog
+    return agent_service, tuple(names), runtime, model_catalog, reaction_service
 
 
 def build_session(config: SessionConfig) -> GameSession:
@@ -409,21 +423,39 @@ def build_session(config: SessionConfig) -> GameSession:
 
     board = PartyMessageBoard()
     turn_service: AgentTurnService | None = None
+    reaction_service: ReactionTurnService | None = None
     party_names: tuple[str, ...] = ()
     agent_runtime: AgentRuntime | None = None
     agent_catalog: ModelProfileCatalog | None = None
     if config.agent_mode is not None:
-        turn_service, party_names, agent_runtime, agent_catalog = _wire_party(
-            service, game_id, config, board, telemetry, ruleset
-        )
+        (
+            turn_service,
+            party_names,
+            agent_runtime,
+            agent_catalog,
+            reaction_service,
+        ) = _wire_party(service, game_id, config, board, telemetry, ruleset)
 
     gm_director: GmDirector | None = None
     if config.gm_mode != "off":
         gm_director = _wire_gm(service, config, telemetry)
 
     ruleset = load_session_ruleset(CONFIG_DIR, DATA_RULES_DIR.parent)
+    enemy_profiles = (
+        load_enemy_profiles(CONFIG_DIR / "agents.toml")
+        if reaction_service is not None
+        else {}
+    )
+    enemy_profile_by_name = {
+        profile.character_name.lower(): profile
+        for profile in enemy_profiles.values()
+    }
     for enemy_command in load_encounter(CONFIG_DIR / "encounter.toml", ruleset):
-        service.add_character(game_id, enemy_command)
+        enemy_id = service.add_character(game_id, enemy_command)
+        if reaction_service is not None:
+            profile = enemy_profile_by_name.get(enemy_command.name.lower())
+            if profile is not None:
+                reaction_service.register(enemy_id, profile)
     if world is None:
         service.start_combat(game_id)
     else:
@@ -457,6 +489,7 @@ def build_session(config: SessionConfig) -> GameSession:
         turn_service=turn_service,
         gm_director=gm_director,
         scene_service=scene_service,
+        reaction_service=reaction_service,
     )
 
 

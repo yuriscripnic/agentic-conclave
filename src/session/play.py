@@ -5,11 +5,20 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from application.agents.agent_turn_service import AgentTurnReport
-from application.commands import SubmitActionCommand, TravelCommand
+from application.commands import (
+    SubmitActionCommand,
+    SubmitReactionCommand,
+    TravelCommand,
+)
 from application.gm.director import GmResult
 from application.telemetry import new_correlation_id
 from application.views import GameView, TurnReport
 from domain.character.abilities import AbilityType
+from domain.combat.state import (
+    OpportunityAttackTrigger,
+    SuspendedSpellCast,
+    SuspendedWeaponAttack,
+)
 from domain.common.errors import DomainError
 from domain.common.ids import CharacterId
 from domain.rules.skills import SkillType
@@ -30,8 +39,8 @@ class PendingTurn:
 class InputOutcome:
     """The effect of one human input line, for the caller to render."""
 
-    # "empty"|"command"|"unknown"|"attack"|"action"|"usage"|"say"|"travel"
-    # "no_target"|"unknown_exit"|"error"|"cast"
+    # "empty"|"command"|"unknown"|"attack"|"action"|"reaction"|"usage"|"say"
+    # "travel"|"no_target"|"unknown_exit"|"error"|"cast"
     kind: str
     argument: str = ""
     turn_report: TurnReport | None = None
@@ -83,6 +92,11 @@ def parse_input(raw: str) -> tuple[str, str]:
         return ("unequip", rest) if rest in ("", "armor") else ("usage", stripped)
     if verb == "ready":
         return ("ready", rest) if rest else ("usage", stripped)
+    if verb == "react":
+        token = rest.lower()
+        if token in ("take", "decline") and len(rest.split()) == 1:
+            return ("react", token)
+        return ("usage", stripped)
     if verb == "check":
         tokens = rest.split()
         if not tokens or len(tokens) > 2:
@@ -127,6 +141,38 @@ def _gm_react(
     )
 
 
+def _suspension_blocking_owner(session: GameSession) -> str | None:
+    """The owner of the oldest pending trigger blocking a suspension, if any."""
+    combats = getattr(session.game_service, "_combats", None)
+    if not isinstance(combats, dict):
+        return None
+    combat = combats.get(session.game_id)
+    if combat is None or combat.suspended_resolution is None:
+        return None
+    suspension = combat.suspended_resolution
+    if isinstance(suspension, SuspendedWeaponAttack):
+        triggers: tuple = (suspension.trigger,)
+    elif isinstance(suspension, SuspendedSpellCast):
+        triggers = tuple(suspension.triggers)
+    else:
+        triggers = ()
+    for pending in combat.pending_reactions:
+        if any(pending is candidate for candidate in triggers):
+            if isinstance(pending, OpportunityAttackTrigger):
+                return str(pending.enemy_id)
+            return str(pending.actor_id)
+    return None
+
+
+def _is_human_owned(session: GameSession, view: GameView, owner_id: str) -> bool:
+    """A party actor not controlled by the agent turn service (spec §6.4)."""
+    if not any(member.id == owner_id for member in view.party):
+        return False
+    if session.turn_service is None:
+        return True
+    return not session.turn_service.is_agent_controlled(CharacterId(owner_id))
+
+
 def advance(session: GameSession) -> PendingTurn | None:
     """Drive non-player turns until it is the human's turn or the fight is over.
 
@@ -142,6 +188,12 @@ def advance(session: GameSession) -> PendingTurn | None:
         return None
     actor = combat.active_actor_id
     if actor is None:
+        return None
+    # Reaction-economy §6.4: a suspended resolution waits for its oldest
+    # blocking trigger; when a human owns it, stop so the caller can answer
+    # (`react take` / `react decline`) instead of driving another turn.
+    owner_id = _suspension_blocking_owner(session)
+    if owner_id is not None and _is_human_owned(session, view, owner_id):
         return None
     # R5 first (review round 1): a downed actor — dying or stabilized, party
     # OR a deferred enemy — proposes nothing, whether or not an agent controls
@@ -291,6 +343,25 @@ def apply_input(session: GameSession, raw: str) -> InputOutcome:
         )
     if kind == "usage":
         return InputOutcome(kind="usage", argument=argument)
+    if kind == "react":
+        if not view.pending_reactions:
+            return InputOutcome(
+                kind="error",
+                argument=argument,
+                error="There is no pending reaction to answer.",
+            )
+        owner = view.pending_reactions[0].enemy_id
+        try:
+            report = session.game_service.submit_reaction(
+                SubmitReactionCommand(
+                    game_id=session.game_id,
+                    actor_id=CharacterId(owner),
+                    take=argument == "take",
+                )
+            )
+        except DomainError as error:
+            return InputOutcome(kind="error", argument=argument, error=str(error))
+        return InputOutcome(kind="reaction", argument=argument, turn_report=report)
     if kind == "cast":
         # R9: `cast <spell> [target] [slot] [at x,y [dir d]]` — the target
         # resolves by name or id like an attack's; a trailing all-digit token

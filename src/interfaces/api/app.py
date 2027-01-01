@@ -11,11 +11,12 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from application.commands import SubmitActionCommand
+from application.commands import SubmitActionCommand, SubmitReactionCommand
 from application.views import GameView
 from domain.common.errors import (
     CharacterNotFoundError,
     CombatNotActiveError,
+    InvalidActionError,
 )
 from domain.common.ids import CharacterId
 from interfaces.api.dto import (
@@ -53,8 +54,13 @@ class ActionRequest(BaseModel):
     dc: int | None = None
     item_id: str | None = None
     trigger: str | None = None
+    ready_response: str | None = None
     choice: str | None = None
     condition_choice: str | None = None
+
+
+class ReactionRequest(BaseModel):
+    take: bool
 
 
 class InputRequest(BaseModel):
@@ -162,6 +168,7 @@ def create_app(*, agent_mode: str = "llm", gm_mode: str = "off") -> FastAPI:
                         dc=action.dc,
                         item_id=action.item_id,
                         trigger=action.trigger,
+                        ready_response=action.ready_response,
                         choice=action.choice or "",
                         condition_choice=action.condition_choice,
                     )
@@ -169,6 +176,30 @@ def create_app(*, agent_mode: str = "llm", gm_mode: str = "off") -> FastAPI:
             return turn_report_response(report)
 
         return _idempotent(http_request, f"games/{game_id}/actions", 200, build)
+
+    @app.post("/api/v1/games/{game_id}/reactions")
+    def submit_reaction(
+        game_id: str, reaction: ReactionRequest, http_request: Request
+    ) -> Response:
+        def build() -> TurnReportResponse:
+            session = registry.get(game_id)
+            with registry.lock_for(game_id):
+                view = session.game_service.get_view(session.game_id)
+                if not view.pending_reactions:
+                    raise InvalidActionError(
+                        "there is no pending reaction to answer"
+                    )
+                oldest = view.pending_reactions[0]
+                report = session.game_service.submit_reaction(
+                    SubmitReactionCommand(
+                        game_id=session.game_id,
+                        actor_id=CharacterId(oldest.enemy_id),
+                        take=reaction.take,
+                    )
+                )
+            return turn_report_response(report)
+
+        return _idempotent(http_request, f"games/{game_id}/reactions", 200, build)
 
     @app.post("/api/v1/games/{game_id}/input")
     def submit_input(game_id: str, input_request: InputRequest, http_request: Request) -> Response:

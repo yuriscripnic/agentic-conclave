@@ -190,6 +190,7 @@ def main(
                     " cast <spell> [target] [slot] [at x,y [dir d]], dodge,"
                     " disengage, hide, search, dash,"
                     " help <ally>, use <item>, unequip [armor], ready <trigger>,"
+                    " react take | react decline,"
                     " check <skill|ability> [dc],"
                     " save <ability> <dc>, stabilize <ally>, grapple <target>,"
                     " shove <target>, escape, go <exit>, say <text>,"
@@ -221,7 +222,7 @@ def main(
             if outcome.gm_result is not None:
                 render_gm_result(console, outcome.gm_result, view)
             continue
-        if outcome.kind in ("attack", "action"):
+        if outcome.kind in ("attack", "action", "reaction"):
             if outcome.error is not None:
                 console.print(f"[red]{outcome.error}[/red]")
                 continue
@@ -233,6 +234,7 @@ def main(
         if outcome.kind == "usage":
             console.print(
                 "Usage: help <ally> | use <item> | unequip [armor] | ready <trigger> |"
+                " react take | react decline |"
                 " check <skill|ability> [dc] | save <ability> <dc> | stabilize <ally> |"
                 " grapple <target> | shove <target> | escape"
             )
