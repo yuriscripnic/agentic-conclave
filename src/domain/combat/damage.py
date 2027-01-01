@@ -67,20 +67,28 @@ def apply_damage_and_drop(
         immunities=effects.damage_immunities | active.damage_immunities,
     )
     hp_before = target.hit_points.current
+    temp_before = target.hit_points.temporary
     # Death ward (design §5): the first time damage would drop the target to
-    # 0 hp, it instead drops to 1 hp and the spell ends. The effective damage
-    # is clamped to what the target can lose before the ward fires, and a
-    # ward on an already-0-hp target does not trigger (it did not drop).
+    # 0 hp, it instead drops to 1 hp and the spell ends. Temporary hp absorbs
+    # damage first, so only damage beyond temp + current would drop the
+    # target; the effective damage is clamped to what the target can lose
+    # before the ward fires, and a ward on an already-0-hp target does not
+    # trigger (it did not drop).
     death_ward = None
-    if applied > 0 and hp_before > 0 and applied >= hp_before:
+    if (
+        applied > 0
+        and hp_before > 0
+        and applied >= temp_before + hp_before
+    ):
         death_ward = next(
             iter(effects_of_kind(combat, target.id, "death_ward")), None
         )
     if death_ward is not None:
-        applied = hp_before - 1
+        applied = temp_before + hp_before - 1
         target.apply_damage(applied)
     else:
         target.apply_damage(applied)
+    temp_after = target.hit_points.temporary
     collector.record(
         DamageApplied(
             character_id=target.id,
@@ -88,6 +96,8 @@ def apply_damage_and_drop(
             hp_before=hp_before,
             hp_after=target.hit_points.current,
             damage_type=damage_type or "",
+            temp_hp_before=temp_before,
+            temp_hp_after=temp_after,
         )
     )
     if death_ward is not None:
@@ -118,7 +128,7 @@ def apply_damage_and_drop(
     # hit points... the remaining damage equals or exceeds your Hit Point
     # maximum") kills outright, and damage to an already-0-hp target is
     # automatic death-save failures (two on a critical).
-    remaining = applied - hp_before
+    remaining = applied - (temp_before - temp_after) - hp_before
     if remaining >= target.hit_points.maximum:
         confirm_death(game, combat, collector, target.id)
     elif target.hit_points.current == 0:

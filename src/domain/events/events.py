@@ -98,6 +98,17 @@ class DamageApplied(BaseEvent):
     hp_before: int
     hp_after: int
     damage_type: str = ""
+    # Temporary hp absorbed by the hit; omitted from payloads when no
+    # temporary hp was present so every existing payload stays byte-identical.
+    temp_hp_before: int = 0
+    temp_hp_after: int = 0
+
+    def to_payload(self) -> dict[str, object]:
+        payload = super().to_payload()
+        if self.temp_hp_before == 0:
+            del payload["temp_hp_before"]
+            del payload["temp_hp_after"]
+        return payload
 
 
 @dataclass(frozen=True)

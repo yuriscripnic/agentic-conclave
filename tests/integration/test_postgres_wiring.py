@@ -57,12 +57,14 @@ def test_cli_game_on_postgres_persists_game_and_events(
 ) -> None:
     from interfaces.cli.app import main
 
-    # The session database is shared (spec §10): count pre-existing games so the
-    # assertions below hold regardless of tests that ran before this one.
+    # The session database is shared (spec §10): remember pre-existing game
+    # ids so the assertions below hold regardless of tests that ran before
+    # this one (and do not rely on physical row order).
     connection = connect(postgres_url)
-    games_before = connection.execute(
-        "SELECT count(*) AS n FROM games"
-    ).fetchone()["n"]
+    existing_ids = {
+        row["id"]
+        for row in connection.execute("SELECT id FROM games").fetchall()
+    }
     connection.close()
 
     monkeypatch.setenv("DATABASE_URL", postgres_url)
@@ -88,7 +90,9 @@ def test_cli_game_on_postgres_persists_game_and_events(
     assert "LLM telemetry" in buffer.getvalue()
 
     connection = connect(postgres_url)
-    games = connection.execute("SELECT status, version FROM games").fetchall()
+    games = connection.execute(
+        "SELECT id, status, version FROM games"
+    ).fetchall()
     event_types = [
         row["event_type"]
         for row in connection.execute(
@@ -97,9 +101,10 @@ def test_cli_game_on_postgres_persists_game_and_events(
     ]
     connection.close()
 
-    assert len(games) == games_before + 1
-    assert games[-1]["status"] == "ended"
-    assert games[-1]["version"] > 1
+    new_games = [game for game in games if game["id"] not in existing_ids]
+    assert len(new_games) == 1
+    assert new_games[0]["status"] == "ended"
+    assert new_games[0]["version"] > 1
     assert "attack_resolved" in event_types
     assert "damage_applied" in event_types
     assert "combat_ended" in event_types

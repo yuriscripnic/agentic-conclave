@@ -158,6 +158,72 @@ def test_mark_dead_confirms_death_only_at_zero_hp() -> None:
     assert arin.is_defeated()          # still "down" as well
 
 
+def test_temporary_hp_grant_keeps_larger_and_clear_resets() -> None:
+    arin = _character()
+    arin.grant_temporary_hp(5)
+    assert arin.hit_points.temporary == 5
+    arin.grant_temporary_hp(3)
+    assert arin.hit_points.temporary == 5
+    arin.grant_temporary_hp(7)
+    assert arin.hit_points.temporary == 7
+    arin.clear_temporary_hp()
+    assert arin.hit_points.temporary == 0
+    assert arin.hit_points.current == 12
+    assert arin.hit_points.maximum == 12
+    with pytest.raises(ValidationError):
+        arin.grant_temporary_hp(0)
+
+
+def test_increase_and_decrease_hit_point_maximum() -> None:
+    arin = _character()
+    arin.increase_hit_point_maximum(5)
+    assert arin.hit_points.current == 17
+    assert arin.hit_points.maximum == 17
+    arin.apply_damage(10)
+    arin.decrease_hit_point_maximum(8)
+    assert arin.hit_points.maximum == 9
+    assert arin.hit_points.current == 7
+    with pytest.raises(ValidationError):
+        arin.increase_hit_point_maximum(0)
+    with pytest.raises(ValidationError):
+        arin.decrease_hit_point_maximum(0)
+
+
+def test_revive_clears_dead_and_sets_hp() -> None:
+    arin = _character(
+        hit_points=HitPoints(current=0, maximum=12, temporary=4)
+    )
+    arin.mark_dead()
+    assert arin.is_dead() is True
+    assert arin.is_marked_dead() is True
+
+    arin.revive(5)
+
+    assert arin.hit_points.current == 5
+    assert arin.hit_points.maximum == 12
+    assert arin.hit_points.temporary == 4
+    assert arin.is_dead() is False
+    assert arin.is_marked_dead() is False
+
+    arin.mark_dead()
+    arin.revive(99)
+    assert arin.hit_points.current == 12
+
+
+def test_revive_rejects_non_dead_character() -> None:
+    arin = _character()
+    with pytest.raises(ValidationError):
+        arin.revive(5)
+    assert arin.hit_points.current == 12
+
+    arin.apply_damage(999)
+    arin.mark_dead()
+    with pytest.raises(ValidationError):
+        arin.revive(0)
+    assert arin.hit_points.current == 0
+    assert arin.is_marked_dead() is True
+
+
 # -- progression state (R8 Task 2) --------------------------------------------
 
 

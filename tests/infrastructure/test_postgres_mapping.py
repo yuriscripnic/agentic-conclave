@@ -347,6 +347,45 @@ def test_dead_marker_roundtrips_and_legacy_documents_default_to_alive() -> None:
     )
 
 
+def test_character_document_round_trips_temporary_hp_and_defaults_legacy_zero() -> None:
+    game = _full_game()
+    fighter = game.characters[game.party_ids[0]]
+    fighter.grant_temporary_hp(6)
+
+    row = game_to_row(game)
+    document = row["state"]["characters"][0]
+    assert document["hit_points"]["temporary"] == 6
+
+    rebuilt = game_from_row(row)
+    clone = rebuilt.characters[fighter.id]
+    assert clone.hit_points.temporary == 6
+    assert clone.hit_points.current == fighter.hit_points.current
+    assert clone.hit_points.maximum == fighter.hit_points.maximum
+
+    # Legacy documents written before temporary hp carry no "temporary" key.
+    legacy = game_to_row(game)
+    for character_document in legacy["state"]["characters"]:
+        del character_document["hit_points"]["temporary"]
+    legacy_rebuilt = game_from_row(legacy)
+    assert all(
+        character.hit_points.temporary == 0
+        for character in legacy_rebuilt.characters.values()
+    )
+
+
+def test_character_document_rejects_corrupt_temporary_hp() -> None:
+    game = _full_game()
+    row = game_to_row(game)
+    row["state"]["characters"][0]["hit_points"]["temporary"] = 1.5
+    with pytest.raises(ValidationError):
+        game_from_row(row)
+
+    negative = game_to_row(game)
+    negative["state"]["characters"][0]["hit_points"]["temporary"] = -1
+    with pytest.raises(ValidationError):
+        game_from_row(negative)
+
+
 def test_armor_item_and_equipped_armor_roundtrip() -> None:
     game = _full_game()
     fighter = game.characters[game.party_ids[0]]

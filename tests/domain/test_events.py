@@ -258,3 +258,39 @@ def test_r5_life_and_death_events_serialize() -> None:
     assert rest.to_payload() == {
         "character_ids": [str(character), str(ally)]
     }
+
+
+def test_damage_applied_payload_omits_zero_temp_fields() -> None:
+    character = CharacterId.generate()
+    payload = DamageApplied(
+        character_id=character, amount=4, hp_before=7, hp_after=3
+    ).to_payload()
+    assert payload == {
+        "character_id": str(character),
+        "amount": 4,
+        "hp_before": 7,
+        "hp_after": 3,
+        "damage_type": "",
+    }
+    assert "temp_hp_before" not in payload
+    assert "temp_hp_after" not in payload
+
+    # When temporary hp took part in the hit both fields are recorded.
+    with_temp = DamageApplied(
+        character_id=character,
+        amount=4,
+        hp_before=7,
+        hp_after=3,
+        damage_type="fire",
+        temp_hp_before=5,
+        temp_hp_after=1,
+    ).to_payload()
+    assert with_temp == {
+        "character_id": str(character),
+        "amount": 4,
+        "hp_before": 7,
+        "hp_after": 3,
+        "damage_type": "fire",
+        "temp_hp_before": 5,
+        "temp_hp_after": 1,
+    }

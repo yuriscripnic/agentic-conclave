@@ -192,6 +192,54 @@ class Character:
     def apply_healing(self, amount: int) -> None:
         self.hit_points = self.hit_points.apply_healing(amount)
 
+    # -- vitality overlays (restoration and life effects) ---------------------
+
+    def grant_temporary_hp(self, amount: int) -> None:
+        """Grant temporary hp; non-stacking keeps the larger existing pool."""
+        if amount < 1:
+            raise ValidationError(
+                f"temporary hp grant must be at least 1, got {amount}"
+            )
+        self.hit_points = self.hit_points.with_temporary_hp(amount)
+
+    def clear_temporary_hp(self) -> None:
+        """Drop temporary hp (a long-rest reset)."""
+        self.hit_points = replace(self.hit_points, temporary=0)
+
+    def increase_hit_point_maximum(self, amount: int) -> None:
+        """Raise current and maximum hp; temporary hp is unchanged."""
+        if amount < 1:
+            raise ValidationError(
+                f"hit point maximum increase must be at least 1, got {amount}"
+            )
+        self.hit_points = self.hit_points.with_maximum_increase(amount)
+
+    def decrease_hit_point_maximum(self, amount: int) -> None:
+        """Lower maximum hp (floor 1) and clamp current; temporary is unchanged."""
+        if amount < 1:
+            raise ValidationError(
+                f"hit point maximum decrease must be at least 1, got {amount}"
+            )
+        self.hit_points = self.hit_points.with_maximum_decrease(amount)
+
+    def revive(self, hit_points: int) -> None:
+        """Return a dead character to life with ``hit_points`` current hp.
+
+        Requires a character marked dead (``_dead``) and a positive hp value;
+        maximum and temporary hp are kept as they are.
+        """
+        if not self._dead:
+            raise ValidationError("cannot revive a character that is not dead")
+        if hit_points < 1:
+            raise ValidationError(
+                f"revive hit points must be at least 1, got {hit_points}"
+            )
+        self._dead = False
+        self.hit_points = replace(
+            self.hit_points,
+            current=min(hit_points, self.hit_points.maximum),
+        )
+
     def add_condition(self, condition: ActiveCondition) -> None:
         if any(c.type is condition.type for c in self.conditions):
             return

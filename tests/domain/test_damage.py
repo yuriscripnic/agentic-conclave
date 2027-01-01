@@ -107,3 +107,111 @@ def test_untyped_damage_is_not_resisted() -> None:
     assert event.payload["amount"] == 9
     assert event.payload["damage_type"] == ""
     assert goblin.hit_points.current == 11
+
+
+def test_damage_applied_records_temporary_hp_fields() -> None:
+    goblin = _goblin(hp=10)
+    goblin.grant_temporary_hp(5)
+    game = _game(_fighter(), goblin)
+    _engine, combat, collector = _start(DiceRoller(seed=1), game)
+    collector.drain()
+
+    apply_damage_and_drop(
+        game, combat, collector, goblin, 3, DiceRoller(seed=0)
+    )
+
+    event = _damage_events(collector)[-1]
+    assert event.payload["amount"] == 3
+    assert event.payload["hp_before"] == 10
+    assert event.payload["hp_after"] == 10
+    assert event.payload["temp_hp_before"] == 5
+    assert event.payload["temp_hp_after"] == 2
+    assert goblin.hit_points.current == 10
+    assert goblin.hit_points.temporary == 2
+
+    apply_damage_and_drop(
+        game, combat, collector, goblin, 6, DiceRoller(seed=0)
+    )
+    event = _damage_events(collector)[-1]
+    assert event.payload["hp_before"] == 10
+    assert event.payload["hp_after"] == 6
+    assert event.payload["temp_hp_before"] == 2
+    assert event.payload["temp_hp_after"] == 0
+
+
+def test_massive_damage_uses_damage_beyond_temp_and_current() -> None:
+    # 5 current hp + 5 temporary hp, maximum 10. 16 damage leaves 6 beyond
+    # temp + current, below the maximum, so the target only drops (dying).
+    goblin = _goblin(hp=10)
+    goblin.apply_damage(5)
+    goblin.grant_temporary_hp(5)
+    game = _game(_fighter(), goblin)
+    _engine, combat, collector = _start(DiceRoller(seed=1), game)
+    collector.drain()
+
+    apply_damage_and_drop(
+        game, combat, collector, goblin, 16, DiceRoller(seed=0)
+    )
+
+    assert goblin.hit_points.current == 0
+    assert goblin.hit_points.temporary == 0
+    assert goblin.is_marked_dead() is False
+    assert goblin.id in combat.dying
+
+    # 20 damage leaves 10 beyond temp + current, equal to the maximum:
+    # massive damage kills outright.
+    other = _goblin(hp=10)
+    other.apply_damage(5)
+    other.grant_temporary_hp(5)
+    game = _game(_fighter(), other)
+    _engine, combat, collector = _start(DiceRoller(seed=1), game)
+    collector.drain()
+
+    apply_damage_and_drop(
+        game, combat, collector, other, 20, DiceRoller(seed=0)
+    )
+
+    assert other.hit_points.current == 0
+    assert other.is_marked_dead() is True
+
+
+def test_death_ward_ignores_damage_absorbed_by_temporary_hp() -> None:
+    from domain.combat.state import ActiveEffect
+    from domain.rules.effects import EFFECT_KINDS, active_effects, add_effect
+
+    goblin = _goblin(hp=10)
+    goblin.apply_damage(5)
+    goblin.grant_temporary_hp(10)
+    game = _game(_fighter(), goblin)
+    _engine, combat, collector = _start(DiceRoller(seed=1), game)
+    add_effect(
+        combat,
+        ActiveEffect(
+            spell_id="death_ward",
+            caster_id=goblin.id,
+            target_id=goblin.id,
+            kind="death_ward",
+            modifiers=EFFECT_KINDS["death_ward"],
+            rounds_remaining=4800,
+        ),
+    )
+    collector.drain()
+
+    apply_damage_and_drop(
+        game, combat, collector, goblin, 8, DiceRoller(seed=0)
+    )
+
+    # The hit was absorbed by temporary hp: the ward stays armed.
+    assert goblin.hit_points.current == 5
+    assert goblin.hit_points.temporary == 2
+    assert len(active_effects(combat, goblin.id)) == 1
+
+    # Damage beyond temp + current would drop the target to 0: the ward
+    # fires, consuming temp hp and landing the target on 1 hp.
+    apply_damage_and_drop(
+        game, combat, collector, goblin, 20, DiceRoller(seed=0)
+    )
+
+    assert goblin.hit_points.current == 1
+    assert goblin.hit_points.temporary == 0
+    assert active_effects(combat, goblin.id) == []

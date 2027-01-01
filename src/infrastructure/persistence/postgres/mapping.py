@@ -141,6 +141,7 @@ def _character_document(character: Character) -> dict[str, object]:
         "hit_points": {
             "current": character.hit_points.current,
             "maximum": character.hit_points.maximum,
+            "temporary": character.hit_points.temporary,
         },
         "conditions": [_condition_document(c) for c in character.conditions],
         "skill_proficiencies": sorted(
@@ -229,6 +230,10 @@ def _hit_points_from(document: Mapping[str, object]) -> HitPoints:
     return HitPoints(
         current=_as_int(_require(document, "current"), "hit_points.current"),
         maximum=_as_int(_require(document, "maximum"), "hit_points.maximum"),
+        # Legacy documents (pre temporary hp) carry no "temporary" key.
+        temporary=_as_int(
+            document.get("temporary", 0), "hit_points.temporary"
+        ),
     )
 
 
