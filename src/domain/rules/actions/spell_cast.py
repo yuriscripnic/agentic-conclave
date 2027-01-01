@@ -751,7 +751,8 @@ class SpellCastResolver:
         # Counterspell window (reaction-economy §3.5): a non-reaction cast
         # pauses before its slot is spent so a countered spell expends no
         # slot (its action/bonus action is already spent and stays wasted).
-        if not is_reaction:
+        # No nested window while another resolution is suspended.
+        if not is_reaction and combat.suspended_resolution is None:
             candidates = self._counterspell_candidates(game, combat, actor)
             if candidates:
                 triggers: list[ReactionSpellTrigger] = []
@@ -902,8 +903,15 @@ class SpellCastResolver:
         squares: tuple[Square, ...] | None,
         target_index: int,
         attack: SuspendedAttackRoll | None,
-    ) -> None:
-        """Append the shield trigger, record it, and store the suspension."""
+    ) -> bool:
+        """Open the shield window; returns False when nested (deviation).
+
+        A reaction window is never opened while another resolution is
+        suspended: the nested resolution proceeds without offering its own
+        window and the outer suspension resumes intact.
+        """
+        if combat.suspended_resolution is not None:
+            return False
         trigger = ReactionSpellTrigger(
             actor_id=target_id,
             spell_id="shield",
@@ -927,6 +935,7 @@ class SpellCastResolver:
             attack_target=target_id,
             target_index=target_index,
         )
+        return True
 
     def _dispatch_cast(
         self,
@@ -1790,10 +1799,12 @@ class SpellCastResolver:
             critical=roll.is_critical,
             mode=roll.mode,
         )
-        if roll.hit and reaction_spell_available(
-            self._ruleset, game, combat, target.id, "shield"
-        ):
-            self._open_spell_shield_window(
+        if (
+            roll.hit
+            and reaction_spell_available(
+                self._ruleset, game, combat, target.id, "shield"
+            )
+            and self._open_spell_shield_window(
                 combat,
                 collector,
                 actor_id=actor.id,
@@ -1804,6 +1815,7 @@ class SpellCastResolver:
                 target_index=0,
                 attack=snapshot,
             )
+        ):
             return
         self._finish_weapon_attack_spell(
             game,
@@ -1976,10 +1988,12 @@ class SpellCastResolver:
         # Shield window (reaction-economy §3.4): a provisional hit against a
         # shield-eligible target pauses the spell attack before its
         # resolution; resuming re-reads the AC (shield's +5 applies).
-        if roll.hit and reaction_spell_available(
-            self._ruleset, game, combat, target.id, "shield"
-        ):
-            self._open_spell_shield_window(
+        if (
+            roll.hit
+            and reaction_spell_available(
+                self._ruleset, game, combat, target.id, "shield"
+            )
+            and self._open_spell_shield_window(
                 combat,
                 collector,
                 actor_id=actor.id,
@@ -1990,6 +2004,7 @@ class SpellCastResolver:
                 target_index=target_index,
                 attack=snapshot,
             )
+        ):
             return
         self._finish_spell_attack(
             game,
@@ -2528,10 +2543,12 @@ class SpellCastResolver:
         # Shield window (reaction-economy §3.4): Magic Missile opens the
         # reaction before damage; taking shield negates this cast's damage
         # to the warded target.
-        if spell.spell_id == "magic_missile" and reaction_spell_available(
-            self._ruleset, game, combat, target.id, "shield"
-        ):
-            self._open_spell_shield_window(
+        if (
+            spell.spell_id == "magic_missile"
+            and reaction_spell_available(
+                self._ruleset, game, combat, target.id, "shield"
+            )
+            and self._open_spell_shield_window(
                 combat,
                 collector,
                 actor_id=actor.id,
@@ -2542,6 +2559,7 @@ class SpellCastResolver:
                 target_index=target_index,
                 attack=None,
             )
+        ):
             return
         self._apply_auto_damage(
             game, combat, collector, actor, target, spell, proposal

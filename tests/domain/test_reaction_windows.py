@@ -13,6 +13,7 @@ from domain.character.vitals import HitPoints
 from domain.character.weapon import Weapon
 from domain.combat.engine import CombatEngine
 from domain.combat.state import (
+    ReadiedActionTrigger,
     SuspendedSpellCast,
     SuspendedWeaponAttack,
 )
@@ -24,6 +25,7 @@ from domain.rules.actions.base import (
     AttackProposal,
     GenericActionProposal,
     MoveProposal,
+    ReadiedAttackProposal,
     SpellCastProposal,
 )
 from domain.rules.actions.reaction import build_reaction_proposal
@@ -466,3 +468,104 @@ def test_multiple_counterspellers_answered_in_initiative_order(ruleset) -> None:
     ]
     assert counter_b.spell_slots_used[2] == 1
     assert counter_a.spell_slots_used[2] == 1
+
+
+def test_nested_reaction_window_does_not_overwrite_outer_suspension(
+    ruleset,
+) -> None:
+    """Fix round 1: no nested suspensions.
+
+    The outer attack against the wizard opened a shield window and suspended.
+    An older readied trigger ahead of it in FIFO is answered with a hit on a
+    second shield-eligible wizard. That inner attack must proceed without
+    opening its own window; the outer suspension survives by identity and the
+    outer goblin attack still resumes when its trigger is answered.
+    """
+    wizard = _wizard("Outer Target", prepared=("shield",))
+    shield_mage = _enemy(_wizard("Inner Target", prepared=("shield",)))
+    fighter = _fighter("Inner Attacker")
+    goblin = _goblin("Outer Attacker")
+    # Four initiative rolls, then the outer attack (13 hits AC 12) and the
+    # inner readied attack (10 + 5 = 15 hits AC 12).
+    seed = _seed_after_init(4, [13, 10])
+    game, engine, combat, collector = _scene(
+        ruleset,
+        seed,
+        wizard,
+        fighter,
+        goblin,
+        shield_mage,
+        order=[goblin.id, wizard.id, fighter.id, shield_mage.id],
+    )
+    assert engine.resolve(
+        game,
+        combat,
+        AttackProposal(actor_id=goblin.id, target_id=wizard.id),
+        collector,
+    ).valid
+    outer = combat.suspended_resolution
+    assert isinstance(outer, SuspendedWeaponAttack)
+    outer_trigger = combat.pending_reactions[0]
+    assert outer.trigger is outer_trigger
+
+    # Stage an older pending trigger ahead of the suspension's trigger.
+    inner_trigger = ReadiedActionTrigger(
+        actor_id=fighter.id,
+        trigger="hostile_enters_reach",
+        target_id=shield_mage.id,
+    )
+    combat.pending_reactions.insert(0, inner_trigger)
+    inner_proposal = build_reaction_proposal(inner_trigger, ruleset)
+    assert isinstance(inner_proposal, ReadiedAttackProposal)
+    assert combat.can_take_reaction(shield_mage.id) is True
+
+    inner_answer = engine.answer_reaction(
+        game,
+        combat,
+        inner_trigger,
+        collector,
+        take=True,
+        proposal=inner_proposal,
+    )
+    assert inner_answer.valid, inner_answer.reason
+    # The outer suspension is intact and no nested shield window was opened.
+    assert combat.suspended_resolution is outer
+    assert outer.trigger is outer_trigger
+    assert combat.pending_reactions == [outer_trigger]
+    assert _payloads(collector, "reaction_spell_triggered") == [
+        {
+            "actor_id": str(wizard.id),
+            "spell_id": "shield",
+            "source_id": str(goblin.id),
+        }
+    ]
+    inner_resolved = _payloads(collector, "attack_resolved")
+    assert len(inner_resolved) == 1
+    assert inner_resolved[0]["attacker_id"] == str(fighter.id)
+    assert inner_resolved[0]["target_id"] == str(shield_mage.id)
+    assert inner_resolved[0]["hit"] is True
+    assert inner_resolved[0]["target_ac"] == 12
+    assert shield_mage.spell_slots_used == (0,) * 9
+    assert combat.can_take_reaction(shield_mage.id) is True
+
+    # The outer shield window still answers and its goblin attack resumes.
+    outer_answer = engine.answer_reaction(
+        game,
+        combat,
+        outer_trigger,
+        collector,
+        take=True,
+        proposal=build_reaction_proposal(outer_trigger, ruleset),
+    )
+    assert outer_answer.valid, outer_answer.reason
+    assert combat.suspended_resolution is None
+    assert combat.pending_reactions == []
+    resolved = _payloads(collector, "attack_resolved")
+    assert len(resolved) == 2
+    outer_resolved = resolved[-1]
+    assert outer_resolved["attacker_id"] == str(goblin.id)
+    assert outer_resolved["target_id"] == str(wizard.id)
+    assert outer_resolved["roll"] == 13
+    assert outer_resolved["target_ac"] == 17
+    assert outer_resolved["hit"] is False
+    assert wizard.hit_points.current == 10

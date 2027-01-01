@@ -653,8 +653,15 @@ class AttackResolver:
         # Shield (reaction-economy §3.4): a provisional hit against a
         # shield-eligible target opens the reaction window before mirror
         # image, AttackResolved, and damage. The action/reaction is already
-        # spent; Extra Attack repeats are recorded on the suspension.
-        if hit and self._shield_window_eligible(game, combat, target):
+        # spent; Extra Attack repeats are recorded on the suspension. No
+        # nested window is opened while another resolution is suspended: the
+        # nested attack proceeds without offering its own window and the
+        # outer suspension stays intact.
+        if (
+            combat.suspended_resolution is None
+            and hit
+            and self._shield_window_eligible(game, combat, target)
+        ):
             if consume_action:
                 if reaction:
                     combat.spend_reaction(actor.id)
