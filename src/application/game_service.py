@@ -105,6 +105,7 @@ def _weapon_from_spec(spec: WeaponSpec) -> Weapon:
         damage_die_size=spec.damage_die_size,
         ability=AbilityType(spec.ability),
         range_ft=spec.range_ft,
+        reach_ft=spec.reach_ft,
         damage_type=spec.damage_type,
     )
 

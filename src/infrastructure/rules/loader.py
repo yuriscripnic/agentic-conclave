@@ -238,6 +238,11 @@ def _weapons(directory: Path) -> dict[str, Weapon]:
             )
         ability = _string(row, "ability", where)
         damage_type = _string(row, "damage_type", where)
+        reach_ft = row.get("reach_ft", 5)
+        if not isinstance(reach_ft, int) or isinstance(reach_ft, bool):
+            raise RulesetError(f"{where} reach_ft must be an int")
+        if reach_ft < 5:
+            raise RulesetError(f"{where} reach_ft must be >= 5, got {reach_ft}")
         try:
             ability_type = AbilityType(ability)
         except ValueError:
@@ -251,6 +256,7 @@ def _weapons(directory: Path) -> dict[str, Weapon]:
             damage_die_size=die_size,
             ability=ability_type,
             range_ft=_positive(row, "range_ft", where),
+            reach_ft=reach_ft,
             damage_type=damage_type,
         )
     return weapons

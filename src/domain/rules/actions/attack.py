@@ -298,7 +298,7 @@ class AttackResolver:
         assert target_square is not None  # target is positioned (checked above)
         if (
             distance_ft(actor_square, target_square, diagonal_rule=self._diagonal_rule)
-            > weapon.range_ft
+            > max(weapon.range_ft, weapon.reach_ft)
         ):
             return ValidationResult.reject("target is out of range", "out_of_range")
         if not line_of_sight(board, actor_square, target_square):

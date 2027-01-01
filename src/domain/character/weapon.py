@@ -17,6 +17,8 @@ class Weapon:
     damage_die_size: int
     ability: AbilityType = AbilityType.STRENGTH
     range_ft: int = 5
+    #: SRD 5.2 Reach property: melee reach in feet (default 5).
+    reach_ft: int = 5
     #: SRD 5.2 damage type (e.g. "slashing"); empty means untyped.
     damage_type: str = ""
 
@@ -33,3 +35,5 @@ class Weapon:
             )
         if self.range_ft < 1:
             raise ValidationError("weapon range must be at least 1 foot")
+        if self.reach_ft < 5:
+            raise ValidationError("weapon reach must be at least 5 feet")

@@ -35,6 +35,43 @@ def test_shipped_statblocks_and_classes_resolve() -> None:
     assert fighter.hit_die_size == 10
 
 
+def test_loader_reads_optional_reach_and_defaults_to_five(tmp_path: Path) -> None:
+    ruleset = load_ruleset(_minimal_ruleset(tmp_path))
+    assert ruleset.weapon("club").reach_ft == 5
+
+    nested = tmp_path / "reach"
+    nested.mkdir()
+    directory = _minimal_ruleset(
+        nested,
+        {
+            "weapons.toml": (
+                '[[weapon]]\nweapon_id = "club"\nname = "Club"\n'
+                "damage_die_count = 1\ndamage_die_size = 4\n"
+                'ability = "strength"\ndamage_type = "bludgeoning"\n'
+                "range_ft = 5\nreach_ft = 10\n"
+            )
+        },
+    )
+    assert load_ruleset(directory).weapon("club").reach_ft == 10
+
+
+@pytest.mark.parametrize("value", ["4", "true", '"10"'])
+def test_loader_rejects_invalid_reach_ft(tmp_path: Path, value: str) -> None:
+    directory = _minimal_ruleset(
+        tmp_path,
+        {
+            "weapons.toml": (
+                '[[weapon]]\nweapon_id = "club"\nname = "Club"\n'
+                "damage_die_count = 1\ndamage_die_size = 4\n"
+                'ability = "strength"\ndamage_type = "bludgeoning"\n'
+                f"range_ft = 5\nreach_ft = {value}\n"
+            )
+        },
+    )
+    with pytest.raises(RulesetError, match="reach_ft"):
+        load_ruleset(directory)
+
+
 def test_unknown_ids_raise_unknown_rule_entry() -> None:
     ruleset = load_ruleset(SHIPPED)
     with pytest.raises(UnknownRuleEntry):

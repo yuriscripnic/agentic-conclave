@@ -21,9 +21,19 @@ def test_ruleset_toml_declares_id_and_diagonal_rule() -> None:
     assert data["grid"]["diagonal_rule"] == "5_10_5"
 
 
-def test_weapons_toml_defines_the_five_weapons_in_play() -> None:
+def test_weapons_toml_defines_the_shipped_weapons() -> None:
     ids = {row["weapon_id"] for row in _rows("weapons.toml")}
-    assert ids == {"longsword", "shortsword", "mace", "scimitar", "greataxe"}
+    assert ids == {
+        "longsword",
+        "shortsword",
+        "mace",
+        "scimitar",
+        "greataxe",
+        "glaive",
+        "halberd",
+        "pike",
+        "whip",
+    }
 
 
 def test_weapons_toml_rows_carry_dice_and_damage_type() -> None:

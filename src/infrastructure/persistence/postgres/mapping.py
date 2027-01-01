@@ -122,6 +122,7 @@ def _weapon_document(weapon: Weapon) -> dict[str, object]:
         "damage_die_size": weapon.damage_die_size,
         "ability": weapon.ability.value,
         "range_ft": weapon.range_ft,
+        "reach_ft": weapon.reach_ft,
         "damage_type": weapon.damage_type,
     }
 
@@ -342,6 +343,7 @@ def _weapon_from(document: Mapping[str, object]) -> Weapon:
         ),
         ability=ability,
         range_ft=_as_int(_require(document, "range_ft"), "weapon.range_ft"),
+        reach_ft=_as_int(document.get("reach_ft", 5), "weapon.reach_ft"),
         damage_type=_as_str(
             document.get("damage_type", ""), "weapon.damage_type"
         ),

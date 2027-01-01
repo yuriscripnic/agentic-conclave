@@ -128,6 +128,29 @@ def test_row_document_holds_characters_and_sides() -> None:
     assert document["status"] == "running"
 
 
+def test_weapon_document_round_trips_reach_and_defaults_legacy_five() -> None:
+    game = _full_game()
+    hero = game.characters[game.party_ids[0]]
+    hero.equipped_weapon = Weapon(
+        weapon_id="glaive",
+        name="Glaive",
+        damage_die_count=1,
+        damage_die_size=10,
+        range_ft=5,
+        reach_ft=10,
+    )
+    row = game_to_row(game)
+    document = row["state"]["characters"][0]["equipped_weapon"]
+    assert document["reach_ft"] == 10
+    rebuilt = game_from_row(row)
+    assert rebuilt.characters[hero.id].equipped_weapon.reach_ft == 10
+
+    legacy = game_to_row(game)
+    del legacy["state"]["characters"][0]["equipped_weapon"]["reach_ft"]
+    restored = game_from_row(legacy)
+    assert restored.characters[hero.id].equipped_weapon.reach_ft == 5
+
+
 def test_roundtrip_from_uuid_row_values() -> None:
     """psycopg returns uuid.UUID for uuid columns; the mapping must accept them."""
     game = _full_game()

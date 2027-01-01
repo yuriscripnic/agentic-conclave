@@ -14,6 +14,7 @@ movement refinement can replace the cost model without touching callers.
 
 from __future__ import annotations
 
+from domain.character.character import Character
 from domain.combat.state import Combat, OpportunityAttackTrigger
 from domain.common.ids import CharacterId
 from domain.events.collector import EventCollector
@@ -34,8 +35,15 @@ from domain.space.geometry import distance_ft
 from domain.space.square import Square
 from domain.world.game import Game
 
-#: SRD 5.2 Opportunity Attacks: "within 5 feet of you" (no reach > 5 ft yet).
-OPPORTUNITY_ATTACK_REACH_FT = 5
+#: SRD 5.2: unarmed/weaponless melee reach is 5 feet.
+DEFAULT_REACH_FT = 5
+
+
+def melee_reach_ft(character: Character) -> int:
+    """Melee reach in feet: the equipped weapon's reach, else 5 ft."""
+    weapon = character.equipped_weapon
+    return weapon.reach_ft if weapon is not None else DEFAULT_REACH_FT
+
 
 #: SRD 5.2 Jump: while the effect is active the target may spend 10 ft of
 #: movement, once per turn, to make one move of up to 30 ft.
@@ -199,7 +207,8 @@ class MoveResolver:
             after = distance_ft(
                 to_square, enemy_square, diagonal_rule=self._diagonal_rule
             )
-            if before > OPPORTUNITY_ATTACK_REACH_FT or after <= OPPORTUNITY_ATTACK_REACH_FT:
+            reach = melee_reach_ft(enemy)
+            if not (before <= reach and after > reach):
                 continue
             combat.pending_reactions.append(
                 OpportunityAttackTrigger(

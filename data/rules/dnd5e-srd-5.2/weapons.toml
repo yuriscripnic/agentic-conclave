@@ -1,5 +1,6 @@
 # Weapons in play, SRD 5.2 (CC-BY-4.0; see data/rules/NOTICE).
 # damage_type is recorded for R3/R9; the loader validates presence only.
+# reach_ft is the SRD Reach property in feet (optional, default 5).
 
 [[weapon]]
 weapon_id = "longsword"
@@ -45,3 +46,43 @@ damage_die_size = 12
 ability = "strength"
 damage_type = "slashing"
 range_ft = 5
+
+[[weapon]]
+weapon_id = "glaive"
+name = "Glaive"
+damage_die_count = 1
+damage_die_size = 10
+ability = "strength"
+damage_type = "slashing"
+range_ft = 5
+reach_ft = 10
+
+[[weapon]]
+weapon_id = "halberd"
+name = "Halberd"
+damage_die_count = 1
+damage_die_size = 10
+ability = "strength"
+damage_type = "slashing"
+range_ft = 5
+reach_ft = 10
+
+[[weapon]]
+weapon_id = "pike"
+name = "Pike"
+damage_die_count = 1
+damage_die_size = 10
+ability = "strength"
+damage_type = "piercing"
+range_ft = 5
+reach_ft = 10
+
+[[weapon]]
+weapon_id = "whip"
+name = "Whip"
+damage_die_count = 1
+damage_die_size = 4
+ability = "dexterity"
+damage_type = "slashing"
+range_ft = 5
+reach_ft = 10
