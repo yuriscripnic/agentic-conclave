@@ -78,6 +78,51 @@ def effective_speed_ft(combat: Combat, character: Character) -> int:
     return max(walk, fly)
 
 
+def blink_return_square(
+    combat: Combat,
+    origin: Square,
+    *,
+    diagonal_rule: str = "5_10_5",
+) -> Square | None:
+    """The square a vanished creature returns to (design §2.1, §2.4).
+
+    The origin itself when it is in bounds, non-wall and unoccupied;
+    otherwise the open square within 10 ft minimising
+    ``(distance_ft(origin, square), square)``; otherwise the nearest open
+    square anywhere; otherwise ``None`` (the creature stays vanished).
+    Vanished (ethereal) creatures do not occupy material squares, so their
+    own positions never block a return.
+    """
+    board = combat.board
+    if board is None:
+        return None
+    occupied = {
+        square
+        for character_id, square in combat.positions.items()
+        if character_id not in combat.vanished
+    }
+    open_squares: list[Square] = []
+    for x in range(board.width):
+        for y in range(board.height):
+            square = Square(x, y)
+            if board.is_wall(square) or square in occupied:
+                continue
+            open_squares.append(square)
+    if not open_squares:
+        return None
+    if origin in open_squares:
+        return origin
+    distances = {
+        square: distance_ft(origin, square, diagonal_rule=diagonal_rule)
+        for square in open_squares
+    }
+    within_ten = [
+        square for square in open_squares if distances[square] <= 10
+    ]
+    pool = within_ten or open_squares
+    return min(pool, key=lambda square: (distances[square], square))
+
+
 def teleport_destination_error(
     combat: Combat,
     actor_id: CharacterId,

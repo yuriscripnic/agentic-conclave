@@ -1803,8 +1803,23 @@ spell_id = "blink"
 name = "Blink"
 level = 3
 classes = ["wizard"]
-status = "deferred"
-deferred_reason = "effect is not in implemented vocabulary"
+casting_time = "action"
+range_ft = 0
+aoe = ""
+concentration = false
+ritual = false
+effect = "buff"
+damage_die_count = 0
+damage_die_size = 0
+damage_type = ""
+scaling = "none"
+save_ability = ""
+save_success = ""
+condition = ""
+duration_rounds = 10
+buff_kind = "blink"
+buff_value = 0
+status = "active"
 
 [[spell]]
 spell_id = "clairvoyance"

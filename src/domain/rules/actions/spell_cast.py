@@ -252,6 +252,13 @@ class SpellCastResolver:
         if not early.valid:
             return early
         actor = game.characters[proposal.actor_id]
+        if proposal.actor_id in combat.vanished and (
+            spell.effect in _TARGETED_EFFECTS or bool(spell.aoe)
+        ):
+            # An ethereal caster can take only non-targeting actions (row 36).
+            return ValidationResult.reject(
+                "you are on the Ethereal Plane", "invalid_action"
+            )
         caster = self._caster_check(actor)
         if caster is not None:
             return caster
@@ -606,7 +613,7 @@ class SpellCastResolver:
             # A buff names an ally of the caster (Task 10): the blessed
             # ally is validated as a same-side, living target instead of
             # the enemy-facing identity check.
-            identity = self._bless_target_check(game, proposal)
+            identity = self._bless_target_check(game, combat, proposal)
         elif spell.effect in {
             "heal",
             "restore_condition",
@@ -618,7 +625,7 @@ class SpellCastResolver:
             # up (R5's wake rule). Condition restoration, curse removal and
             # the max-HP bonus reuse the same ally rule (restoration-life-
             # effects design §4).
-            identity = self._heal_target_check(game, proposal)
+            identity = self._heal_target_check(game, combat, proposal)
         elif spell.effect == "stabilize":
             # Spare the Dying: a non-dead creature at 0 hp that is still
             # tracked as dying; no side restriction (SRD names any creature).
@@ -676,7 +683,7 @@ class SpellCastResolver:
         return None
 
     def _bless_target_check(
-        self, game: Game, proposal: SpellCastProposal
+        self, game: Game, combat: Combat, proposal: SpellCastProposal
     ) -> ValidationResult | None:
         """A buff names a living ally of the caster (R9 9b Task 10).
 
@@ -690,6 +697,8 @@ class SpellCastResolver:
         target = game.characters.get(proposal.target_id)
         if target is None or target.is_defeated():
             return ValidationResult.reject("invalid target", "invalid_target")
+        if proposal.target_id in combat.vanished:
+            return ValidationResult.reject("invalid target", "invalid_target")
         if game.side_of(target.id) != game.side_of(proposal.actor_id):
             return ValidationResult.reject(
                 "cannot bless a member of the other side", "invalid_target"
@@ -697,7 +706,7 @@ class SpellCastResolver:
         return None
 
     def _heal_target_check(
-        self, game: Game, proposal: SpellCastProposal
+        self, game: Game, combat: Combat, proposal: SpellCastProposal
     ) -> ValidationResult | None:
         """A heal names a living ally of the caster (R9 9c).
 
@@ -709,6 +718,8 @@ class SpellCastResolver:
         """
         target = game.characters.get(proposal.target_id)
         if target is None or target.is_dead():
+            return ValidationResult.reject("invalid target", "invalid_target")
+        if proposal.target_id in combat.vanished:
             return ValidationResult.reject("invalid target", "invalid_target")
         if game.side_of(target.id) != game.side_of(proposal.actor_id):
             return ValidationResult.reject(
@@ -2905,6 +2916,8 @@ class SpellCastResolver:
             )
         if proposal.target_id in combat.hidden:
             return ValidationResult.reject("target is hidden", "invalid_target")
+        if proposal.target_id in combat.vanished:
+            return ValidationResult.reject("invalid target", "invalid_target")
         return None
 
     def _aoe_geometry_check(
@@ -3013,6 +3026,7 @@ class SpellCastResolver:
             for character_id in (*game.party_ids, *game.enemy_ids)
             if character_id != actor.id
             and character_id in combat.positions
+            and character_id not in combat.vanished
             and combat.positions[character_id] in square_set
             and not game.characters[character_id].is_dead()
         ]

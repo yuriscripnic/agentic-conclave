@@ -205,6 +205,7 @@ EFFECT_KINDS: dict[str, EffectModifiers] = {
     "levitate": EffectModifiers(
         movement_modes=frozenset({"levitate"}), speed_zero=True
     ),
+    "blink": EffectModifiers(),
 }
 
 #: fire_shield choice (the resisted type) -> the other type the retaliation

@@ -262,6 +262,9 @@ class Combat:
     # Active effects keyed by target (effect-modifier design §2): multiple
     # effects coexist; the same (target, spell) replaces the old one.
     effects: dict[CharacterId, list[ActiveEffect]] = field(default_factory=dict)
+    # Blink's Ethereal state (mobility row 36, design §2.4): vanished id ->
+    # the material origin square the creature returns to.
+    vanished: dict[CharacterId, Square] = field(default_factory=dict)
     # Jump's once-per-turn use (effect-modifier design §3): the actor id is
     # recorded when a jump move spends its 10 ft; clear_turn_effects wipes
     # it at that actor's next turn start.

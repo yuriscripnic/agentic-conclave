@@ -211,9 +211,13 @@ class MoveResolver:
             return
         if mover_id in combat.hidden:
             return
+        if mover_id in combat.vanished:
+            return
         mover_side = game.side_of(mover_id)
         for enemy_id, enemy_square in combat.positions.items():
             if enemy_id == mover_id or enemy_id not in game.characters:
+                continue
+            if enemy_id in combat.vanished:
                 continue
             if game.side_of(enemy_id) == mover_side:
                 continue

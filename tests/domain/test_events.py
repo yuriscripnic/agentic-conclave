@@ -9,6 +9,8 @@ from domain.events.events import (
     AbilityCheckResolved,
     ActionRejected,
     AttackResolved,
+    BlinkReturned,
+    BlinkRolled,
     CombatEnded,
     CombatStarted,
     DamageApplied,
@@ -312,4 +314,21 @@ def test_teleported_event_payload_is_past_tense_square_pair() -> None:
         "spell_id": "misty_step",
         "from_square": {"x": 0, "y": 1},
         "to_square": {"x": 6, "y": 1},
+    }
+
+
+def test_blink_events_payloads_are_past_tense() -> None:
+    character = CharacterId.generate()
+    rolled = BlinkRolled(character_id=character, roll=5, vanished=True)
+    assert rolled.event_type == "blink_rolled"
+    assert rolled.to_payload() == {
+        "character_id": str(character),
+        "roll": 5,
+        "vanished": True,
+    }
+    returned = BlinkReturned(character_id=character, to_square=Square(2, 3))
+    assert returned.event_type == "blink_returned"
+    assert returned.to_payload() == {
+        "character_id": str(character),
+        "to_square": {"x": 2, "y": 3},
     }

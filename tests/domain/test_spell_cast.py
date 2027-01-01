@@ -7022,3 +7022,216 @@ def test_dimension_door_carries_one_willing_ally_to_a_landing_square(ruleset):
     assert boxed.reason == "no room for the carried creature"
     assert boxed_wizard.spell_slots_used == (0, 0, 0, 0, 0, 0, 0, 0, 0)
     assert b_combat.economy.action_taken is False
+
+
+# --- mobility and teleport Task 3: blink and the Ethereal state ------------------
+
+
+def _blink_wizard(level: int = 5) -> Character:
+    wizard = Character(
+        id=CharacterId.generate(),
+        name="Wex",
+        character_type=CharacterType.PLAYER_CHARACTER,
+        character_class=CharacterClass.WIZARD,
+        level=level,
+        ability_scores=AbilityScores(
+            strength=8,
+            dexterity=13,
+            constitution=12,
+            intelligence=16,
+            wisdom=10,
+            charisma=10,
+        ),
+        armor_class=12,
+        speed_ft=30,
+        hit_points=HitPoints(current=10 * level, maximum=10 * level),
+    )
+    wizard.prepare_spells(
+        cantrips=("fire_bolt",),
+        prepared=("blink", "fly", "fireball"),
+    )
+    return wizard
+
+
+def _blink_cleric(level: int = 5) -> Character:
+    cleric = Character(
+        id=CharacterId.generate(),
+        name="Cael",
+        character_type=CharacterType.PLAYER_CHARACTER,
+        character_class=CharacterClass.CLERIC,
+        level=level,
+        ability_scores=AbilityScores(
+            strength=10,
+            dexterity=12,
+            constitution=12,
+            intelligence=10,
+            wisdom=16,
+            charisma=10,
+        ),
+        armor_class=14,
+        speed_ft=30,
+        hit_points=HitPoints(current=10 * level, maximum=10 * level),
+    )
+    cleric.prepare_spells(
+        cantrips=("sacred_flame",), prepared=("bless", "cure_wounds")
+    )
+    return cleric
+
+
+def test_blink_casts_as_self_buff_with_ten_round_duration(ruleset):
+    wizard = _blink_wizard(level=5)
+    board = Board(width=8, height=8)
+    spawns = Spawns(party=(Square(0, 0),), enemies=(Square(5, 5),))
+    engine, combat, collector, game, goblin = _mobility_scene(
+        ruleset, 1, wizard, board=board, spawns=spawns
+    )
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=wizard.id,
+            spell_id="blink",
+            slot_level=3,
+            target_id=wizard.id,
+        ),
+        collector,
+    )
+    assert result.valid, result.reason
+    effect = active_effects(combat, wizard.id)[0]
+    assert effect.kind == "blink"
+    assert effect.modifiers == EFFECT_KINDS["blink"]
+    assert effect.concentration is False
+    assert effect.rounds_remaining == 10
+    assert wizard.concentrating_on is None
+    assert _payloads(collector, "spell_effect_applied")[-1] == {
+        "character_id": str(wizard.id),
+        "spell_id": "blink",
+        "kind": "buff",
+    }
+
+
+def test_vanished_caster_and_target_guards(ruleset):
+    wizard = _blink_wizard(level=5)
+    ally = _buff_ally()
+    board = Board(width=10, height=10)
+    spawns = Spawns(
+        party=(Square(0, 0), Square(0, 1)),
+        enemies=(Square(5, 5),),
+    )
+    engine, combat, collector, game, goblin = _mobility_scene(
+        ruleset, 1, wizard, ally, board=board, spawns=spawns
+    )
+    # A vanished caster cannot cast a targeted spell...
+    combat.vanished[wizard.id] = combat.positions[wizard.id]
+    targeted = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=wizard.id,
+            spell_id="fire_bolt",
+            slot_level=0,
+            target_id=goblin.id,
+        ),
+        collector,
+    )
+    assert (targeted.valid, targeted.error_code) == (False, "invalid_action")
+    assert "Ethereal Plane" in targeted.reason
+    # ...nor an area spell.
+    area = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=wizard.id,
+            spell_id="fireball",
+            slot_level=3,
+            origin=Square(5, 5),
+        ),
+        collector,
+    )
+    assert (area.valid, area.error_code) == (False, "invalid_action")
+    assert "Ethereal Plane" in area.reason
+    assert _payloads(collector, "spell_cast") == []
+    del combat.vanished[wizard.id]
+
+    # A vanished enemy cannot be targeted by a spell attack.
+    combat.vanished[goblin.id] = combat.positions[goblin.id]
+    combat.economy = ActionEconomy(movement_budget_ft=wizard.speed_ft)
+    targeted_enemy = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=wizard.id,
+            spell_id="fire_bolt",
+            slot_level=0,
+            target_id=goblin.id,
+        ),
+        collector,
+    )
+    assert (targeted_enemy.valid, targeted_enemy.error_code) == (
+        False,
+        "invalid_target",
+    )
+    # An area spell excludes vanished creatures from the affected set.
+    collector.drain()
+    combat.economy = ActionEconomy(movement_budget_ft=wizard.speed_ft)
+    area_ok = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=wizard.id,
+            spell_id="fireball",
+            slot_level=3,
+            origin=Square(5, 5),
+        ),
+        collector,
+    )
+    assert area_ok.valid, area_ok.reason
+    assert _payloads(collector, "spell_save_resolved") == []
+    assert _payloads(collector, "damage_applied") == []
+    assert _payloads(collector, "spell_cast")[-1]["target_ids"] == []
+
+
+def test_vanished_ally_cannot_be_buffed_or_healed(ruleset):
+    cleric = _blink_cleric(level=5)
+    ally = _buff_ally()
+    game = _game(cleric, ally, _goblin())
+    engine = CombatEngine(DiceRoller(seed=1), ruleset=ruleset)
+    collector = EventCollector(game_id=game.game_id)
+    combat = engine.start(
+        game, (*game.party_ids, *game.enemy_ids), collector
+    )
+    _seat_first(combat, cleric)
+    collector.drain()
+    combat.vanished[ally.id] = Square(0, 0)
+    bless_result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="bless",
+            slot_level=1,
+            target_id=ally.id,
+        ),
+        collector,
+    )
+    assert (bless_result.valid, bless_result.error_code) == (
+        False,
+        "invalid_target",
+    )
+    heal_result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="cure_wounds",
+            slot_level=1,
+            target_id=ally.id,
+        ),
+        collector,
+    )
+    assert (heal_result.valid, heal_result.error_code) == (
+        False,
+        "invalid_target",
+    )
+    assert _payloads(collector, "spell_cast") == []
+    assert cleric.spell_slots_used == (0, 0, 0, 0, 0, 0, 0, 0, 0)

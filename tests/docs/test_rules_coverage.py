@@ -102,12 +102,12 @@ DEVIATIONS = (
 # petrified-condition row, the effect-modifier layer's activation of the
 # 27 buff/debuff spells, the restoration-life-effects row's 14
 # activations, and the reaction-economy row's 3 reaction-cast activations
-# (row 36 mobility Task 1 added 3 and Task 2 added 2: 106 active / 179
-# deferred of 285).
+# (row 36 mobility Task 1 added 3, Task 2 added 2 and Task 3 added 1:
+# 107 active / 178 deferred of 285).
 DEFERRED_BUCKETS = {
     "bespoke spell semantics are not in implemented vocabulary": 4,
     "condition or forced behavior is not in implemented vocabulary": 25,
-    "effect is not in implemented vocabulary": 51,
+    "effect is not in implemented vocabulary": 50,
     "effect not in implemented vocabulary": 1,
     "multi-area template placement is not in implemented vocabulary": 2,
     "out-of-combat or ritual utility is not in implemented vocabulary": 10,
@@ -205,7 +205,7 @@ def test_report_spells_section_pins_deferred_reason_buckets() -> None:
     ruleset = _ruleset()
     report = build_coverage_report(ruleset)
     assert "unmapped vocabulary gap" not in report
-    assert sum(DEFERRED_BUCKETS.values()) == 179
+    assert sum(DEFERRED_BUCKETS.values()) == 178
     buckets: dict[str, int] = {}
     for line in report.splitlines():
         if line.startswith("| ") and line.endswith(" |") and " | " in line:
@@ -223,8 +223,8 @@ def test_reaction_economy_completion_register() -> None:
 
     ruleset = _ruleset()
     report = build_coverage_report(ruleset)
-    assert spell_coverage(ruleset) == (106, 179)
-    assert "106 active and 179 deferred" in report
+    assert spell_coverage(ruleset) == (107, 178)
+    assert "107 active and 178 deferred" in report
     assert "All 21 members" in report
     assert "readied_attack" in report
     assert "reaction cast is not in implemented vocabulary" not in report

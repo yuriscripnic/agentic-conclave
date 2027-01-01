@@ -65,6 +65,23 @@ class Teleported(BaseEvent):
 
 
 @dataclass(frozen=True)
+class BlinkRolled(BaseEvent):
+    """A blinking creature rolled its end-of-turn d6 (row 36)."""
+
+    character_id: CharacterId
+    roll: int
+    vanished: bool
+
+
+@dataclass(frozen=True)
+class BlinkReturned(BaseEvent):
+    """A vanished creature returned to the Material Plane (row 36)."""
+
+    character_id: CharacterId
+    to_square: Square
+
+
+@dataclass(frozen=True)
 class OpportunityAttackTriggered(BaseEvent):
     """A mover left an enemy's reach, opening an opportunity attack."""
 

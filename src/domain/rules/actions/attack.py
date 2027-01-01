@@ -261,6 +261,9 @@ class AttackResolver:
         early = validate_turn(game, combat, proposal, reaction=reaction)
         if not early.valid:
             return early
+        if proposal.actor_id in combat.vanished or proposal.target_id in combat.vanished:
+            # Ethereal creatures neither attack nor can be attacked (row 36).
+            return ValidationResult.reject("invalid target", "invalid_target")
         actor = game.characters.get(proposal.actor_id)
         if actor.equipped_weapon is None:
             return ValidationResult.reject("no weapon is equipped", "invalid_action")

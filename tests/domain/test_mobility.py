@@ -15,6 +15,7 @@ from domain.rules.effects import (
 )
 from domain.rules.mobility import (
     MOVEMENT_MODES,
+    blink_return_square,
     carried_landing_square,
     effective_speed_ft,
     movement_modes,
@@ -286,3 +287,90 @@ def test_carried_landing_square_picks_first_free_neighbor_and_honours_moving() -
         )
         is None
     )
+
+
+# --- blink return square (design §2.1, §2.4) ------------------------------------
+
+
+def test_blink_return_square_prefers_origin_then_nearest_open_square() -> None:
+    vanished_id = CharacterId.generate()
+    occupant_id = CharacterId.generate()
+    board = Board(width=10, height=10)
+    combat = Combat(
+        entries=[],
+        economy=ActionEconomy(movement_budget_ft=30),
+        board=board,
+        positions={vanished_id: Square(5, 5)},
+        vanished={vanished_id: Square(5, 5)},
+    )
+    # A vanished creature's own ethereal position does not occupy the
+    # material origin.
+    assert blink_return_square(combat, Square(5, 5)) == Square(5, 5)
+
+    # A material occupant on the origin forces the nearest open square
+    # within 10 ft; ties break by Square sort order.
+    combat.positions[occupant_id] = Square(5, 5)
+    assert blink_return_square(combat, Square(5, 5)) == Square(4, 4)
+
+    # Walling (4, 4) moves the tie-break to the next square in sort order.
+    walled = Combat(
+        entries=[],
+        economy=ActionEconomy(movement_budget_ft=30),
+        board=Board(width=10, height=10, walls=frozenset({Square(4, 4)})),
+        positions={
+            vanished_id: Square(5, 5),
+            occupant_id: Square(5, 5),
+        },
+        vanished={vanished_id: Square(5, 5)},
+    )
+    assert blink_return_square(walled, Square(5, 5)) == Square(4, 5)
+
+    # Out-of-bounds origins fall back to the nearest open square.
+    edge = Combat(
+        entries=[],
+        economy=ActionEconomy(movement_budget_ft=30),
+        board=Board(width=3, height=3),
+        positions={},
+    )
+    assert blink_return_square(edge, Square(5, 5)) == Square(2, 2)
+
+
+def test_blink_return_square_falls_back_to_nearest_anywhere_or_none() -> None:
+    vanished_id = CharacterId.generate()
+    occupant_id = CharacterId.generate()
+    board = Board(
+        width=4,
+        height=1,
+        walls=frozenset({Square(1, 0), Square(2, 0)}),
+    )
+    combat = Combat(
+        entries=[],
+        economy=ActionEconomy(movement_budget_ft=30),
+        board=board,
+        positions={
+            vanished_id: Square(0, 0),
+            occupant_id: Square(0, 0),
+        },
+        vanished={vanished_id: Square(0, 0)},
+    )
+    # Every open square within 10 ft is blocked: (3, 0) is 15 ft away.
+    assert blink_return_square(combat, Square(0, 0)) == Square(3, 0)
+
+    boxed = Combat(
+        entries=[],
+        economy=ActionEconomy(movement_budget_ft=30),
+        board=Board(width=1, height=1),
+        positions={
+            vanished_id: Square(0, 0),
+            occupant_id: Square(0, 0),
+        },
+        vanished={vanished_id: Square(0, 0)},
+    )
+    assert blink_return_square(boxed, Square(0, 0)) is None
+
+    no_board = Combat(
+        entries=[],
+        economy=ActionEconomy(movement_budget_ft=30),
+        positions={},
+    )
+    assert blink_return_square(no_board, Square(0, 0)) is None

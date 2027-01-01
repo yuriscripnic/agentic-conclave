@@ -2605,3 +2605,39 @@ def test_teleport_fields_validated_and_rejected_elsewhere(tmp_path: Path) -> Non
     assert door_row.teleport_requires_sight is False
     assert door_row.teleport_carries_ally is True
     assert set(door_row.classes) == {"wizard"}
+
+
+# --- mobility Task 3: blink row -----------------------------------------------
+
+
+def test_blink_row_loads_as_self_buff(tmp_path: Path) -> None:
+    blink = _load_spell(
+        tmp_path,
+        "blink",
+        _reactive_buff_fields(
+            spell_id='"test_blink"',
+            name='"Test Blink"',
+            level=3,
+            casting_time='"action"',
+            range_ft=0,
+            concentration="false",
+            duration_rounds=10,
+            buff_kind='"blink"',
+            buff_value=0,
+            choices=None,
+        ),
+    ).spell("test_blink")
+    assert blink.effect == "buff" and blink.buff_kind == "blink"
+    assert blink.range_ft == 0 and blink.concentration is False
+    assert blink.duration_rounds == 10 and blink.buff_value == 0
+
+    shipped = load_ruleset(SHIPPED).spell("blink")
+    assert shipped.status == "active" and not shipped.is_deferred
+    assert shipped.level == 3 and shipped.casting_time == "action"
+    assert shipped.range_ft == 0 and shipped.aoe == ""
+    assert shipped.concentration is False and shipped.duration_rounds == 10
+    assert shipped.effect == "buff" and shipped.buff_kind == "blink"
+    assert shipped.buff_value == 0
+    assert shipped.damage_die_count == 0 and shipped.damage_die_size == 0
+    assert shipped.scaling == "none"
+    assert set(shipped.classes) == {"wizard"}

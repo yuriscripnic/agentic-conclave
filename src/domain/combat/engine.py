@@ -26,6 +26,8 @@ from domain.common.ids import CharacterId
 from domain.events.collector import EventCollector
 from domain.events.events import (
     ActionRejected,
+    BlinkReturned,
+    BlinkRolled,
     CombatEnded,
     CombatStarted,
     ConditionRemoved,
@@ -92,12 +94,13 @@ from domain.rules.conditions import (
 )
 from domain.rules.dice import DiceRoller, RollMode
 from domain.rules.effects import (
+    effects_of_kind,
     expire_turn_start_effects,
     modifiers_for,
     remove_effect_entry,
     tick_duration_effects,
 )
-from domain.rules.mobility import effective_speed_ft
+from domain.rules.mobility import blink_return_square, effective_speed_ft
 from domain.rules.ruleset import Ruleset
 from domain.rules.spells import bless_d4_bonus
 from domain.space.board import Board, Spawns
@@ -406,6 +409,8 @@ class CombatEngine:
             if index <= combat.turn_index:
                 combat.round_number += 1
             combat.turn_index = index
+            if candidate in combat.vanished:
+                self._return_from_blink(game, combat, collector, candidate)
             self._auto_clear_grapple(game, combat, collector, candidate)
             candidate_character = game.characters[candidate]
             speed = effective_speed_ft(combat, candidate_character)
@@ -829,7 +834,12 @@ class CombatEngine:
                             reason="removed",
                         )
                     )
+        self._roll_blink(game, combat, collector, actor_id)
         expired = tick_duration_effects(combat, actor_id)
+        if actor_id in combat.vanished and any(
+            effect.kind == "blink" for effect in expired
+        ):
+            self._return_from_blink(game, combat, collector, actor_id)
         remove_effect_conditions(game, collector, expired)
         # Maximum-HP bonus (restoration-life-effects §4): ticks at the
         # beneficiary's turn end; at zero the bonus reverts in place.
@@ -839,6 +849,55 @@ class CombatEngine:
             if bonus.rounds_remaining <= 0:
                 del combat.hp_bonuses[actor_id]
                 actor.decrease_hit_point_maximum(bonus.bonus)
+
+    def _roll_blink(
+        self,
+        game: Game,
+        combat: Combat,
+        collector: EventCollector,
+        actor_id: CharacterId,
+    ) -> None:
+        """Blink's end-of-turn d6 (row 36, design §2.4).
+
+        While the actor holds a ``blink`` effect and is on the Material
+        Plane (not vanished), a seeded d6 of 4-6 shifts them to the
+        Ethereal Plane: the square they leave is stored as the return
+        origin. A board-less combat has no position to leave, so the roll
+        is recorded with ``vanished=False``.
+        """
+        if actor_id in combat.vanished:
+            return
+        if not effects_of_kind(combat, actor_id, "blink"):
+            return
+        roll = self._dice.roll(1, 6).total
+        vanished = roll >= 4 and actor_id in combat.positions
+        if vanished:
+            combat.vanished[actor_id] = combat.positions[actor_id]
+        collector.record(
+            BlinkRolled(character_id=actor_id, roll=roll, vanished=vanished)
+        )
+
+    def _return_from_blink(
+        self,
+        game: Game,
+        combat: Combat,
+        collector: EventCollector,
+        character_id: CharacterId,
+    ) -> None:
+        """Return a vanished creature at the start of its turn or expiry."""
+        origin = combat.vanished.get(character_id)
+        if origin is None:
+            return
+        to_square = blink_return_square(
+            combat, origin, diagonal_rule=self._diagonal_rule
+        )
+        if to_square is None:
+            return
+        combat.positions[character_id] = to_square
+        del combat.vanished[character_id]
+        collector.record(
+            BlinkReturned(character_id=character_id, to_square=to_square)
+        )
 
     def _roll_effect_saves(
         self,

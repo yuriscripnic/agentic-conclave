@@ -29,6 +29,7 @@ from domain.rules.actions import (
     ActionType,
     AttackProposal,
     GenericActionProposal,
+    MoveProposal,
 )
 from domain.rules.conditions import ActiveCondition, ConditionType
 from domain.rules.dice import DiceRoller
@@ -2496,4 +2497,214 @@ def test_aid_bonus_expires_on_turn_tick_and_combat_end() -> None:
     assert any(
         event.event_type == "combat_ended" for event in collector_end.events
     )
+
+
+# --- mobility and teleport Task 3: blink and the Ethereal state ------------------
+
+
+def _blink_payloads(collector: EventCollector, event_type: str) -> list[dict]:
+    return [e.payload for e in collector.events if e.event_type == event_type]
+
+
+def _seed_for_blink_rolls(predicate) -> int:
+    """A seed whose ten blink d6 rolls (after the two initiative d20s) pass."""
+    for seed in range(1_000_000):
+        roller = DiceRoller(seed=seed)
+        roller.roll_d20()
+        roller.roll_d20()
+        rolls = [roller.roll(1, 6).total for _ in range(10)]
+        if predicate(rolls):
+            return seed
+    raise AssertionError("no seed produced the requested blink rolls")
+
+
+def _blink_setup(
+    seed: int, *, board: bool = True, rounds_remaining: int = 10
+):
+    fighter = _fighter()
+    goblin = _goblin()
+    game = _game(fighter, goblin)
+    battle_map = Board(width=6, height=6) if board else None
+    spawns = (
+        Spawns(party=(Square(0, 0),), enemies=(Square(1, 0),))
+        if board
+        else None
+    )
+    engine, combat, collector = _start(
+        DiceRoller(seed=seed), game, board=battle_map, spawns=spawns
+    )
+    index = next(
+        i
+        for i, entry in enumerate(combat.entries)
+        if entry.character_id == fighter.id
+    )
+    combat.turn_index = index
+    combat.economy = ActionEconomy(movement_budget_ft=fighter.speed_ft)
+    combat.effects[fighter.id] = [
+        ActiveEffect(
+            spell_id="blink",
+            caster_id=fighter.id,
+            target_id=fighter.id,
+            kind="blink",
+            modifiers=EFFECT_KINDS["blink"],
+            rounds_remaining=rounds_remaining,
+        )
+    ]
+    collector.drain()
+    return game, engine, combat, collector, fighter, goblin
+
+
+def test_blink_rolls_d6_at_turn_end_and_vanishes_on_four_to_six() -> None:
+    low_seed = _seed_for_blink_rolls(lambda rolls: rolls[0] <= 3)
+    game, engine, combat, collector, fighter, goblin = _blink_setup(low_seed)
+    engine.advance_turn(game, combat, collector)
+    rolled = _blink_payloads(collector, "blink_rolled")
+    assert len(rolled) == 1
+    assert 1 <= rolled[0]["roll"] <= 3
+    assert rolled[0]["vanished"] is False
+    assert fighter.id not in combat.vanished
+    assert active_effects(combat, fighter.id)[0].rounds_remaining == 9
+
+    high_seed = _seed_for_blink_rolls(lambda rolls: rolls[0] >= 4)
+    game, engine, combat, collector, fighter, goblin = _blink_setup(high_seed)
+    engine.advance_turn(game, combat, collector)
+    rolled = _blink_payloads(collector, "blink_rolled")
+    assert len(rolled) == 1
+    assert 4 <= rolled[0]["roll"] <= 6
+    assert rolled[0]["vanished"] is True
+    assert combat.vanished[fighter.id] == Square(0, 0)
+    assert active_effects(combat, fighter.id)[0].rounds_remaining == 9
+
+    # Without a battle map there is no position to leave: the roll is
+    # recorded but the creature does not vanish.
+    game, engine, combat, collector, fighter, goblin = _blink_setup(
+        high_seed, board=False
+    )
+    engine.advance_turn(game, combat, collector)
+    rolled = _blink_payloads(collector, "blink_rolled")
+    assert 4 <= rolled[0]["roll"] <= 6
+    assert rolled[0]["vanished"] is False
+    assert fighter.id not in combat.vanished
+
+
+def test_vanished_character_cannot_be_targeted_and_returns_within_ten_feet() -> None:
+    seed = _seed_for_blink_rolls(lambda rolls: rolls[0] >= 4)
+    game, engine, combat, collector, fighter, goblin = _blink_setup(seed)
+    engine.advance_turn(game, combat, collector)  # fighter's turn ends: vanish
+    assert combat.vanished[fighter.id] == Square(0, 0)
+    assert combat.active_actor() == goblin.id
+    rejected = engine.resolve(
+        game,
+        combat,
+        AttackProposal(actor_id=goblin.id, target_id=fighter.id),
+        collector,
+    )
+    assert (rejected.valid, rejected.error_code) == (False, "invalid_target")
+    collector.drain()
+
+    engine.advance_turn(game, combat, collector)  # goblin ends -> fighter starts
+    assert combat.active_actor() == fighter.id
+    assert fighter.id not in combat.vanished
+    assert combat.positions[fighter.id] == Square(0, 0)
+    assert _blink_payloads(collector, "blink_returned") == [
+        {"character_id": str(fighter.id), "to_square": {"x": 0, "y": 0}}
+    ]
+
+    # A vanished attacker is rejected too.
+    combat.vanished[fighter.id] = combat.positions[fighter.id]
+    attacker_rejected = engine.resolve(
+        game,
+        combat,
+        AttackProposal(actor_id=fighter.id, target_id=goblin.id),
+        collector,
+    )
+    assert (attacker_rejected.valid, attacker_rejected.error_code) == (
+        False,
+        "invalid_target",
+    )
+    del combat.vanished[fighter.id]
+
+    # With the origin occupied, the return lands on the first free square
+    # within 10 ft in (distance, Square) order: (0, 1) here.
+    game2, engine2, combat2, collector2, fighter2, goblin2 = _blink_setup(seed)
+    engine2.advance_turn(game2, combat2, collector2)
+    combat2.positions[goblin2.id] = Square(0, 0)
+    collector2.drain()
+    engine2.advance_turn(game2, combat2, collector2)
+    assert combat2.positions[fighter2.id] == Square(0, 1)
+    assert fighter2.id not in combat2.vanished
+    assert _blink_payloads(collector2, "blink_returned") == [
+        {"character_id": str(fighter2.id), "to_square": {"x": 0, "y": 1}}
+    ]
+
+
+def test_blink_expiry_returns_vanished_character() -> None:
+    seed = _seed_for_blink_rolls(
+        lambda rolls: all(roll <= 3 for roll in rolls[:9]) and rolls[9] >= 4
+    )
+    game, engine, combat, collector, fighter, goblin = _blink_setup(seed)
+    fighter_ends = 0
+    while fighter_ends < 10:
+        actor = combat.active_actor()
+        engine.advance_turn(game, combat, collector)
+        if actor == fighter.id:
+            fighter_ends += 1
+            if fighter_ends < 10:
+                remaining = active_effects(combat, fighter.id)[0]
+                assert remaining.rounds_remaining == 10 - fighter_ends
+    assert active_effects(combat, fighter.id) == []
+    assert fighter.id not in combat.vanished
+    assert combat.positions[fighter.id] == Square(0, 0)
+    rolled = _blink_payloads(collector, "blink_rolled")
+    assert len(rolled) == 10
+    assert rolled[-1]["vanished"] is True
+    assert _blink_payloads(collector, "blink_returned") == [
+        {"character_id": str(fighter.id), "to_square": {"x": 0, "y": 0}}
+    ]
+
+
+def test_vanished_mover_does_not_trigger_opportunity_attacks() -> None:
+    seed = 7
+    # Control: an ordinary move out of reach triggers an opportunity attack.
+    game, engine, combat, collector, fighter, goblin = _blink_setup(seed)
+    combat.effects.pop(fighter.id, None)
+    collector.drain()
+    control = engine.resolve(
+        game,
+        combat,
+        MoveProposal(actor_id=fighter.id, square=Square(0, 2)),
+        collector,
+    )
+    assert control.valid, control.reason
+    assert len(_blink_payloads(collector, "opportunity_attack_triggered")) == 1
+
+    # A vanished mover triggers no opportunity attacks.
+    game, engine, combat, collector, fighter, goblin = _blink_setup(seed)
+    combat.vanished[fighter.id] = combat.positions[fighter.id]
+    collector.drain()
+    mover = engine.resolve(
+        game,
+        combat,
+        MoveProposal(actor_id=fighter.id, square=Square(0, 2)),
+        collector,
+    )
+    assert mover.valid, mover.reason
+    assert combat.positions[fighter.id] == Square(0, 2)
+    assert combat.pending_reactions == []
+    assert _blink_payloads(collector, "opportunity_attack_triggered") == []
+
+    # A vanished enemy triggers no opportunity attacks either.
+    game, engine, combat, collector, fighter, goblin = _blink_setup(seed)
+    combat.effects.pop(fighter.id, None)
+    combat.vanished[goblin.id] = combat.positions[goblin.id]
+    collector.drain()
+    enemy = engine.resolve(
+        game,
+        combat,
+        MoveProposal(actor_id=fighter.id, square=Square(0, 2)),
+        collector,
+    )
+    assert enemy.valid, enemy.reason
+    assert combat.pending_reactions == []
+    assert _blink_payloads(collector, "opportunity_attack_triggered") == []
 
