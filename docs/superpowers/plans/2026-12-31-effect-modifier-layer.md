@@ -103,9 +103,9 @@ tests/domain/... / tests/infrastructure/rules/test_ruleset_loader.py / tests/con
 
 **Interfaces:** jump effect: once per turn spend 10 ft movement for a move up to 30 ft (turn-scoped use flag reset at actor turn start); `weapon_attack` verb: one equipped-weapon attack using casting ability, radiant damage, cantrip scaling extra 1d6/2d6/3d6; `ActionType.BREATH_WEAPON` + `BreathWeaponProposal` + `BreathWeaponResolver` consuming the action and resolving a 15-ft cone Dex-save 2d6+scaling fire damage; `dragons_breath` effect stores scaling dice in `value`; action category/engine registration.
 
-- [ ] **Step 1: failing tests** — `test_jump_spends_ten_feet_for_thirty_foot_move_once_per_turn`; `test_true_strike_attacks_with_casting_ability_and_scales_radiant`; `test_dragons_breath_cone_action_requires_effect_and_deals_damage`; loader tests.
-- [ ] **Step 2: FAIL** → **Step 3: implement** → **Step 4: PASS**
-- [ ] **Step 5: full suite + commit** — `feat(rules): jump, true strike and dragon's breath`.
+- [x] **Step 1: failing tests** — `test_jump_spends_ten_feet_for_thirty_foot_move_once_per_turn`; `test_true_strike_attacks_with_casting_ability_and_scales_radiant`; `test_dragons_breath_cone_action_requires_effect_and_deals_damage`; loader tests.
+- [x] **Step 2: FAIL** → **Step 3: implement** → **Step 4: PASS**
+- [x] **Step 5: full suite + commit** — `feat(rules): jump, true strike and dragon's breath`.
 
 ### Task 6: Coverage report, register, conformance
 
