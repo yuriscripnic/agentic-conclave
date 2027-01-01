@@ -45,7 +45,7 @@ from domain.combat.concentration import (
 )
 from domain.combat.conditions import apply_condition
 from domain.combat.damage import apply_damage_and_drop
-from domain.combat.healing import heal_and_wake
+from domain.combat.healing import heal_and_wake, wake_on_stand_up
 from domain.combat.state import ActiveEffect, ActiveHitPointBonus, StagedCondition
 from domain.common.errors import ValidationError
 from domain.common.ids import CharacterId
@@ -1296,7 +1296,11 @@ class SpellCastResolver:
         previous = combat.hp_bonuses.pop(target.id, None)
         if previous is not None:
             target.decrease_hit_point_maximum(previous.bonus)
+        hp_before = target.hit_points.current
         target.increase_hit_point_maximum(bonus)
+        # Raising current hp above 0 is a stand-up regardless of the source:
+        # a dying (or stabilized 0-hp) ally wakes through the shared R5 rule.
+        wake_on_stand_up(target, combat, collector, hp_before)
         combat.hp_bonuses[target.id] = ActiveHitPointBonus(
             spell_id=spell.spell_id,
             caster_id=actor.id,

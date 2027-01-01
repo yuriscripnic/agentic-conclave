@@ -6444,3 +6444,71 @@ def test_aid_recast_replaces_not_stacks(ruleset):
     assert len(combat.hp_bonuses) == 1
     assert combat.hp_bonuses[ally.id].bonus == 10
     assert combat.hp_bonuses[ally.id].rounds_remaining == 4800
+
+
+def test_aid_stands_up_a_dying_ally(ruleset):
+    ally = _wounded_ally(hp_current=20, hp_max=20)
+    seed = _party_seed_first(2)
+    engine, combat, collector, game, cleric, _ = _restoration_setup(
+        ruleset, seed, ("aid",), 3, [ally]
+    )
+    _dying_after_start(ally, combat)
+    collector.drain()
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="aid",
+            slot_level=2,
+            target_ids=(ally.id,),
+        ),
+        collector,
+    )
+
+    assert result.valid
+    assert (ally.hit_points.current, ally.hit_points.maximum) == (5, 25)
+    assert ally.id not in combat.dying
+    assert not ally.has_condition(ConditionType.UNCONSCIOUS)
+    assert _payloads(collector, "condition_removed") == [
+        {
+            "character_id": str(ally.id),
+            "condition_type": "unconscious",
+            "reason": "removed",
+        }
+    ]
+
+
+def test_aid_wakes_a_stabilized_zero_hp_ally(ruleset):
+    ally = _wounded_ally(hp_current=20, hp_max=20)
+    seed = _party_seed_first(2)
+    engine, combat, collector, game, cleric, _ = _restoration_setup(
+        ruleset, seed, ("aid",), 3, [ally]
+    )
+    _dying_after_start(ally, combat)
+    del combat.dying[ally.id]  # stabilized: 0 hp, unconscious, no tracker
+    collector.drain()
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="aid",
+            slot_level=2,
+            target_ids=(ally.id,),
+        ),
+        collector,
+    )
+
+    assert result.valid
+    assert (ally.hit_points.current, ally.hit_points.maximum) == (5, 25)
+    assert not ally.has_condition(ConditionType.UNCONSCIOUS)
+    assert _payloads(collector, "condition_removed") == [
+        {
+            "character_id": str(ally.id),
+            "condition_type": "unconscious",
+            "reason": "removed",
+        }
+    ]
