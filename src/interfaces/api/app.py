@@ -54,6 +54,7 @@ class ActionRequest(BaseModel):
     item_id: str | None = None
     trigger: str | None = None
     choice: str | None = None
+    condition_choice: str | None = None
 
 
 class InputRequest(BaseModel):
@@ -162,6 +163,7 @@ def create_app(*, agent_mode: str = "llm", gm_mode: str = "off") -> FastAPI:
                         item_id=action.item_id,
                         trigger=action.trigger,
                         choice=action.choice or "",
+                        condition_choice=action.condition_choice,
                     )
                 )
             return turn_report_response(report)

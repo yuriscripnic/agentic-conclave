@@ -55,6 +55,7 @@ from domain.events.events import (
     AttackRequested,
     AttackResolved,
     ConcentrationStarted,
+    ConditionApplied,
     ConditionRemoved,
     Moved,
     SlotSpent,
@@ -160,6 +161,8 @@ _TARGETED_EFFECTS: frozenset[str] = frozenset(
         "save_buff",
         "staged_condition",
         "weapon_attack",
+        "restore_condition",
+        "remove_curse",
     }
 )
 
@@ -269,6 +272,11 @@ class SpellCastResolver:
         if proposal.choice:
             return ValidationResult.reject(
                 f"spell {spell.spell_id!r} takes no choice", "invalid_action"
+            )
+        if proposal.condition_choice and spell.effect != "restore_condition":
+            return ValidationResult.reject(
+                f"spell {spell.spell_id!r} takes no condition choice",
+                "invalid_action",
             )
         return None
 
@@ -472,15 +480,20 @@ class SpellCastResolver:
             # ally is validated as a same-side, living target instead of
             # the enemy-facing identity check.
             identity = self._bless_target_check(game, proposal)
-        elif spell.effect == "heal":
+        elif spell.effect in {"heal", "restore_condition", "remove_curse"}:
             # A heal names an ally too (9c): same-side, alive — a dying
             # (0 hp) ally is a valid target because healing stands them
-            # up (R5's wake rule).
+            # up (R5's wake rule). Condition restoration and curse removal
+            # reuse the same ally rule (restoration-life-effects design §4).
             identity = self._heal_target_check(game, proposal)
         else:
             identity = self._identity_check(game, combat, proposal)
         if identity is not None:
             return identity
+        if spell.effect == "restore_condition":
+            condition = self._restore_condition_check(game, spell, proposal)
+            if condition is not None:
+                return condition
         if spell.condition:
             # A condition cannot land on a creature that is down (R4's
             # apply_condition would refuse it after the slot was spent).
@@ -559,6 +572,35 @@ class SpellCastResolver:
                 "cannot heal a member of the other side", "invalid_target"
             )
         return None
+
+    def _restore_condition_check(
+        self, game: Game, spell: SpellData, proposal: SpellCastProposal
+    ) -> ValidationResult | None:
+        """Validate the closed condition choice before the slot is spent.
+
+        A set ``condition_choice`` must be listed on the row and present on
+        the target; an empty choice pins the first present type in the row's
+        ``ends_conditions`` order and rejects a target with none of them
+        (restoration-life-effects design §4).
+        """
+        target = game.characters[proposal.target_id]
+        if proposal.condition_choice:
+            if proposal.condition_choice not in spell.ends_conditions:
+                return ValidationResult.reject(
+                    "condition is not removable by this spell", "invalid_action"
+                )
+            condition_type = ConditionType(proposal.condition_choice)
+            if not target.has_condition(condition_type):
+                return ValidationResult.reject(
+                    "the target does not have that condition", "invalid_target"
+                )
+            return None
+        for condition_name in spell.ends_conditions:
+            if target.has_condition(ConditionType(condition_name)):
+                return None
+        return ValidationResult.reject(
+            "the target has no removable condition", "invalid_target"
+        )
 
     # -- resolution -----------------------------------------------------------------
 
@@ -723,6 +765,10 @@ class SpellCastResolver:
             self._save_buff(game, combat, collector, actor, target, spell, proposal)
         elif spell.effect == "heal":
             self._heal(game, combat, collector, actor, target, spell, proposal)
+        elif spell.effect == "restore_condition":
+            self._restore_condition(collector, target, spell, proposal)
+        elif spell.effect == "remove_curse":
+            self._remove_curse(collector, target, spell)
         elif spell.effect == "utility":
             self._utility(collector, actor, spell)
         elif spell.effect == "aoe_save_damage":
@@ -997,6 +1043,95 @@ class SpellCastResolver:
             if grant > 0:
                 heal_and_wake(target, combat, collector, grant)
             self._end_conditions(collector, target, spell.ends_conditions)
+
+    def _restore_condition(
+        self,
+        collector: EventCollector,
+        target,
+        spell: SpellData,
+        proposal: SpellCastProposal,
+    ) -> None:
+        """End exactly one chosen (or first-present) condition (design §4).
+
+        Exhaustion decrements one track level: the old condition is removed
+        with its level recorded, and when the old level was above 1 the
+        reduced level is re-applied and recorded. Every other type is simply
+        removed. A ``SpellEffectApplied(kind="restore_condition")`` marker
+        follows the condition events.
+        """
+        if proposal.condition_choice:
+            condition_type = ConditionType(proposal.condition_choice)
+        else:
+            condition_type = next(
+                (
+                    ConditionType(condition_name)
+                    for condition_name in spell.ends_conditions
+                    if target.has_condition(ConditionType(condition_name))
+                ),
+                None,
+            )
+            if condition_type is None:  # pragma: no cover - validate guarantees
+                raise ValidationError(
+                    f"spell {spell.spell_id!r} has no condition to restore"
+                )
+        if condition_type is ConditionType.EXHAUSTED:
+            condition = find(target, ConditionType.EXHAUSTED)
+            if condition is None:  # pragma: no cover - validate guarantees
+                raise ValidationError("the target has no exhaustion condition")
+            old_level = condition.exhaustion_level
+            target.remove_condition(ConditionType.EXHAUSTED)
+            collector.record(
+                ConditionRemoved(
+                    character_id=target.id,
+                    condition_type=ConditionType.EXHAUSTED.value,
+                    reason="removed",
+                    exhaustion_level=old_level,
+                )
+            )
+            if old_level is not None and old_level > 1:
+                new_level = old_level - 1
+                target.add_condition(
+                    ActiveCondition(
+                        type=ConditionType.EXHAUSTED,
+                        exhaustion_level=new_level,
+                    )
+                )
+                collector.record(
+                    ConditionApplied(
+                        character_id=target.id,
+                        condition_type=ConditionType.EXHAUSTED.value,
+                        source_id=None,
+                        exhaustion_level=new_level,
+                    )
+                )
+        else:
+            target.remove_condition(condition_type)
+            collector.record(
+                ConditionRemoved(
+                    character_id=target.id,
+                    condition_type=condition_type.value,
+                    reason="removed",
+                )
+            )
+        collector.record(
+            SpellEffectApplied(
+                character_id=target.id,
+                spell_id=spell.spell_id,
+                kind="restore_condition",
+            )
+        )
+
+    def _remove_curse(
+        self, collector: EventCollector, target, spell: SpellData
+    ) -> None:
+        """Deterministic no-op on a valid ally (no curse state exists)."""
+        collector.record(
+            SpellEffectApplied(
+                character_id=target.id,
+                spell_id=spell.spell_id,
+                kind="remove_curse",
+            )
+        )
 
     def _end_conditions(
         self, collector: EventCollector, target, ends_conditions

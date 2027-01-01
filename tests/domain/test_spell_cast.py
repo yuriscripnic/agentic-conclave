@@ -5432,3 +5432,293 @@ def test_regenerate_rolls_4d8_plus_15_without_caster_modifier(ruleset):
     healing = _payloads(collector, "healing_applied")
     assert healing[0]["amount"] == 18 + 15  # 4d8 (18) + 15, no WIS +3
     assert ally.hit_points.current == 4 + 33
+
+
+# -- restoration-life-effects Task 3: condition restoration ---------------------
+
+
+def test_lesser_restoration_ends_one_listed_condition(ruleset):
+    ally = _wounded_ally(hp_current=20, hp_max=20)
+    ally.add_condition(ActiveCondition(type=ConditionType.BLINDED))
+    ally.add_condition(ActiveCondition(type=ConditionType.POISONED))
+    seed = _party_seed_first(2)
+    engine, combat, collector, game, cleric, _ = _restoration_setup(
+        ruleset, seed, ("lesser_restoration",), 3, [ally]
+    )
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="lesser_restoration",
+            slot_level=2,
+            target_id=ally.id,
+        ),
+        collector,
+    )
+
+    assert result.valid
+    # Row order wins: blinded precedes poisoned in ends_conditions.
+    assert not ally.has_condition(ConditionType.BLINDED)
+    assert ally.has_condition(ConditionType.POISONED)
+    removed = _payloads(collector, "condition_removed")
+    assert len(removed) == 1
+    assert removed[0]["character_id"] == str(ally.id)
+    assert removed[0]["condition_type"] == "blinded"
+    assert removed[0]["reason"] == "removed"
+    markers = _payloads(collector, "spell_effect_applied")
+    assert markers[-1] == {
+        "character_id": str(ally.id),
+        "spell_id": "lesser_restoration",
+        "kind": "restore_condition",
+    }
+    assert _payloads(collector, "slot_spent")[0]["level"] == 2
+
+
+def test_lesser_restoration_uses_bonus_action(ruleset):
+    ally = _wounded_ally(hp_current=20, hp_max=20)
+    ally.add_condition(ActiveCondition(type=ConditionType.POISONED))
+    seed = _party_seed_first(2)
+    engine, combat, collector, game, cleric, _ = _restoration_setup(
+        ruleset, seed, ("lesser_restoration",), 3, [ally]
+    )
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="lesser_restoration",
+            slot_level=2,
+            target_id=ally.id,
+        ),
+        collector,
+    )
+
+    assert result.valid
+    assert combat.economy.bonus_action_taken is True
+    assert combat.economy.action_taken is False
+    assert cleric.spell_slots_used[1] == 1
+    assert _payloads(collector, "slot_spent")[0]["level"] == 2
+
+
+def test_lesser_restoration_choice_selects_condition(ruleset):
+    ally = _wounded_ally(hp_current=20, hp_max=20)
+    ally.add_condition(ActiveCondition(type=ConditionType.BLINDED))
+    ally.add_condition(ActiveCondition(type=ConditionType.POISONED))
+    seed = _party_seed_first(2)
+    engine, combat, collector, game, cleric, _ = _restoration_setup(
+        ruleset, seed, ("lesser_restoration",), 3, [ally]
+    )
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="lesser_restoration",
+            slot_level=2,
+            target_id=ally.id,
+            condition_choice="poisoned",
+        ),
+        collector,
+    )
+
+    assert result.valid
+    assert ally.has_condition(ConditionType.BLINDED)
+    assert not ally.has_condition(ConditionType.POISONED)
+    removed = _payloads(collector, "condition_removed")
+    assert [payload["condition_type"] for payload in removed] == ["poisoned"]
+    assert _payloads(collector, "spell_effect_applied")[-1]["kind"] == "restore_condition"
+
+
+def test_restore_condition_rejects_unlisted_choice(ruleset):
+    ally = _wounded_ally(hp_current=20, hp_max=20)
+    ally.add_condition(ActiveCondition(type=ConditionType.BLINDED))
+    seed = _party_seed_first(2)
+    engine, combat, collector, game, cleric, _ = _restoration_setup(
+        ruleset, seed, ("lesser_restoration",), 3, [ally]
+    )
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="lesser_restoration",
+            slot_level=2,
+            target_id=ally.id,
+            condition_choice="exhausted",
+        ),
+        collector,
+    )
+
+    assert not result.valid
+    assert result.error_code == "invalid_action"
+    assert "condition is not removable by this spell" in result.reason
+    assert cleric.spell_slots_used == (0, 0, 0, 0, 0, 0, 0, 0, 0)
+    assert combat.economy.bonus_action_taken is False
+    assert ally.has_condition(ConditionType.BLINDED)
+    assert _payloads(collector, "condition_removed") == []
+    assert _payloads(collector, "spell_effect_applied") == []
+    assert _types(collector)[-1] == "action_rejected"
+
+
+def test_restore_condition_rejects_when_target_lacks_condition(ruleset):
+    seed = _party_seed_first(2)
+
+    # Explicit choice the target does not have.
+    ally = _wounded_ally(hp_current=20, hp_max=20)
+    ally.add_condition(ActiveCondition(type=ConditionType.BLINDED))
+    engine, combat, collector, game, cleric, _ = _restoration_setup(
+        ruleset, seed, ("lesser_restoration",), 3, [ally]
+    )
+    missing = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="lesser_restoration",
+            slot_level=2,
+            target_id=ally.id,
+            condition_choice="poisoned",
+        ),
+        collector,
+    )
+    assert not missing.valid
+    assert missing.error_code == "invalid_target"
+    assert "the target does not have that condition" in missing.reason
+    assert cleric.spell_slots_used == (0, 0, 0, 0, 0, 0, 0, 0, 0)
+    assert combat.economy.bonus_action_taken is False
+    assert ally.has_condition(ConditionType.BLINDED)
+
+    # No choice and no listed condition on the target (stunned is not listed).
+    ally2 = _wounded_ally(hp_current=20, hp_max=20)
+    ally2.add_condition(ActiveCondition(type=ConditionType.STUNNED))
+    engine2, combat2, collector2, game2, cleric2, _ = _restoration_setup(
+        ruleset, seed, ("lesser_restoration",), 3, [ally2]
+    )
+    none_present = engine2.resolve(
+        game2,
+        combat2,
+        SpellCastProposal(
+            actor_id=cleric2.id,
+            spell_id="lesser_restoration",
+            slot_level=2,
+            target_id=ally2.id,
+        ),
+        collector2,
+    )
+    assert not none_present.valid
+    assert none_present.error_code == "invalid_target"
+    assert "the target has no removable condition" in none_present.reason
+    assert ally2.has_condition(ConditionType.STUNNED)
+    assert cleric2.spell_slots_used == (0, 0, 0, 0, 0, 0, 0, 0, 0)
+    assert combat2.economy.bonus_action_taken is False
+
+
+def test_greater_restoration_reduces_exhaustion_by_one_level(ruleset):
+    ally = _wounded_ally(hp_current=20, hp_max=20)
+    ally.add_condition(
+        ActiveCondition(type=ConditionType.EXHAUSTED, exhaustion_level=3)
+    )
+    seed = _party_seed_first(2)
+    engine, combat, collector, game, cleric, _ = _restoration_setup(
+        ruleset, seed, ("greater_restoration",), 9, [ally]
+    )
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="greater_restoration",
+            slot_level=5,
+            target_id=ally.id,
+        ),
+        collector,
+    )
+
+    assert result.valid
+    assert ally.has_condition(ConditionType.EXHAUSTED)
+    assert find(ally, ConditionType.EXHAUSTED).exhaustion_level == 2
+    removed = _payloads(collector, "condition_removed")
+    assert len(removed) == 1
+    assert removed[0]["condition_type"] == "exhausted"
+    assert removed[0]["reason"] == "removed"
+    assert removed[0]["exhaustion_level"] == 3
+    applied = _payloads(collector, "condition_applied")
+    assert len(applied) == 1
+    assert applied[0]["condition_type"] == "exhausted"
+    assert applied[0]["source_id"] is None
+    assert applied[0]["exhaustion_level"] == 2
+    types = _types(collector)
+    assert types.index("condition_removed") < types.index("condition_applied")
+    assert _payloads(collector, "spell_effect_applied")[-1]["kind"] == "restore_condition"
+    assert _payloads(collector, "slot_spent")[0]["level"] == 5
+
+
+def test_greater_restoration_removes_petrified_and_charmed(ruleset):
+    seed = _party_seed_first(2)
+    for condition in (ConditionType.PETRIFIED, ConditionType.CHARMED):
+        ally = _wounded_ally(hp_current=20, hp_max=20)
+        ally.add_condition(ActiveCondition(type=condition))
+        engine, combat, collector, game, cleric, _ = _restoration_setup(
+            ruleset, seed, ("greater_restoration",), 9, [ally]
+        )
+
+        result = engine.resolve(
+            game,
+            combat,
+            SpellCastProposal(
+                actor_id=cleric.id,
+                spell_id="greater_restoration",
+                slot_level=5,
+                target_id=ally.id,
+            ),
+            collector,
+        )
+
+        assert result.valid
+        assert not ally.has_condition(condition)
+        removed = _payloads(collector, "condition_removed")
+        assert [payload["condition_type"] for payload in removed] == [condition.value]
+        assert removed[0]["reason"] == "removed"
+        assert _payloads(collector, "spell_effect_applied")[-1]["kind"] == "restore_condition"
+
+
+def test_remove_curse_records_noop_marker(ruleset):
+    ally = _wounded_ally(hp_current=20, hp_max=20)
+    ally.add_condition(ActiveCondition(type=ConditionType.BLINDED))
+    seed = _party_seed_first(2)
+    engine, combat, collector, game, cleric, _ = _restoration_setup(
+        ruleset, seed, ("remove_curse",), 5, [ally]
+    )
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="remove_curse",
+            slot_level=3,
+            target_id=ally.id,
+        ),
+        collector,
+    )
+
+    assert result.valid
+    # No curse state exists: the target's conditions are untouched.
+    assert ally.has_condition(ConditionType.BLINDED)
+    assert _payloads(collector, "condition_removed") == []
+    markers = _payloads(collector, "spell_effect_applied")
+    assert markers == [
+        {
+            "character_id": str(ally.id),
+            "spell_id": "remove_curse",
+            "kind": "remove_curse",
+        }
+    ]
+    assert _payloads(collector, "slot_spent")[0]["level"] == 3
+    assert combat.economy.action_taken is True

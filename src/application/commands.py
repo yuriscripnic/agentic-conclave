@@ -92,6 +92,8 @@ class SubmitActionCommand:
     target_ids: tuple[CharacterId, ...] = ()
     # Effect-modifier-layer Task 2: closed per-spell choice value (additive).
     choice: str = ""
+    # Restoration-life-effects Task 3: condition choice for restore_condition.
+    condition_choice: str | None = None
 
 
 @dataclass(frozen=True)

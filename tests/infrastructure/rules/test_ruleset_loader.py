@@ -1474,3 +1474,157 @@ def test_max_targets_validation(tmp_path: Path) -> None:
             load_ruleset(
                 _minimal_ruleset(directory, {"spells.toml": _spell_row(fields)})
             )
+
+
+# --- restoration-life-effects Task 3: condition restoration --------------------
+
+
+def _restore_condition_fields(**overrides: object) -> dict[str, object]:
+    fields: dict[str, object] = {
+        "spell_id": '"test_restore"',
+        "name": '"Test Restore"',
+        "level": 1,
+        "classes": '["fighter"]',
+        "casting_time": '"action"',
+        "range_ft": 5,
+        "aoe": '""',
+        "concentration": "false",
+        "ritual": "false",
+        "effect": '"restore_condition"',
+        "damage_die_count": 0,
+        "damage_die_size": 0,
+        "damage_type": '""',
+        "scaling": '"none"',
+        "save_ability": '""',
+        "save_success": '""',
+        "condition": '""',
+        "duration_rounds": 0,
+        "ends_conditions": '["blinded", "poisoned"]',
+        "status": '"active"',
+    }
+    fields.update(overrides)
+    return fields
+
+
+def _remove_curse_fields(**overrides: object) -> dict[str, object]:
+    fields = _restore_condition_fields(
+        spell_id='"test_remove_curse"',
+        name='"Test Remove Curse"',
+        effect='"remove_curse"',
+    )
+    del fields["ends_conditions"]
+    fields.update(overrides)
+    return fields
+
+
+def test_restore_condition_requires_closed_conditions(tmp_path: Path) -> None:
+    ok_dir = tmp_path / "restore-ok"
+    ok_dir.mkdir()
+    loaded = load_ruleset(
+        _minimal_ruleset(
+            ok_dir, {"spells.toml": _spell_row(_restore_condition_fields())}
+        )
+    )
+    spell = loaded.spell("test_restore")
+    assert spell.effect == "restore_condition"
+    assert spell.ends_conditions == ("blinded", "poisoned")
+
+    base = _restore_condition_fields()
+    invalid = (
+        ({k: v for k, v in base.items() if k != "ends_conditions"}, "ends_conditions"),
+        ({**base, "ends_conditions": "[]"}, "ends_conditions"),
+        ({**base, "ends_conditions": '["banana"]'}, "ends_conditions"),
+        ({**base, "ends_conditions": '["blinded", "blinded"]'}, "ends_conditions"),
+        (
+            {
+                **base,
+                "damage_die_count": 1,
+                "damage_die_size": 8,
+                "damage_type": '"healing"',
+            },
+            "damage dice",
+        ),
+        ({**base, "save_ability": '"dex"'}, "save_ability"),
+        ({**base, "save_success": '"half"'}, "save_success"),
+        ({**base, "condition": '"blinded"'}, "condition"),
+        ({**base, "flat_heal": 5}, "flat_heal"),
+        ({**base, "buff_kind": '"blazing"'}, "buff_kind"),
+        ({**base, "initial_condition": '"restrained"'}, "initial_condition"),
+        ({**base, "max_targets": 2}, "max_targets"),
+        ({**base, "concentration": "true"}, "concentration"),
+        ({**base, "scaling": '"slot_level"'}, "scaling"),
+    )
+    for index, (fields, match) in enumerate(invalid):
+        directory = tmp_path / f"bad-restore-{index}"
+        directory.mkdir()
+        with pytest.raises(RulesetError, match=match):
+            load_ruleset(
+                _minimal_ruleset(directory, {"spells.toml": _spell_row(fields)})
+            )
+
+    curse_ok = tmp_path / "curse-ok"
+    curse_ok.mkdir()
+    curse_loaded = load_ruleset(
+        _minimal_ruleset(
+            curse_ok, {"spells.toml": _spell_row(_remove_curse_fields())}
+        )
+    )
+    curse = curse_loaded.spell("test_remove_curse")
+    assert curse.effect == "remove_curse"
+    assert curse.ends_conditions == ()
+
+    invalid_curse = (
+        ({"ends_conditions": '["blinded"]'}, "ends_conditions"),
+        ({"flat_heal": 5}, "flat_heal"),
+        (
+            {
+                "damage_die_count": 1,
+                "damage_die_size": 8,
+                "damage_type": '"fire"',
+            },
+            "damage dice",
+        ),
+        ({"save_ability": '"dex"'}, "save_ability"),
+        ({"condition": '"blinded"'}, "condition"),
+        ({"buff_kind": '"blazing"'}, "buff_kind"),
+        ({"initial_condition": '"restrained"'}, "initial_condition"),
+        ({"max_targets": 2}, "max_targets"),
+        ({"concentration": "true"}, "concentration"),
+        ({"scaling": '"slot_level"'}, "scaling"),
+    )
+    for index, (overrides, match) in enumerate(invalid_curse):
+        directory = tmp_path / f"bad-curse-{index}"
+        directory.mkdir()
+        with pytest.raises(RulesetError, match=match):
+            load_ruleset(
+                _minimal_ruleset(
+                    directory,
+                    {"spells.toml": _spell_row(_remove_curse_fields(**overrides))},
+                )
+            )
+
+
+def test_shipped_condition_restoration_rows_are_active() -> None:
+    ruleset = load_ruleset(SHIPPED)
+
+    lesser = ruleset.spell("lesser_restoration")
+    assert not lesser.is_deferred
+    assert lesser.level == 2 and lesser.casting_time == "bonus_action"
+    assert lesser.range_ft == 5 and lesser.effect == "restore_condition"
+    assert lesser.ends_conditions == ("blinded", "deafened", "paralyzed", "poisoned")
+    assert lesser.classes == ("cleric",)
+    assert lesser.ends_conditions != ()
+
+    greater = ruleset.spell("greater_restoration")
+    assert not greater.is_deferred
+    assert greater.level == 5 and greater.casting_time == "action"
+    assert greater.range_ft == 5 and greater.effect == "restore_condition"
+    assert greater.ends_conditions == ("exhausted", "charmed", "petrified")
+    assert greater.classes == ("cleric",)
+
+    remove = ruleset.spell("remove_curse")
+    assert not remove.is_deferred
+    assert remove.level == 3 and remove.casting_time == "action"
+    assert remove.range_ft == 5 and remove.effect == "remove_curse"
+    assert remove.ends_conditions == ()
+    assert remove.classes == ("cleric", "wizard")

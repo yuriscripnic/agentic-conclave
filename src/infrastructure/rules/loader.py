@@ -619,6 +619,7 @@ def _spell(row: dict[str, Any], where: str, spell_id: str) -> SpellData:
         heal_pool,
     ) = _heal_fields(row, where, effect, die_count, scaling, max_targets)
     ends_conditions = _ends_conditions(row, where, effect)
+    _condition_restoration_shape(where, effect, concentration, scaling)
     buff_kind = _buff_kind(row, where, spell_id, effect)
     buff_value = _buff_value(row, where, effect, buff_kind)
     choices = _choices(row, where, effect, buff_kind)
@@ -1029,7 +1030,28 @@ def _ends_conditions(
             f"{where} ends_conditions is only valid on heal, restore_condition "
             f"and revive rows, got effect {effect!r}"
         )
+    if effect == "restore_condition" and not raw:
+        raise RulesetError(
+            f"{where} restore_condition requires a non-empty ends_conditions "
+            f"list"
+        )
     return tuple(raw)
+
+
+def _condition_restoration_shape(
+    where: str, effect: str, concentration: bool, scaling: str
+) -> None:
+    """Instantaneous condition-restoration rows carry no concentration/scaling."""
+    if effect not in {"restore_condition", "remove_curse"}:
+        return
+    if concentration:
+        raise RulesetError(
+            f"{where} {effect} row requires concentration = false"
+        )
+    if scaling != "none":
+        raise RulesetError(
+            f"{where} {effect} row requires scaling = 'none', got {scaling!r}"
+        )
 
 
 def _row_effect(row: dict[str, Any]) -> str:

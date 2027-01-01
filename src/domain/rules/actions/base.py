@@ -137,6 +137,9 @@ class SpellCastProposal:
     # Closed per-spell choice value (effect-modifier-layer design §4); empty
     # when the spell row declares no choices.
     choice: str = ""
+    # Closed condition choice for restore_condition rows (restoration-life-
+    # effects design §4); empty selects the first present ends_conditions entry.
+    condition_choice: str = ""
 
     @property
     def action_type(self) -> ActionType:

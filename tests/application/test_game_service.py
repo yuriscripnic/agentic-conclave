@@ -2168,3 +2168,30 @@ def test_drain_handles_enemy_trigger_behind_party_head() -> None:
     assert [trigger.enemy_id for trigger in combat.pending_reactions] == [arin_id]
     assert [view.enemy_id for view in out.view.pending_reactions] == [str(arin_id)]
     assert goblin_id not in combat.reaction_used
+
+
+def test_command_threads_condition_choice() -> None:
+    service, game_id, wiz_id, _gob_id = _spell_game(seed=1)
+
+    proposal = service._proposal_from(
+        SubmitActionCommand(
+            game_id=game_id,
+            actor_id=wiz_id,
+            action_type="cast_spell",
+            spell_id="lesser_restoration",
+            target_id=wiz_id,
+            condition_choice="poisoned",
+        )
+    )
+    assert proposal.condition_choice == "poisoned"
+
+    default = service._proposal_from(
+        SubmitActionCommand(
+            game_id=game_id,
+            actor_id=wiz_id,
+            action_type="cast_spell",
+            spell_id="lesser_restoration",
+            target_id=wiz_id,
+        )
+    )
+    assert default.condition_choice == ""
