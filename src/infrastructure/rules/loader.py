@@ -619,7 +619,9 @@ def _spell(row: dict[str, Any], where: str, spell_id: str) -> SpellData:
         heal_pool,
     ) = _heal_fields(row, where, effect, die_count, scaling, max_targets)
     ends_conditions = _ends_conditions(row, where, effect)
+    revive_hp = _revive_fields(row, where, effect)
     _condition_restoration_shape(where, effect, concentration, scaling)
+    _revive_shape(where, effect, concentration, scaling, duration_rounds)
     buff_kind = _buff_kind(row, where, spell_id, effect)
     buff_value = _buff_value(row, where, effect, buff_kind)
     choices = _choices(row, where, effect, buff_kind)
@@ -660,6 +662,7 @@ def _spell(row: dict[str, Any], where: str, spell_id: str) -> SpellData:
         heal_pool=heal_pool,
         max_targets=max_targets,
         ends_conditions=ends_conditions,
+        revive_hp=revive_hp,
         buff_kind=buff_kind,
         buff_value=buff_value,
         choices=choices,
@@ -1036,6 +1039,46 @@ def _ends_conditions(
             f"list"
         )
     return tuple(raw)
+
+
+def _revive_fields(row: dict[str, Any], where: str, effect: str) -> int:
+    """Revival hit points (restoration-life-effects design §3).
+
+    Valid only on revive rows; 0 restores the target's hit point maximum.
+    """
+    if effect != "revive":
+        if "revive_hp" in row:
+            raise RulesetError(
+                f"{where} revive_hp is only valid on revive rows, "
+                f"got effect {effect!r}"
+            )
+        return 0
+    return _non_negative(row, "revive_hp", where, default=0)
+
+
+def _revive_shape(
+    where: str,
+    effect: str,
+    concentration: bool,
+    scaling: str,
+    duration_rounds: int,
+) -> None:
+    """Stabilization/revival rows are instantaneous and non-concentration."""
+    if effect not in {"stabilize", "revive"}:
+        return
+    if concentration:
+        raise RulesetError(
+            f"{where} {effect} row requires concentration = false"
+        )
+    if duration_rounds != 0:
+        raise RulesetError(
+            f"{where} {effect} row requires duration_rounds = 0, "
+            f"got {duration_rounds}"
+        )
+    if effect == "revive" and scaling != "none":
+        raise RulesetError(
+            f"{where} revive row requires scaling = 'none', got {scaling!r}"
+        )
 
 
 def _condition_restoration_shape(

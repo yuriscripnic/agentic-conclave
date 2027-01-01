@@ -42,6 +42,8 @@ SPELL_EFFECTS: frozenset[str] = frozenset(
         "weapon_attack",
         "restore_condition",
         "remove_curse",
+        "stabilize",
+        "revive",
     }
 )
 
@@ -133,6 +135,9 @@ class SpellData:
     max_targets: int = 0
     # Conditions ended by the effect, in deterministic priority order.
     ends_conditions: tuple[str, ...] = ()
+    # Revival verb (restoration-life-effects design §3): 1 for revivify;
+    # 0 restores the target to its hit point maximum.
+    revive_hp: int = 0
 
     @property
     def is_deferred(self) -> bool:
@@ -197,6 +202,7 @@ class SpellData:
             "flat_heal_per_slot",
             "heal_dice_bonus",
             "heal_pool",
+            "revive_hp",
         ):
             value = getattr(self, field_name)
             if value < 0:

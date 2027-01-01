@@ -57,11 +57,13 @@ from domain.events.events import (
     ConcentrationStarted,
     ConditionApplied,
     ConditionRemoved,
+    HealingApplied,
     Moved,
     SlotSpent,
     SpellCast,
     SpellEffectApplied,
     SpellSaveResolved,
+    Stabilized,
 )
 from domain.rules.actions.attack import (
     consume_mirror_image_hit,
@@ -163,6 +165,8 @@ _TARGETED_EFFECTS: frozenset[str] = frozenset(
         "weapon_attack",
         "restore_condition",
         "remove_curse",
+        "stabilize",
+        "revive",
     }
 )
 
@@ -486,6 +490,14 @@ class SpellCastResolver:
             # up (R5's wake rule). Condition restoration and curse removal
             # reuse the same ally rule (restoration-life-effects design §4).
             identity = self._heal_target_check(game, proposal)
+        elif spell.effect == "stabilize":
+            # Spare the Dying: a non-dead creature at 0 hp that is still
+            # tracked as dying; no side restriction (SRD names any creature).
+            identity = self._stabilize_target_check(game, combat, proposal)
+        elif spell.effect == "revive":
+            # Revival spells require a genuinely dead target; a dying 0-hp
+            # creature is not dead, and no side restriction applies.
+            identity = self._revive_target_check(game, proposal)
         else:
             identity = self._identity_check(game, combat, proposal)
         if identity is not None:
@@ -570,6 +582,35 @@ class SpellCastResolver:
         if game.side_of(target.id) != game.side_of(proposal.actor_id):
             return ValidationResult.reject(
                 "cannot heal a member of the other side", "invalid_target"
+            )
+        return None
+
+    def _stabilize_target_check(
+        self, game: Game, combat: Combat, proposal: SpellCastProposal
+    ) -> ValidationResult | None:
+        """Spare the Dying names a non-dead, 0-hp, still-dying creature.
+
+        No side restriction: the SRD names any creature in range. A target
+        that is healthy or already stable (no tracker) is rejected before
+        the cast spends anything.
+        """
+        target = game.characters.get(proposal.target_id)
+        if target is None or target.is_dead():
+            return ValidationResult.reject("invalid target", "invalid_target")
+        if target.hit_points.current > 0 or target.id not in combat.dying:
+            return ValidationResult.reject(
+                "the target is not dying", "invalid_target"
+            )
+        return None
+
+    def _revive_target_check(
+        self, game: Game, proposal: SpellCastProposal
+    ) -> ValidationResult | None:
+        """Revival spells require a genuinely dead target (no side rule)."""
+        target = game.characters.get(proposal.target_id)
+        if target is None or not target.is_dead():
+            return ValidationResult.reject(
+                "the target is not dead", "invalid_target"
             )
         return None
 
@@ -769,6 +810,10 @@ class SpellCastResolver:
             self._restore_condition(collector, target, spell, proposal)
         elif spell.effect == "remove_curse":
             self._remove_curse(collector, target, spell)
+        elif spell.effect == "stabilize":
+            self._stabilize(combat, collector, target, spell)
+        elif spell.effect == "revive":
+            self._revive(combat, collector, target, spell)
         elif spell.effect == "utility":
             self._utility(collector, actor, spell)
         elif spell.effect == "aoe_save_damage":
@@ -1132,6 +1177,56 @@ class SpellCastResolver:
                 kind="remove_curse",
             )
         )
+
+    def _stabilize(
+        self, combat: Combat, collector: EventCollector, target, spell: SpellData
+    ) -> None:
+        """Spare the Dying: drop the death-save tracker (restoration §4).
+
+        Reuses the STABILIZE action's semantics and event: the creature is
+        stable at 0 hp (still unconscious), with no tracker left.
+        """
+        del combat.dying[target.id]
+        collector.record(Stabilized(character_id=target.id))
+        collector.record(
+            SpellEffectApplied(
+                character_id=target.id,
+                spell_id=spell.spell_id,
+                kind="stabilize",
+            )
+        )
+
+    def _revive(
+        self, combat: Combat, collector: EventCollector, target, spell: SpellData
+    ) -> None:
+        """Return a dead creature to life (restoration-life-effects §4).
+
+        ``revive_hp`` > 0 restores that many hit points; 0 restores the
+        target's hit point maximum. Any stale dying tracker is dropped, the
+        revival is recorded as ``HealingApplied`` plus the ``revive``
+        marker, and only then are the row's listed conditions ended.
+        """
+        new_hp = (
+            spell.revive_hp if spell.revive_hp > 0 else target.hit_points.maximum
+        )
+        target.revive(new_hp)
+        combat.dying.pop(target.id, None)
+        collector.record(
+            HealingApplied(
+                character_id=target.id,
+                amount=new_hp,
+                hp_before=0,
+                hp_after=new_hp,
+            )
+        )
+        collector.record(
+            SpellEffectApplied(
+                character_id=target.id,
+                spell_id=spell.spell_id,
+                kind="revive",
+            )
+        )
+        self._end_conditions(collector, target, spell.ends_conditions)
 
     def _end_conditions(
         self, collector: EventCollector, target, ends_conditions

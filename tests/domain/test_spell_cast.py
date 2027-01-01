@@ -12,6 +12,7 @@ from domain.character.vitals import HitPoints
 from domain.character.weapon import Weapon
 from domain.combat.conditions import apply_condition
 from domain.combat.damage import apply_damage_and_drop
+from domain.combat.death import confirm_death
 from domain.combat.engine import CombatEngine
 from domain.combat.state import CombatStatus, DeathSaveTracker
 from domain.common.ids import CampaignId, CharacterId, GameId
@@ -5174,17 +5175,27 @@ def _seed_restoration(wanted: int, count: int, die_size: int, party: int) -> int
 
 
 def _restoration_setup(
-    ruleset, seed: int, prepared: tuple[str, ...], cleric_level: int, allies
+    ruleset,
+    seed: int,
+    prepared: tuple[str, ...],
+    cleric_level: int,
+    allies,
+    cantrips: tuple[str, ...] = ("sacred_flame",),
+    board=None,
+    spawns=None,
+    enemies=(),
 ):
     """Cleric + named allies; returns the spy dice too (flat-heal assertions)."""
     cleric = _cleric()
     cleric.level = cleric_level
-    cleric.prepare_spells(cantrips=("sacred_flame",), prepared=prepared)
-    game = _game(cleric, *allies)
+    cleric.prepare_spells(cantrips=cantrips, prepared=prepared)
+    game = _game(cleric, *allies, *enemies)
     dice = _SpyDice(seed=seed)
     engine = CombatEngine(dice, ruleset=ruleset)
     collector = EventCollector(game_id=game.game_id)
-    combat = engine.start(game, tuple(game.party_ids), collector)
+    combat = engine.start(
+        game, tuple(game.party_ids), collector, board=board, spawns=spawns
+    )
     assert combat.active_actor() == cleric.id
     return engine, combat, collector, game, cleric, dice
 
@@ -5722,3 +5733,456 @@ def test_remove_curse_records_noop_marker(ruleset):
     ]
     assert _payloads(collector, "slot_spent")[0]["level"] == 3
     assert combat.economy.action_taken is True
+
+
+# -- restoration-life-effects Task 4: stabilization and revival ----------------
+
+def _dying_after_start(ally, combat) -> None:
+    """Drop a seated ally to dying after combat has started (0 hp + tracker)."""
+    ally.apply_damage(ally.hit_points.current)
+    combat.dying[ally.id] = DeathSaveTracker()
+    ally.add_condition(ActiveCondition(type=ConditionType.UNCONSCIOUS))
+
+
+def _dead_after_start(game, combat, collector, ally) -> None:
+    """Confirm an ally's death after combat has started (corpse, no tracker)."""
+    ally.apply_damage(ally.hit_points.current)
+    combat.dying[ally.id] = DeathSaveTracker()
+    confirm_death(game, combat, collector, ally.id)
+    collector.drain()
+
+
+def test_spare_the_dying_stabilizes_a_dying_creature(ruleset):
+    ally = _wounded_ally(hp_current=20, hp_max=20)
+    seed = _party_seed_first(2)
+    engine, combat, collector, game, cleric, _ = _restoration_setup(
+        ruleset, seed, (), 1, [ally], cantrips=("spare_the_dying",)
+    )
+    _dying_after_start(ally, combat)
+    collector.drain()
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="spare_the_dying",
+            slot_level=0,
+            target_id=ally.id,
+        ),
+        collector,
+    )
+
+    assert result.valid
+    assert ally.id not in combat.dying
+    assert ally.hit_points.current == 0
+    assert ally.has_condition(ConditionType.UNCONSCIOUS)  # stable, still down
+    assert not ally.is_dead()
+    assert cleric.spell_slots_used == (0, 0, 0, 0, 0, 0, 0, 0, 0)
+    assert _payloads(collector, "slot_spent") == []
+    assert combat.economy.action_taken is True
+    assert _payloads(collector, "stabilized") == [
+        {"character_id": str(ally.id)}
+    ]
+    markers = _payloads(collector, "spell_effect_applied")
+    assert markers[-1] == {
+        "character_id": str(ally.id),
+        "spell_id": "spare_the_dying",
+        "kind": "stabilize",
+    }
+    assert _payloads(collector, "healing_applied") == []
+
+
+def test_spare_the_dying_rejects_healthy_or_dead_target(ruleset):
+    seed = _party_seed_first(2)
+
+    healthy = _wounded_ally(hp_current=20, hp_max=20)
+    engine, combat, collector, game, cleric, _ = _restoration_setup(
+        ruleset, seed, (), 1, [healthy], cantrips=("spare_the_dying",)
+    )
+    healthy_result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="spare_the_dying",
+            slot_level=0,
+            target_id=healthy.id,
+        ),
+        collector,
+    )
+    assert not healthy_result.valid
+    assert healthy_result.error_code == "invalid_target"
+    assert "not dying" in healthy_result.reason
+    assert combat.economy.action_taken is False
+    assert _payloads(collector, "stabilized") == []
+    assert _payloads(collector, "spell_effect_applied") == []
+    assert _types(collector)[-1] == "action_rejected"
+
+    corpse = _wounded_ally(hp_current=20, hp_max=20)
+    engine2, combat2, collector2, game2, cleric2, _ = _restoration_setup(
+        ruleset, seed, (), 1, [corpse], cantrips=("spare_the_dying",)
+    )
+    _dead_after_start(game2, combat2, collector2, corpse)
+    dead_result = engine2.resolve(
+        game2,
+        combat2,
+        SpellCastProposal(
+            actor_id=cleric2.id,
+            spell_id="spare_the_dying",
+            slot_level=0,
+            target_id=corpse.id,
+        ),
+        collector2,
+    )
+    assert not dead_result.valid
+    assert dead_result.error_code == "invalid_target"
+    assert combat2.economy.action_taken is False
+    assert corpse.is_dead()
+    assert _payloads(collector2, "stabilized") == []
+    assert _payloads(collector2, "spell_effect_applied") == []
+
+
+def test_spare_the_dying_has_15ft_range(ruleset):
+    assert ruleset.spell("spare_the_dying").range_ft == 15
+    seed = _party_seed_first(2)
+
+    in_range = _wounded_ally(hp_current=20, hp_max=20)
+    engine, combat, collector, game, cleric, _ = _restoration_setup(
+        ruleset,
+        seed,
+        (),
+        1,
+        [in_range],
+        cantrips=("spare_the_dying",),
+        board=Board(width=20, height=1),
+        spawns=Spawns(
+            party=(Square(0, 0), Square(3, 0)), enemies=()
+        ),
+    )
+    _dying_after_start(in_range, combat)
+    collector.drain()
+    assert engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="spare_the_dying",
+            slot_level=0,
+            target_id=in_range.id,
+        ),
+        collector,
+    ).valid
+    assert in_range.id not in combat.dying
+
+    too_far = _wounded_ally(hp_current=20, hp_max=20)
+    engine2, combat2, collector2, game2, cleric2, _ = _restoration_setup(
+        ruleset,
+        seed,
+        (),
+        1,
+        [too_far],
+        cantrips=("spare_the_dying",),
+        board=Board(width=20, height=1),
+        spawns=Spawns(
+            party=(Square(0, 0), Square(4, 0)), enemies=()
+        ),
+    )
+    _dying_after_start(too_far, combat2)
+    collector2.drain()
+    result = engine2.resolve(
+        game2,
+        combat2,
+        SpellCastProposal(
+            actor_id=cleric2.id,
+            spell_id="spare_the_dying",
+            slot_level=0,
+            target_id=too_far.id,
+        ),
+        collector2,
+    )
+    assert not result.valid
+    assert result.error_code == "invalid_target"
+    assert result.reason == "target is out of range"
+    assert too_far.id in combat2.dying
+    assert combat2.economy.action_taken is False
+
+
+def test_revivify_revives_dead_creature_with_1_hp(ruleset):
+    ally = _wounded_ally(hp_current=20, hp_max=20)
+    seed = _party_seed_first(2)
+    engine, combat, collector, game, cleric, _ = _restoration_setup(
+        ruleset, seed, ("revivify",), 5, [ally]
+    )
+    _dead_after_start(game, combat, collector, ally)
+    ally.add_condition(ActiveCondition(type=ConditionType.POISONED))
+    collector.drain()
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="revivify",
+            slot_level=3,
+            target_id=ally.id,
+        ),
+        collector,
+    )
+
+    assert result.valid
+    assert not ally.is_dead()
+    assert not ally.is_marked_dead()
+    assert ally.hit_points.current == 1
+    assert ally.id not in combat.dying
+    assert ally.has_condition(ConditionType.POISONED)  # revivify ends nothing
+    assert _payloads(collector, "healing_applied") == [
+        {
+            "character_id": str(ally.id),
+            "amount": 1,
+            "hp_before": 0,
+            "hp_after": 1,
+        }
+    ]
+    assert _payloads(collector, "spell_effect_applied")[-1] == {
+        "character_id": str(ally.id),
+        "spell_id": "revivify",
+        "kind": "revive",
+    }
+    assert _payloads(collector, "slot_spent")[0]["level"] == 3
+    assert cleric.spell_slots_used[2] == 1
+    assert combat.economy.action_taken is True
+
+
+def test_revive_rejects_living_or_dying_target(ruleset):
+    seed = _party_seed_first(2)
+
+    living = _wounded_ally(hp_current=20, hp_max=20)
+    engine, combat, collector, game, cleric, _ = _restoration_setup(
+        ruleset, seed, ("revivify",), 5, [living]
+    )
+    living_result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="revivify",
+            slot_level=3,
+            target_id=living.id,
+        ),
+        collector,
+    )
+    assert not living_result.valid
+    assert living_result.error_code == "invalid_target"
+    assert living_result.reason == "the target is not dead"
+    assert cleric.spell_slots_used == (0, 0, 0, 0, 0, 0, 0, 0, 0)
+    assert combat.economy.action_taken is False
+    assert living.hit_points.current == 20
+    assert _payloads(collector, "healing_applied") == []
+    assert _payloads(collector, "spell_effect_applied") == []
+
+    dying = _wounded_ally(hp_current=20, hp_max=20)
+    engine2, combat2, collector2, game2, cleric2, _ = _restoration_setup(
+        ruleset, seed, ("revivify",), 5, [dying]
+    )
+    _dying_after_start(dying, combat2)
+    collector2.drain()
+    dying_result = engine2.resolve(
+        game2,
+        combat2,
+        SpellCastProposal(
+            actor_id=cleric2.id,
+            spell_id="revivify",
+            slot_level=3,
+            target_id=dying.id,
+        ),
+        collector2,
+    )
+    assert not dying_result.valid
+    assert dying_result.error_code == "invalid_target"
+    assert dying_result.reason == "the target is not dead"
+    assert cleric2.spell_slots_used == (0, 0, 0, 0, 0, 0, 0, 0, 0)
+    assert combat2.economy.action_taken is False
+    assert dying.id in combat2.dying
+    assert dying.is_defeated()
+    assert _payloads(collector2, "healing_applied") == []
+    assert _payloads(collector2, "spell_effect_applied") == []
+
+
+def test_resurrection_revives_at_full_hp_and_clears_poisoned(ruleset):
+    ally = _wounded_ally(hp_current=20, hp_max=20)
+    seed = _party_seed_first(2)
+    engine, combat, collector, game, cleric, _ = _restoration_setup(
+        ruleset, seed, ("resurrection",), 13, [ally]
+    )
+    _dead_after_start(game, combat, collector, ally)
+    ally.add_condition(ActiveCondition(type=ConditionType.POISONED))
+    ally.add_condition(ActiveCondition(type=ConditionType.BLINDED))
+    collector.drain()
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="resurrection",
+            slot_level=7,
+            target_id=ally.id,
+        ),
+        collector,
+    )
+
+    assert result.valid
+    assert not ally.is_dead()
+    assert ally.hit_points.current == 20
+    assert not ally.has_condition(ConditionType.POISONED)
+    assert ally.has_condition(ConditionType.BLINDED)  # not listed
+    assert _payloads(collector, "healing_applied") == [
+        {
+            "character_id": str(ally.id),
+            "amount": 20,
+            "hp_before": 0,
+            "hp_after": 20,
+        }
+    ]
+    assert _payloads(collector, "spell_effect_applied")[-1] == {
+        "character_id": str(ally.id),
+        "spell_id": "resurrection",
+        "kind": "revive",
+    }
+    removed = _payloads(collector, "condition_removed")
+    assert removed == [
+        {
+            "character_id": str(ally.id),
+            "condition_type": "poisoned",
+            "reason": "removed",
+        }
+    ]
+    types = _types(collector)
+    assert types.index("healing_applied") < types.index("condition_removed")
+    assert _payloads(collector, "slot_spent")[0]["level"] == 7
+
+
+def test_true_resurrection_revives_at_full_hp(ruleset):
+    ally = _wounded_ally(hp_current=30, hp_max=30)
+    seed = _party_seed_first(2)
+    engine, combat, collector, game, cleric, _ = _restoration_setup(
+        ruleset, seed, ("true_resurrection",), 17, [ally]
+    )
+    _dead_after_start(game, combat, collector, ally)
+    ally.add_condition(ActiveCondition(type=ConditionType.POISONED))
+    collector.drain()
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="true_resurrection",
+            slot_level=9,
+            target_id=ally.id,
+        ),
+        collector,
+    )
+
+    assert result.valid
+    assert not ally.is_dead()
+    assert ally.hit_points.current == 30
+    assert not ally.has_condition(ConditionType.POISONED)
+    assert _payloads(collector, "healing_applied")[0]["amount"] == 30
+    assert _payloads(collector, "spell_effect_applied")[-1] == {
+        "character_id": str(ally.id),
+        "spell_id": "true_resurrection",
+        "kind": "revive",
+    }
+    assert _payloads(collector, "slot_spent")[0]["level"] == 9
+
+
+def test_raise_dead_revives_with_1_hp_and_clears_poisoned(ruleset):
+    ally = _wounded_ally(hp_current=20, hp_max=20)
+    seed = _party_seed_first(2)
+    engine, combat, collector, game, cleric, _ = _restoration_setup(
+        ruleset, seed, ("raise_dead",), 9, [ally]
+    )
+    _dead_after_start(game, combat, collector, ally)
+    ally.add_condition(ActiveCondition(type=ConditionType.POISONED))
+    ally.add_condition(ActiveCondition(type=ConditionType.FRIGHTENED))
+    collector.drain()
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="raise_dead",
+            slot_level=5,
+            target_id=ally.id,
+        ),
+        collector,
+    )
+
+    assert result.valid
+    assert not ally.is_dead()
+    assert ally.hit_points.current == 1
+    assert not ally.has_condition(ConditionType.POISONED)
+    assert ally.has_condition(ConditionType.FRIGHTENED)
+    assert _payloads(collector, "healing_applied") == [
+        {
+            "character_id": str(ally.id),
+            "amount": 1,
+            "hp_before": 0,
+            "hp_after": 1,
+        }
+    ]
+    assert _payloads(collector, "spell_effect_applied")[-1]["kind"] == "revive"
+    removed = _payloads(collector, "condition_removed")
+    assert [payload["condition_type"] for payload in removed] == ["poisoned"]
+    assert _payloads(collector, "slot_spent")[0]["level"] == 5
+
+
+def test_revived_character_takes_turns_again(ruleset):
+    ally = _wounded_ally(hp_current=20, hp_max=20)
+    slow_enemy = Character(
+        id=CharacterId.generate(),
+        name="Slug",
+        character_type=CharacterType.MONSTER,
+        character_class=None,
+        level=1,
+        ability_scores=AbilityScores(
+            strength=8,
+            dexterity=6,
+            constitution=8,
+            intelligence=6,
+            wisdom=6,
+            charisma=6,
+        ),
+        armor_class=8,
+        speed_ft=10,
+        hit_points=HitPoints(current=5, maximum=5),
+    )
+    seed = _party_seed_first(3)
+    engine, combat, collector, game, cleric, _ = _restoration_setup(
+        ruleset, seed, ("revivify",), 5, [ally], enemies=(slow_enemy,)
+    )
+    _dead_after_start(game, combat, collector, ally)
+    assert ally.id in engine._dead_ids(game, combat)
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="revivify",
+            slot_level=3,
+            target_id=ally.id,
+        ),
+        collector,
+    )
+    assert result.valid
+    assert ally.id not in engine._dead_ids(game, combat)
+
+    engine.advance_turn(game, combat, collector)
+
+    assert combat.active_actor() == ally.id
+    assert combat.economy.action_taken is False
+    assert not ally.is_dead()

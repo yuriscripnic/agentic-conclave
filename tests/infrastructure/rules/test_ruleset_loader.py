@@ -1628,3 +1628,224 @@ def test_shipped_condition_restoration_rows_are_active() -> None:
     assert remove.range_ft == 5 and remove.effect == "remove_curse"
     assert remove.ends_conditions == ()
     assert remove.classes == ("cleric", "wizard")
+
+
+# --- restoration-life-effects Task 4: stabilization and revival ---------------
+
+
+def _stabilize_spell_fields(**overrides: object) -> dict[str, object]:
+    fields: dict[str, object] = {
+        "spell_id": '"test_spare"',
+        "name": '"Test Spare"',
+        "level": 0,
+        "classes": '["fighter"]',
+        "casting_time": '"action"',
+        "range_ft": 15,
+        "aoe": '""',
+        "concentration": "false",
+        "ritual": "false",
+        "effect": '"stabilize"',
+        "damage_die_count": 0,
+        "damage_die_size": 0,
+        "damage_type": '""',
+        "scaling": '"cantrip"',
+        "save_ability": '""',
+        "save_success": '""',
+        "condition": '""',
+        "duration_rounds": 0,
+        "status": '"active"',
+    }
+    fields.update(overrides)
+    return fields
+
+
+def _revive_spell_fields(**overrides: object) -> dict[str, object]:
+    fields = _stabilize_spell_fields(
+        spell_id='"test_revive"',
+        name='"Test Revive"',
+        level=3,
+        range_ft=5,
+        effect='"revive"',
+        scaling='"none"',
+        revive_hp=1,
+    )
+    fields.update(overrides)
+    return fields
+
+
+def test_revive_and_stabilize_rows_validate(tmp_path: Path) -> None:
+    stabilize_dir = tmp_path / "stabilize-ok"
+    stabilize_dir.mkdir()
+    stabilized = load_ruleset(
+        _minimal_ruleset(
+            stabilize_dir,
+            {"spells.toml": _spell_row(_stabilize_spell_fields())},
+        )
+    )
+    spare = stabilized.spell("test_spare")
+    assert spare.effect == "stabilize"
+    assert spare.revive_hp == 0
+    assert spare.ends_conditions == ()
+    assert spare.range_ft == 15
+
+    revive_dir = tmp_path / "revive-ok"
+    revive_dir.mkdir()
+    revived = load_ruleset(
+        _minimal_ruleset(
+            revive_dir,
+            {
+                "spells.toml": _spell_row(
+                    _revive_spell_fields(
+                        ends_conditions='["poisoned"]'
+                    )
+                )
+            },
+        )
+    )
+    revive = revived.spell("test_revive")
+    assert revive.effect == "revive"
+    assert revive.revive_hp == 1
+    assert revive.ends_conditions == ("poisoned",)
+
+    full_revive_dir = tmp_path / "revive-full"
+    full_revive_dir.mkdir()
+    full = load_ruleset(
+        _minimal_ruleset(
+            full_revive_dir,
+            {
+                "spells.toml": _spell_row(
+                    _revive_spell_fields(revive_hp=0)
+                )
+            },
+        )
+    )
+    assert full.spell("test_revive").revive_hp == 0
+
+    base_stabilize = _stabilize_spell_fields()
+    invalid_stabilize = (
+        ({**base_stabilize, "revive_hp": 1}, "revive_hp"),
+        ({**base_stabilize, "revive_hp": 0}, "revive_hp"),
+        ({**base_stabilize, "ends_conditions": '["poisoned"]'}, "ends_conditions"),
+        ({**base_stabilize, "flat_heal": 5}, "flat_heal"),
+        ({**base_stabilize, "heal_to_max": "true"}, "heal_to_max"),
+        (
+            {
+                **base_stabilize,
+                "damage_die_count": 1,
+                "damage_die_size": 8,
+                "damage_type": '"healing"',
+            },
+            "damage dice",
+        ),
+        ({**base_stabilize, "save_ability": '"wis"'}, "save_ability"),
+        ({**base_stabilize, "condition": '"poisoned"'}, "condition"),
+        ({**base_stabilize, "buff_kind": '"blazing"'}, "buff_kind"),
+        ({**base_stabilize, "initial_condition": '"restrained"'}, "initial_condition"),
+        ({**base_stabilize, "max_targets": 2}, "max_targets"),
+        ({**base_stabilize, "concentration": "true"}, "concentration"),
+        ({**base_stabilize, "duration_rounds": 10}, "duration_rounds"),
+    )
+    for index, (fields, match) in enumerate(invalid_stabilize):
+        directory = tmp_path / f"bad-stabilize-{index}"
+        directory.mkdir()
+        with pytest.raises(RulesetError, match=match):
+            load_ruleset(
+                _minimal_ruleset(
+                    directory, {"spells.toml": _spell_row(fields)}
+                )
+            )
+
+    base_revive = _revive_spell_fields()
+    invalid_revive = (
+        ({**base_revive, "revive_hp": -1}, "revive_hp"),
+        ({**base_revive, "revive_hp": '"one"'}, "revive_hp"),
+        ({**base_revive, "revive_hp": "true"}, "revive_hp"),
+        ({**base_revive, "ends_conditions": '["banana"]'}, "ends_conditions"),
+        (
+            {**base_revive, "ends_conditions": '["poisoned", "poisoned"]'},
+            "ends_conditions",
+        ),
+        ({**base_revive, "concentration": "true"}, "concentration"),
+        ({**base_revive, "duration_rounds": 10}, "duration_rounds"),
+        ({**base_revive, "scaling": '"slot_level"'}, "scaling"),
+        ({**base_revive, "flat_heal": 5}, "flat_heal"),
+        (
+            {
+                **base_revive,
+                "damage_die_count": 1,
+                "damage_die_size": 8,
+                "damage_type": '"healing"',
+            },
+            "damage dice",
+        ),
+        ({**base_revive, "save_ability": '"wis"'}, "save_ability"),
+        ({**base_revive, "condition": '"poisoned"'}, "condition"),
+        ({**base_revive, "buff_kind": '"blazing"'}, "buff_kind"),
+        ({**base_revive, "initial_condition": '"restrained"'}, "initial_condition"),
+        ({**base_revive, "max_targets": 2}, "max_targets"),
+    )
+    for index, (fields, match) in enumerate(invalid_revive):
+        directory = tmp_path / f"bad-revive-{index}"
+        directory.mkdir()
+        with pytest.raises(RulesetError, match=match):
+            load_ruleset(
+                _minimal_ruleset(
+                    directory, {"spells.toml": _spell_row(fields)}
+                )
+            )
+
+    revive_hp_elsewhere = (
+        (_utility_fields(revive_hp=1), "revive_hp"),
+        (_heal_fields(revive_hp=0), "revive_hp"),
+        (_restore_condition_fields(revive_hp=1), "revive_hp"),
+    )
+    for index, (fields, match) in enumerate(revive_hp_elsewhere):
+        directory = tmp_path / f"bad-revive-field-{index}"
+        directory.mkdir()
+        with pytest.raises(RulesetError, match=match):
+            load_ruleset(
+                _minimal_ruleset(
+                    directory, {"spells.toml": _spell_row(fields)}
+                )
+            )
+
+
+def test_shipped_revival_rows_are_active() -> None:
+    ruleset = load_ruleset(SHIPPED)
+
+    spare = ruleset.spell("spare_the_dying")
+    assert not spare.is_deferred
+    assert spare.level == 0 and spare.casting_time == "action"
+    assert spare.range_ft == 15 and spare.effect == "stabilize"
+    assert spare.scaling == "cantrip" and spare.classes == ("cleric",)
+
+    revivify = ruleset.spell("revivify")
+    assert not revivify.is_deferred
+    assert revivify.level == 3 and revivify.casting_time == "action"
+    assert revivify.range_ft == 5 and revivify.effect == "revive"
+    assert revivify.revive_hp == 1 and revivify.ends_conditions == ()
+    assert revivify.classes == ("cleric",)
+
+    raise_dead = ruleset.spell("raise_dead")
+    assert not raise_dead.is_deferred
+    assert raise_dead.level == 5 and raise_dead.casting_time == "action"
+    assert raise_dead.range_ft == 5 and raise_dead.effect == "revive"
+    assert raise_dead.revive_hp == 1
+    assert raise_dead.ends_conditions == ("poisoned",)
+    assert raise_dead.classes == ("cleric",)
+
+    resurrection = ruleset.spell("resurrection")
+    assert not resurrection.is_deferred
+    assert resurrection.level == 7 and resurrection.casting_time == "action"
+    assert resurrection.range_ft == 5 and resurrection.effect == "revive"
+    assert resurrection.revive_hp == 0
+    assert resurrection.ends_conditions == ("poisoned",)
+    assert resurrection.classes == ("cleric",)
+
+    true_res = ruleset.spell("true_resurrection")
+    assert not true_res.is_deferred
+    assert true_res.level == 9 and true_res.casting_time == "action"
+    assert true_res.range_ft == 5 and true_res.effect == "revive"
+    assert true_res.revive_hp == 0
+    assert true_res.ends_conditions == ("poisoned",)
+    assert true_res.classes == ("cleric",)
