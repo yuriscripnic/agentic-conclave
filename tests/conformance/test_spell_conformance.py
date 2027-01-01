@@ -57,12 +57,14 @@ from domain.common.ids import CharacterId
 from domain.events.collector import EventCollector
 from domain.rules.actions import (
     AttackProposal,
+    MoveProposal,
     ReactionSpellProposal,
     SpellCastProposal,
     build_reaction_proposal,
 )
 from domain.rules.dice import DiceRoller
 from domain.rules.effects import active_effects, modifiers_for
+from domain.rules.mobility import effective_speed_ft, movement_modes
 from domain.rules.spells import (
     spell_attack_bonus,
     spell_damage_dice,
@@ -2670,3 +2672,375 @@ def test_feather_fall_conformance() -> None:
         if e.event_type == "spell_effect_applied"
     ]
     assert applied == [str(target) for target in falling[:5]]
+
+
+# --- mobility and teleport row 36: the eleven activated rows --------------------
+
+
+def test_mobility_spell_rows_match_srd() -> None:
+    """SRD 5.2 mobility and teleport rows (row 36): all eleven rows are
+    active wizard rows with the transcribed level, casting time, range,
+    template, concentration, duration and effect fields."""
+    ruleset = load_srd_ruleset()
+    expected = {
+        # spell_id: (level, casting_time, range_ft, aoe, concentration,
+        #            duration_rounds, effect)
+        "fly": (3, "action", 5, "", True, 100, "buff"),
+        "levitate": (2, "action", 60, "", True, 100, "save_buff"),
+        "spider_climb": (2, "action", 5, "", True, 600, "buff"),
+        "misty_step": (2, "bonus_action", 0, "", False, 0, "teleport"),
+        "dimension_door": (4, "action", 500, "", False, 0, "teleport"),
+        "blink": (3, "action", 0, "", False, 10, "buff"),
+        "reverse_gravity": (
+            7, "action", 100, "cylinder(50)", True, 10, "aoe_save_buff",
+        ),
+        "telekinesis": (5, "action", 60, "", True, 100, "telekinesis"),
+        "floating_disk": (1, "action", 30, "", False, 600, "utility"),
+        "knock": (2, "action", 60, "", False, 0, "utility"),
+        "rope_trick": (2, "action", 5, "", False, 600, "utility"),
+    }
+    for spell_id, values in expected.items():
+        spell = ruleset.spell(spell_id)
+        assert spell.status == "active" and not spell.is_deferred, spell_id
+        assert (
+            spell.level,
+            spell.casting_time,
+            spell.range_ft,
+            spell.aoe,
+            spell.concentration,
+            spell.duration_rounds,
+            spell.effect,
+        ) == values, spell_id
+        assert spell.scaling == "none", spell_id
+        assert set(spell.classes) == {"wizard"}, spell_id
+        assert spell.condition == "", spell_id
+        assert (spell.damage_die_count, spell.damage_die_size) == (0, 0)
+        assert spell.damage_type == "" and spell.damage_bonus == 0
+
+    fly = ruleset.spell("fly")
+    assert (fly.buff_kind, fly.buff_value, fly.buff_value_per_slot) == (
+        "fly", 60, 20,
+    )
+    assert fly.save_ability == "" and fly.save_success == ""
+    levitate = ruleset.spell("levitate")
+    assert (
+        levitate.save_ability,
+        levitate.save_success,
+        levitate.buff_kind,
+        levitate.targets_count,
+    ) == ("con", "none", "levitate", 1)
+    spider_climb = ruleset.spell("spider_climb")
+    assert (spider_climb.buff_kind, spider_climb.buff_value) == (
+        "spider_climb", 0,
+    )
+    assert spider_climb.save_ability == "" and spider_climb.save_success == ""
+    misty_step = ruleset.spell("misty_step")
+    assert (
+        misty_step.teleport_range_ft,
+        misty_step.teleport_requires_sight,
+        misty_step.teleport_carries_ally,
+    ) == (30, True, False)
+    dimension_door = ruleset.spell("dimension_door")
+    assert (
+        dimension_door.teleport_range_ft,
+        dimension_door.teleport_requires_sight,
+        dimension_door.teleport_carries_ally,
+    ) == (500, False, True)
+    blink = ruleset.spell("blink")
+    assert (blink.buff_kind, blink.buff_value) == ("blink", 0)
+    assert blink.save_ability == "" and blink.save_success == ""
+    reverse_gravity = ruleset.spell("reverse_gravity")
+    assert (
+        reverse_gravity.save_ability,
+        reverse_gravity.save_success,
+        reverse_gravity.buff_kind,
+    ) == ("dex", "none", "reverse_gravity")
+    telekinesis = ruleset.spell("telekinesis")
+    assert (
+        telekinesis.save_ability,
+        telekinesis.save_success,
+        telekinesis.targets_count,
+    ) == ("str", "none", 1)
+    assert ruleset.spell("floating_disk").ritual is True
+    assert ruleset.spell("knock").ritual is False
+    assert ruleset.spell("rope_trick").ritual is False
+
+
+def test_fly_grants_a_60_foot_fly_speed() -> None:
+    """SRD 5.2 fly: a 3rd-level touch buff granting a 60-foot Fly Speed for
+    concentration (up to 10 minutes); the 2D grid models the fly speed for
+    movement and Dash (upcast +20 ft per slot above 3 is a design choice;
+    no extra target)."""
+    ruleset = load_srd_ruleset()
+    wizard = _wizard(level=7)
+    wizard.prepare_spells(["fire_bolt"], ["fly"])
+    ally = _fighter()
+    ally.name = "Ally"
+    goblin = _goblin(hp=60)
+    seed = _seed_with_rolls([15, 3, 3])
+    game, engine, combat, collector = _scene(
+        seed, wizard, ally, goblin, first=wizard, ruleset=ruleset
+    )
+    cast = SpellCastProposal(
+        actor_id=wizard.id, spell_id="fly", slot_level=3, target_id=ally.id
+    )
+    assert engine.resolve(game, combat, cast, collector).valid
+    effect = active_effects(combat, ally.id)[0]
+    assert (effect.kind, effect.value) == ("fly", 60)
+    assert effect.concentration is True and effect.rounds_remaining is None
+    assert wizard.concentrating_on == "fly"
+    assert movement_modes(combat, ally.id) == frozenset({"walk", "fly"})
+    assert effective_speed_ft(combat, ally) == 60
+
+    while combat.active_actor() != ally.id:
+        engine.advance_turn(game, combat, collector)
+    assert combat.economy.movement_budget_ft == 60
+
+    while combat.active_actor() != wizard.id:
+        engine.advance_turn(game, combat, collector)
+    upcast = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="fly",
+        slot_level=4,
+        target_id=ally.id,
+    )
+    assert engine.resolve(game, combat, upcast, collector).valid
+    assert active_effects(combat, ally.id)[0].value == 80
+    assert effective_speed_ft(combat, ally) == 80
+    while combat.active_actor() != ally.id:
+        engine.advance_turn(game, combat, collector)
+    assert combat.economy.movement_budget_ft == 80
+
+
+def test_misty_step_teleports_without_opportunity_attack() -> None:
+    """SRD 5.2 misty step: a bonus-action teleport up to 30 feet to an
+    unoccupied space you can see — it spends no movement and never provokes
+    an opportunity attack, even when leaving an enemy's reach."""
+    ruleset = load_srd_ruleset()
+    wizard = _wizard(level=3)
+    wizard.prepare_spells(["fire_bolt"], ["misty_step"])
+    goblin = _goblin(hp=60)
+    seed = _seed_with_rolls([15, 3])
+    game, engine, combat, collector = _scene(
+        seed, wizard, goblin, first=wizard, ruleset=ruleset
+    )
+    assert combat.positions[wizard.id] == Square(0, 0)
+    assert combat.positions[goblin.id] == Square(1, 0)
+    proposal = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="misty_step",
+        slot_level=2,
+        destination=Square(6, 0),
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid, result.reason
+    assert combat.positions[wizard.id] == Square(6, 0)
+    assert combat.positions[goblin.id] == Square(1, 0)
+    assert combat.economy.bonus_action_taken is True
+    assert combat.economy.action_taken is False
+    assert combat.economy.movement_used_ft == 0
+    assert combat.economy.movement_budget_ft == 30
+    assert wizard.spell_slots_used[1] == 1
+    assert "opportunity_attack_triggered" not in _types(collector)
+    assert combat.pending_reactions == []
+    assert _last(collector, "teleported").payload == {
+        "character_id": str(wizard.id),
+        "spell_id": "misty_step",
+        "from_square": {"x": 0, "y": 0},
+        "to_square": {"x": 6, "y": 0},
+    }
+
+
+def test_blink_vanishes_and_returns() -> None:
+    """SRD 5.2 blink: at the end of each of your turns while the spell
+    lasts, roll 1d6; on a 4-6 you vanish to the Ethereal Plane (untargetable
+    and unable to target, no opportunity attacks) and return at the start of
+    your next turn to the origin square or the nearest open one."""
+    ruleset = load_srd_ruleset()
+    seed = None
+    for candidate in range(200_000):
+        roller = DiceRoller(seed=candidate)
+        roller.roll_d20()
+        roller.roll_d20()  # initiative
+        if roller.roll(1, 6).total >= 4:
+            seed = candidate
+            break
+    assert seed is not None, "no seed produced a vanish blink roll"
+
+    wizard = _wizard(level=5)
+    wizard.prepare_spells(["fire_bolt"], ["blink"])
+    goblin = _goblin(hp=60)
+    game, engine, combat, collector = _scene(
+        seed, wizard, goblin, first=wizard, ruleset=ruleset
+    )
+    cast = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="blink",
+        slot_level=3,
+        target_id=wizard.id,
+    )
+    assert engine.resolve(game, combat, cast, collector).valid
+    effect = active_effects(combat, wizard.id)[0]
+    assert (effect.kind, effect.rounds_remaining) == ("blink", 10)
+    assert wizard.concentrating_on is None
+    collector.drain()
+
+    engine.advance_turn(game, combat, collector)  # wizard's turn ends
+    rolled = _last(collector, "blink_rolled").payload
+    assert rolled["character_id"] == str(wizard.id)
+    assert 4 <= rolled["roll"] <= 6 and rolled["vanished"] is True
+    assert combat.vanished[wizard.id] == Square(0, 0)
+    assert combat.active_actor() == goblin.id
+    rejected = engine.resolve(
+        game,
+        combat,
+        AttackProposal(actor_id=goblin.id, target_id=wizard.id),
+        collector,
+    )
+    assert (rejected.valid, rejected.error_code) == (False, "invalid_target")
+
+    engine.advance_turn(game, combat, collector)  # goblin ends: wizard returns
+    assert combat.active_actor() == wizard.id
+    assert wizard.id not in combat.vanished
+    assert combat.positions[wizard.id] == Square(0, 0)
+    assert _last(collector, "blink_returned").payload == {
+        "character_id": str(wizard.id),
+        "to_square": {"x": 0, "y": 0},
+    }
+
+
+def test_reverse_gravity_grounds_failed_savers() -> None:
+    """SRD 5.2 reverse gravity: a 50-foot-radius, 100-foot-range cylinder
+    where creatures make a Dexterity save or fall upward (modeled as speed 0
+    for the concentration duration) — a successful saver is unaffected."""
+    ruleset = load_srd_ruleset()
+    wizard = _wizard(level=13)
+    wizard.prepare_spells(["fire_bolt"], ["reverse_gravity"])
+    goblin = _goblin(hp=60)
+    # Two initiative d20s, then a natural 1 DEX save (1 + 2 < DC 16).
+    seed = _seed_after(2, [1])
+    game, engine, combat, collector = _scene(
+        seed, wizard, goblin, first=wizard, ruleset=ruleset
+    )
+    proposal = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="reverse_gravity",
+        slot_level=7,
+        origin=Square(1, 0),
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid, result.reason
+    assert wizard.spell_slots_used[6] == 1
+    assert wizard.concentrating_on == "reverse_gravity"
+    save = _last(collector, "spell_save_resolved").payload
+    assert (
+        save["character_id"], save["spell_id"], save["ability"],
+    ) == (str(goblin.id), "reverse_gravity", "dex")
+    assert save["success"] is False
+    effect = active_effects(combat, goblin.id)[0]
+    assert effect.kind == "reverse_gravity"
+    assert effect.modifiers.speed_zero is True
+    assert effect.concentration is True and effect.rounds_remaining is None
+    assert active_effects(combat, wizard.id) == []  # the caster is excluded
+    assert effective_speed_ft(combat, goblin) == 0
+    assert movement_modes(combat, goblin.id) == frozenset()
+
+    while combat.active_actor() != goblin.id:
+        engine.advance_turn(game, combat, collector)
+    assert combat.economy.movement_budget_ft == 0
+    blocked = engine.resolve(
+        game,
+        combat,
+        MoveProposal(actor_id=goblin.id, square=Square(2, 0)),
+        collector,
+    )
+    assert (blocked.valid, blocked.error_code) == (False, "action_unavailable")
+    assert combat.positions[goblin.id] == Square(1, 0)
+
+
+def test_telekinesis_push_and_restrain() -> None:
+    """SRD 5.2 telekinesis: the target makes a Strength saving throw; on a
+    failure the caster moves it up to 30 feet in a direction of choice
+    (modeled as a deterministic push directly away) and it is Restrained
+    while concentration holds."""
+    ruleset = load_srd_ruleset()
+    wizard = _wizard(level=9)
+    wizard.prepare_spells(["fire_bolt"], ["telekinesis"])
+    goblin = _goblin(hp=60)
+    # Two initiative d20s (wizard, goblin), then a natural 1 STR save.
+    seed = _seed_after(2, [1])
+    game, engine, combat, collector = _scene(
+        seed, wizard, goblin, first=wizard, ruleset=ruleset
+    )
+    proposal = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="telekinesis",
+        slot_level=5,
+        target_id=goblin.id,
+    )
+    result = engine.resolve(game, combat, proposal, collector)
+    assert result.valid, result.reason
+    assert wizard.spell_slots_used[4] == 1
+    assert wizard.concentrating_on == "telekinesis"
+    save = _last(collector, "spell_save_resolved").payload
+    assert (save["spell_id"], save["ability"], save["success"]) == (
+        "telekinesis", "str", False,
+    )
+    # Pushed 30 ft directly away from the caster along the east ray.
+    assert combat.positions[goblin.id] == Square(7, 0)
+    assert _last(collector, "moved").payload == {
+        "character_id": str(goblin.id),
+        "to_square": {"x": 7, "y": 0},
+        "feet": 30,
+    }
+    applied = _last(collector, "condition_applied").payload
+    assert (applied["condition_type"], applied["source_id"]) == (
+        "restrained", str(wizard.id),
+    )
+    assert goblin.has_condition(ConditionType.RESTRAINED)
+    assert _last(collector, "spell_effect_applied").payload == {
+        "character_id": str(goblin.id),
+        "spell_id": "telekinesis",
+        "kind": "telekinesis",
+    }
+    effect = active_effects(combat, goblin.id)[0]
+    assert (effect.kind, effect.concentration) == ("telekinesis", True)
+
+
+def test_utility_mobility_rows_record_utility() -> None:
+    """SRD 5.2 floating disc, knock and rope trick are modeled as
+    deterministic recorded utility outcomes (kind="utility") with no object,
+    lock, door, extradimensional space or sound entity."""
+    ruleset = load_srd_ruleset()
+    cases = (
+        ("floating_disk", 1, True),
+        ("knock", 2, False),
+        ("rope_trick", 2, False),
+    )
+    for spell_id, slot_level, ritual in cases:
+        wizard = _wizard(level=3)
+        wizard.prepare_spells(["fire_bolt"], [spell_id])
+        goblin = _goblin(hp=60)
+        game, engine, combat, collector = _scene(
+            _seed_with_rolls([15, 3]),
+            wizard,
+            goblin,
+            first=wizard,
+            ruleset=ruleset,
+        )
+        proposal = SpellCastProposal(
+            actor_id=wizard.id, spell_id=spell_id, slot_level=slot_level
+        )
+        result = engine.resolve(game, combat, proposal, collector)
+        assert result.valid, (spell_id, result.reason)
+        assert combat.economy.action_taken is True
+        assert wizard.spell_slots_used[slot_level - 1] == 1
+        assert wizard.concentrating_on is None
+        assert active_effects(combat, wizard.id) == []
+        assert ruleset.spell(spell_id).ritual is ritual, spell_id
+        assert _last(collector, "spell_cast").payload["target_ids"] == []
+        assert _last(collector, "spell_effect_applied").payload == {
+            "character_id": str(wizard.id),
+            "spell_id": spell_id,
+            "kind": "utility",
+        }

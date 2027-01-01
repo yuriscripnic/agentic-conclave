@@ -579,6 +579,54 @@ _DEVIATIONS: tuple[str, ...] = (
     " declined, and out-of-combat reaction casting, material components,"
     " class-list completion (row 48), and fall/vertical physics are out of"
     " scope (reaction-economy completion);",
+    "- mobility spells use the 2D grid with no vertical axis: `fly`,"
+    " `levitate`, `spider_climb` and `reverse_gravity` record movement modes"
+    " and `speed_zero` only; altitude, ceiling collision, falling/fall"
+    " damage, prone landing, wall/ceiling traversal and difficult terrain are"
+    " not modeled (row 36);",
+    "- `fly`'s concentration end does not drop a flying target (no altitude to"
+    " fall from); its upcast speed scaling and the fly speed's use for"
+    " movement and Dash are modeled, but flight never bypasses walls or"
+    " occupied squares (row 36);",
+    "- `levitate` targets one creature with a CON save through `save_buff`:"
+    " willing-target waivers/self-levitation, the 500-lb limit, the 20-ft"
+    " altitude change and the push/pull-along-a-surface clause are not"
+    " modeled; a suspended creature simply has speed 0 while concentration"
+    " holds (row 36);",
+    "- `spider_climb`'s extra target per slot above 2 is not modeled (the row"
+    " upcasts nothing); climb speed equals walking speed on the 2D grid"
+    " (row 36);",
+    "- `misty_step` and `dimension_door` teleport only to in-bounds,"
+    " unoccupied, non-wall board squares; `dimension_door`'s"
+    " describe/visualise (no-sight) destinations are restricted to board"
+    " squares, a carried creature lands on the first unoccupied square within"
+    " 5 ft of the destination in Square sort order instead of sharing the"
+    " square, and objects/weight limits are not modeled (row 36);",
+    "- `blink`'s Ethereal Plane is a `Combat.vanished` flag: the vanished"
+    " creature cannot target or be targeted by attacks/spells and provokes no"
+    " opportunity attacks; its 60-ft grey-shaded vision and plane-perception"
+    " clauses are not modeled; tie-breaks for the return square use distance"
+    " then Square sort order (not a random choice), and if no unoccupied"
+    " square exists the return is deferred (row 36);",
+    "- `reverse_gravity` affects everyone in the `cylinder(50)` except the"
+    " caster (existing AoE convention), models \"falls upward\" as speed 0 for"
+    " failed DEX saves, and does not model upward movement, ceiling"
+    " collisions or falling damage when the spell ends (row 36);",
+    "- `telekinesis` resolves once at cast as a Strength saving throw and"
+    " holds the target Restrained while concentration lasts (not \"until the"
+    " end of your next turn\"); the 30-ft move is a deterministic push"
+    " directly away from the caster (collision-clipped), the per-turn repeat"
+    " Magic action and target-switching are not modeled, and the"
+    " object/worn-object clause (spellcasting-ability contest with a bearer's"
+    " Strength check) has no object entities and is unreachable (row 36);",
+    "- `floating_disk`, `rope_trick` and `knock` are deterministic recorded"
+    " utility outcomes (`SpellEffectApplied(kind=\"utility\")`): no disk,"
+    " rope, extradimensional space, lock/door object or sound is created;"
+    " `knock`'s nonmagical/Arcane Lock unlock clauses and 300-ft sound are"
+    " not modeled (row 36);",
+    "- the rows list only the shipped wizard class until the class framework"
+    " (row 48) completes the SRD class lists; material components are"
+    " programme-wide out of scope (row 36);",
 )
 
 
@@ -587,8 +635,9 @@ def _deviations_section() -> list[str]:
         "## Documented deviations",
         "",
         "SRD 5.2 deviations the R1-R9 programmes, the Part IV closure plans,"
-        " the effect-modifier layer, and the reaction-economy completion"
-        " deliberately shipped, pinned by the conformance suite (R10 spec §3)."
+        " the effect-modifier layer, the reaction-economy completion, and the"
+        " mobility-and-teleport row 36 deliberately shipped, pinned by the"
+        " conformance suite (R10 spec §3)."
         " The report documents them rather than hides them:",
         "",
         *_DEVIATIONS,

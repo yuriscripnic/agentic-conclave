@@ -95,6 +95,16 @@ DEVIATIONS = (
     "nested reaction windows are suppressed while a suspension is active",
     "no new AI capability beyond reaction decisions",
     "a human reaction has no timeout",
+    "mobility spells use the 2D grid with no vertical axis",
+    "`fly`'s concentration end does not drop a flying target",
+    "`levitate` targets one creature with a CON save through `save_buff`",
+    "`spider_climb`'s extra target per slot above 2 is not modeled",
+    "describe/visualise (no-sight) destinations are restricted to board squares",
+    "`blink`'s Ethereal Plane is a `Combat.vanished` flag",
+    "`reverse_gravity` affects everyone in the `cylinder(50)` except the caster",
+    "`telekinesis` resolves once at cast as a Strength saving throw",
+    "`floating_disk`, `rope_trick` and `knock` are deterministic recorded utility outcomes",
+    "the rows list only the shipped wizard class until the class framework",
 )
 
 # Deferred-reason buckets after the spell-vocabulary-growth activations,
