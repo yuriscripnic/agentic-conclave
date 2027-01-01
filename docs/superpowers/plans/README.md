@@ -170,20 +170,20 @@ levels 1-20, and the reaction economy finished. Programme design:
 |---|-----------|--------|--------|
 | 32 | `2026-12-31-petrified-condition.md` | Petrified condition, damage resistance/immunity layer, condition immunity, staged-save tracker, `flesh_to_stone` | Complete |
 | 33 | `2026-12-31-effect-modifier-layer.md` | Generalised active-effect modifier layer + defensive/offensive buffs and debuffs: 27 spells | Complete |
-| 34 | `2026-12-31-restoration-life-effects.md` | Heal/revive/remove-condition/temp-HP/max-HP vocabulary: 13 spells | Planned |
+| 34 | `2026-12-31-restoration-life-effects.md` | Heal/revive/remove-condition/temp-HP/max-HP vocabulary: 14 spells | Planned |
 | 35 | `2026-12-31-reaction-economy-completion.md` | Readied-action triggers, reaction-cast spells (`feather_fall`, `shield`, `counterspell`), weapon reach, factory/UI wiring | Planned |
 | 36 | `2026-12-31-mobility-and-teleport.md` | Movement modes and teleport primitives: 11 spells | Planned |
 | 37 | `2026-12-31-vision-light-detection.md` | Vision/sense effects and light/obscurity: 17 spells | Planned |
 | 38 | `2026-12-31-mental-control.md` | Charm, domination, command and forced behavior: 12 spells | Planned |
 | 39 | `2026-12-31-conditions-power-words.md` | New debuff conditions and power words: 15 spells | Planned |
-| 40 | `2026-12-31-illusions.md` | Illusion subsystem: 9 spells | Planned |
-| 41 | `2026-12-31-transformation-terrain.md` | Transformation and terrain change: 10 spells | Planned |
-| 42 | `2026-12-31-summoning-created-entities.md` | Summoned creatures, created objects and undead: 21 spells | Planned |
-| 43 | `2026-12-31-sustained-zones.md` | Sustained round-over-round zones and multi-area templates: 12 spells | Planned |
-| 44 | `2026-12-31-walls-and-barriers.md` | Wall/barrier/antimagic templates: 13 spells | Planned |
+| 40 | `2026-12-31-illusions.md` | Illusion subsystem: 8 spells | Planned |
+| 41 | `2026-12-31-transformation-terrain.md` | Transformation and terrain change: 12 spells | Planned |
+| 42 | `2026-12-31-summoning-created-entities.md` | Summoned creatures, created objects and undead: 22 spells | Planned |
+| 43 | `2026-12-31-sustained-zones.md` | Sustained round-over-round zones and multi-area templates: 17 spells | Planned |
+| 44 | `2026-12-31-walls-and-barriers.md` | Wall/barrier/antimagic templates: 15 spells | Planned |
 | 45 | `2026-12-31-travel-and-planar.md` | Travel, planar and imprisonment effects: 13 spells | Planned |
-| 46 | `2026-12-31-utility-and-communication.md` | Out-of-combat/ritual utility, communication and information: 24 spells | Planned |
-| 47 | `2026-12-31-high-magic-and-damage.md` | Remaining damage spells and high-level arcane effects: 14 spells | Planned |
+| 46 | `2026-12-31-utility-and-communication.md` | Out-of-combat/ritual utility, communication and information: 26 spells | Planned |
+| 47 | `2026-12-31-high-magic-and-damage.md` | Remaining damage spells and high-level arcane effects: 16 spells | Planned |
 | 48 | `2026-12-31-class-framework.md` | `CharacterClass` x12, class resources, feature registry, half/pact casters, class spell lists | Planned |
 | 49 | `2026-12-31-class-barbarian.md` | Barbarian levels 1-20 | Planned |
 | 50 | `2026-12-31-class-bard.md` | Bard levels 1-20 | Planned |

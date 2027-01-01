@@ -9,14 +9,14 @@ design (`2026-12-31-effect-modifier-layer-design.md`, optional synergy only).
 
 ## 1. Scope
 
-Activate the 13 deferred healing / restoration / revival spells:
+Activate the 14 deferred healing / restoration / revival spells:
 
 | Spell | Level | Verb introduced |
 |---|---|---|
 | `heal`, `mass_heal`, `power_word_heal`, `regenerate` | 6 / 9 / 9 / 7 | extended `heal` (flat, pool, to-max, dice+flat, ends conditions) |
 | `lesser_restoration`, `greater_restoration`, `remove_curse` | 2 / 5 / 3 | `restore_condition`, `remove_curse` + `condition_choice` |
 | `spare_the_dying` | 0 | `stabilize` |
-| `revivify`, `resurrection`, `true_resurrection` | 3 / 7 / 9 | `revive` |
+| `revivify`, `resurrection`, `true_resurrection`, `raise_dead` | 3 / 7 / 9 / 5 | `revive` |
 | `false_life`, `aid` | 1 / 2 | `temp_hp`, `hp_bonus` + vitality overlays |
 
 New domain state: temporary HP on the `HitPoints` value object, maximum-HP
@@ -288,7 +288,7 @@ remaining bonus before recording `CombatEnded`. `GameService.long_rest` calls
 `character.clear_temporary_hp()` for each living party member (temp HP end on
 a long rest).
 
-## 5. The 13 spell rows (SRD 5.2, CC-BY-4.0)
+## 5. The 14 spell rows (SRD 5.2, CC-BY-4.0)
 
 All rows: `status = "active"`, `concentration = false`, `ritual = false`,
 `aoe = ""`, `save_ability = ""`, `save_success = ""`, `condition = ""`
@@ -305,6 +305,7 @@ All rows: `status = "active"`, `concentration = false`, `ritual = false`,
 | `revivify` | 3 | action | 5 | `revive`; `revive_hp=1`, `classes=["cleric"]` | touch a creature dead within the last minute; revives with 1 HP |
 | `resurrection` | 7 | action | 5 | `revive`; `revive_hp=0`, `ends_conditions=[poisoned]`, `classes=["cleric"]` | touch dead creature; returns with all HP; neutralizes poison (1-hour cast modeled as action, §6) |
 | `true_resurrection` | 9 | action | 5 | `revive`; `revive_hp=0`, `ends_conditions=[poisoned]`, `classes=["cleric"]` | touch dead creature; revived with all HP; poisons neutralized (1-hour cast modeled as action, §6) |
+| `raise_dead` | 5 | action | 5 | `revive`; `revive_hp=1`, `ends_conditions=[poisoned]`, `classes=["cleric"]` | touch dead creature; returns with 1 HP; poisons neutralized (1-hour cast modeled as action; 10-day clause unmodeled, §6) |
 | `lesser_restoration` | 2 | bonus_action | 5 | `restore_condition`; `ends_conditions=[blinded, deafened, paralyzed, poisoned]`, `classes=["cleric"]` | touch; end one listed condition |
 | `greater_restoration` | 5 | action | 5 | `restore_condition`; `ends_conditions=[exhausted, charmed, petrified]`, `classes=["cleric"]` | touch; remove one exhaustion level, charm, or petrification |
 | `remove_curse` | 3 | action | 5 | `remove_curse`; `classes=["cleric", "wizard"]` | touch; all curses end (no curse state: recorded no-op, §6) |
@@ -337,6 +338,9 @@ Each line is added to the coverage report's `_DEVIATIONS` tuple and the
   target on the board is revivable regardless of elapsed rounds.
 - `resurrection`'s -4 penalty to D20 Tests and its long-rest decay are not
   modeled; `true_resurrection` has no replacement-body clause.
+- `raise_dead`'s one-hour casting time is modeled as an action and its
+  ten-day limit and willingness clause are not modeled; its poison
+  neutralization is the `poisoned` end only.
 - `resurrection`'s and `true_resurrection`'s one-hour casting times are
   modeled as actions (like `prayer_of_healing`'s 10-minute cast).
 - `resurrection` and `true_resurrection` have no disease, magical-contagion
@@ -380,11 +384,12 @@ loader tests (`test_ruleset_loader.py`), service tests
 and conformance cases (`tests/conformance/test_spell_conformance.py`). Seeds
 pin every dice stream (`regenerate` 4d8, `false_life` 2d4). No LLM involved.
 
-**Coverage counts (Task 6; adjust to the regenerated report).** 13 rows move
-deferred → active: **70 active / 215 deferred** of 285. Buckets:
-`"effect is not in implemented vocabulary"` 83 → 73;
-`"flat no-dice healing is not in implemented vocabulary"` 1 → 0 (bucket
-disappears); `"max-HP or temporary-HP change is not in implemented
-vocabulary"` 2 → 0 (bucket disappears). The conformance split assertion and
+**Coverage counts (Task 6; adjust to the regenerated report).** 14 rows move
+deferred → active from the 84 active / 201 deferred base after row 33
+(**expected ~98 active / 187 deferred** of 285; verify against the regenerated
+report). Buckets: `"effect is not in implemented vocabulary"` shrinks by the
+non-bucket activations; `"flat no-dice healing is not in implemented
+vocabulary"` and `"max-HP or temporary-HP change is not in implemented
+vocabulary"` disappear. The conformance split assertion and
 the `DEFERRED_BUCKETS` map change in lockstep, and `docs/rules-coverage.md`
 regenerates byte-for-byte with the new deviation lines.
