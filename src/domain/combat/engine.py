@@ -337,10 +337,10 @@ class CombatEngine:
         # R5: a dropped (0 hp, dying) combatant keeps their side in the fight;
         # only confirmed deaths count toward a wipe.
         if self._side_wiped(game, combat, game.enemy_ids):
-            self._end(combat, collector, winner_side="party")
+            self._end(game, combat, collector, winner_side="party")
             return
         if self._side_wiped(game, combat, game.party_ids):
-            self._end(combat, collector, winner_side="enemies")
+            self._end(game, combat, collector, winner_side="enemies")
             return
 
         dead = self._dead_ids(game, combat)
@@ -548,6 +548,14 @@ class CombatEngine:
                     )
         expired = tick_duration_effects(combat, actor_id)
         remove_effect_conditions(game, collector, expired)
+        # Maximum-HP bonus (restoration-life-effects §4): ticks at the
+        # beneficiary's turn end; at zero the bonus reverts in place.
+        bonus = combat.hp_bonuses.get(actor_id)
+        if bonus is not None and bonus.rounds_remaining is not None:
+            bonus.rounds_remaining -= 1
+            if bonus.rounds_remaining <= 0:
+                del combat.hp_bonuses[actor_id]
+                actor.decrease_hit_point_maximum(bonus.bonus)
 
     def _roll_effect_saves(
         self,
@@ -765,7 +773,21 @@ class CombatEngine:
         heal_and_wake(target, combat, collector, amount)
         return ValidationResult.ok()
 
-    def _end(self, combat: Combat, collector: EventCollector, winner_side: str) -> None:
+    def _end(
+        self,
+        game: Game,
+        combat: Combat,
+        collector: EventCollector,
+        winner_side: str,
+    ) -> None:
+        # Combat-scoped maximum-HP bonuses end with the combat
+        # (restoration-life-effects §4): revert every remaining entry before
+        # recording CombatEnded.
+        for character_id, bonus in list(combat.hp_bonuses.items()):
+            character = game.characters.get(character_id)
+            if character is not None:
+                character.decrease_hit_point_maximum(bonus.bonus)
+        combat.hp_bonuses.clear()
         combat.status = CombatStatus.ENDED
         collector.record(
             CombatEnded(winner_side=winner_side, round_number=combat.round_number)

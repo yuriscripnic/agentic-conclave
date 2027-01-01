@@ -14,7 +14,7 @@ from domain.combat.conditions import apply_condition
 from domain.combat.damage import apply_damage_and_drop
 from domain.combat.death import confirm_death
 from domain.combat.engine import CombatEngine
-from domain.combat.state import CombatStatus, DeathSaveTracker
+from domain.combat.state import ActiveHitPointBonus, CombatStatus, DeathSaveTracker
 from domain.common.ids import CampaignId, CharacterId, GameId
 from domain.rules.effects import (
     active_effects,
@@ -6186,3 +6186,261 @@ def test_revived_character_takes_turns_again(ruleset):
     assert combat.active_actor() == ally.id
     assert combat.economy.action_taken is False
     assert not ally.is_dead()
+
+
+# -- restoration-life-effects Task 5: temporary HP and max-HP bonus ---------------
+
+
+def _seed_wizard_with_2d4(total: int) -> int:
+    """A seed seating the wizard first whose next 2d4 roll totals ``total``."""
+    for seed in range(1_000_000):
+        roller = DiceRoller(seed=seed)
+        w, g = (roller.roll_d20().natural for _ in range(2))
+        if w + 1 > g + 2 and roller.roll(2, 4).total == total:
+            return seed
+    raise AssertionError("no seed seats the wizard then rolls the 2d4")
+
+
+def _false_life_setup(ruleset, seed: int, wizard_level: int = 1):
+    wizard = _wizard()
+    wizard.level = wizard_level
+    wizard.prepare_spells(cantrips=("fire_bolt",), prepared=("false_life",))
+    goblin = _goblin()
+    game = _game(wizard, goblin)
+    dice = _SpyDice(seed=seed)
+    engine = CombatEngine(dice, ruleset=ruleset)
+    collector = EventCollector(game_id=game.game_id)
+    combat = engine.start(
+        game, (*game.party_ids, *game.enemy_ids), collector
+    )
+    assert combat.active_actor() == wizard.id
+    return engine, combat, collector, game, wizard, dice
+
+
+def test_false_life_grants_seeded_temporary_hp(ruleset):
+    seed = _seed_wizard_with_2d4(6)
+    engine, combat, collector, game, wizard, dice = _false_life_setup(
+        ruleset, seed
+    )
+    rolls_before = dice.rolls
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=wizard.id, spell_id="false_life", slot_level=1
+        ),
+        collector,
+    )
+
+    assert result.valid
+    assert wizard.hit_points.temporary == 6 + 4  # 2d4 (6) + 4
+    assert wizard.hit_points.current == 10
+    assert wizard.hit_points.maximum == 10
+    assert dice.rolls == rolls_before + 1  # one 2d4 roll
+    assert _payloads(collector, "spell_effect_applied")[-1] == {
+        "character_id": str(wizard.id),
+        "spell_id": "false_life",
+        "kind": "temp_hp",
+    }
+    assert _payloads(collector, "slot_spent")[0]["level"] == 1
+    assert wizard.spell_slots_used[0] == 1
+    assert combat.economy.action_taken is True
+
+
+def test_false_life_upcast_adds_five_per_slot(ruleset):
+    seed = _seed_wizard_with_2d4(5)
+    engine, combat, collector, game, wizard, _ = _false_life_setup(
+        ruleset, seed, wizard_level=3
+    )
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=wizard.id, spell_id="false_life", slot_level=2
+        ),
+        collector,
+    )
+
+    assert result.valid
+    assert wizard.hit_points.temporary == 5 + 4 + 5 * (2 - 1)
+    assert _payloads(collector, "slot_spent")[0]["level"] == 2
+
+
+def test_aid_increases_max_and_current_hp_for_up_to_three_allies(ruleset):
+    allies = [
+        _wounded_ally(hp_current=4, hp_max=20, name="Ally 1"),
+        _wounded_ally(hp_current=20, hp_max=20, name="Ally 2"),
+        _wounded_ally(hp_current=1, hp_max=5, name="Ally 3"),
+    ]
+    seed = _party_seed_first(4)
+    engine, combat, collector, game, cleric, dice = _restoration_setup(
+        ruleset, seed, ("aid",), 3, allies
+    )
+    order = tuple(ally.id for ally in allies)
+    rolls_before = dice.rolls
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="aid",
+            slot_level=2,
+            target_ids=order,
+        ),
+        collector,
+    )
+
+    assert result.valid
+    assert [(a.hit_points.current, a.hit_points.maximum) for a in allies] == [
+        (9, 25),
+        (25, 25),
+        (6, 10),
+    ]
+    assert dice.rolls == rolls_before
+    for ally in allies:
+        assert combat.hp_bonuses[ally.id] == ActiveHitPointBonus(
+            spell_id="aid",
+            caster_id=cleric.id,
+            bonus=5,
+            rounds_remaining=4800,
+        )
+    markers = _payloads(collector, "spell_effect_applied")
+    assert [(p["character_id"], p["kind"]) for p in markers] == [
+        (str(ally.id), "hp_bonus") for ally in allies
+    ]
+    assert _payloads(collector, "slot_spent")[0]["level"] == 2
+
+
+def test_aid_upcast_adds_five_per_slot(ruleset):
+    allies = [
+        _wounded_ally(hp_current=10, hp_max=20, name="Ally 1"),
+        _wounded_ally(hp_current=20, hp_max=20, name="Ally 2"),
+    ]
+    seed = _party_seed_first(3)
+    engine, combat, collector, game, cleric, _ = _restoration_setup(
+        ruleset, seed, ("aid",), 5, allies
+    )
+    order = tuple(ally.id for ally in allies)
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="aid",
+            slot_level=3,
+            target_ids=order,
+        ),
+        collector,
+    )
+
+    assert result.valid
+    # +5 base +5 (slot 3 - spell level 2) = +10 to max and current.
+    assert [(a.hit_points.current, a.hit_points.maximum) for a in allies] == [
+        (20, 30),
+        (30, 30),
+    ]
+    assert combat.hp_bonuses[allies[0].id].bonus == 10
+    assert combat.hp_bonuses[allies[1].id].bonus == 10
+    assert _payloads(collector, "slot_spent")[0]["level"] == 3
+
+
+def test_aid_rejects_more_than_three_targets(ruleset):
+    allies = [
+        _wounded_ally(hp_current=10, hp_max=20, name=f"Ally {index}")
+        for index in range(1, 5)
+    ]
+    seed = _party_seed_first(5)
+    engine, combat, collector, game, cleric, _ = _restoration_setup(
+        ruleset, seed, ("aid",), 3, allies
+    )
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="aid",
+            slot_level=2,
+            target_ids=tuple(ally.id for ally in allies),
+        ),
+        collector,
+    )
+
+    assert not result.valid
+    assert result.error_code == "invalid_action"
+    assert "at most 3 targets" in result.reason
+    assert cleric.spell_slots_used == (0,) * 9
+    assert combat.economy.action_taken is False
+    assert combat.hp_bonuses == {}
+    assert all(ally.hit_points.maximum == 20 for ally in allies)
+    assert _payloads(collector, "spell_cast") == []
+    assert _types(collector)[-1] == "action_rejected"
+
+
+def test_aid_recast_replaces_not_stacks(ruleset):
+    ally = _wounded_ally(hp_current=20, hp_max=20)
+    slow_enemy = Character(
+        id=CharacterId.generate(),
+        name="Slug",
+        character_type=CharacterType.MONSTER,
+        character_class=None,
+        level=1,
+        ability_scores=AbilityScores(
+            strength=8,
+            dexterity=6,
+            constitution=8,
+            intelligence=6,
+            wisdom=6,
+            charisma=6,
+        ),
+        armor_class=8,
+        speed_ft=10,
+        hit_points=HitPoints(current=5, maximum=5),
+    )
+    seed = _party_seed_first(3)
+    engine, combat, collector, game, cleric, _ = _restoration_setup(
+        ruleset, seed, ("aid",), 5, [ally], enemies=(slow_enemy,)
+    )
+
+    first = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="aid",
+            slot_level=2,
+            target_ids=(ally.id,),
+        ),
+        collector,
+    )
+    assert first.valid
+    assert (ally.hit_points.current, ally.hit_points.maximum) == (25, 25)
+
+    for _ in range(10):
+        engine.advance_turn(game, combat, collector)
+        if combat.active_actor() == cleric.id:
+            break
+    assert combat.active_actor() == cleric.id
+
+    second = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="aid",
+            slot_level=3,
+            target_ids=(ally.id,),
+        ),
+        collector,
+    )
+
+    assert second.valid
+    # Old +5 removed before the new +10: 20 + 10, not 20 + 5 + 10.
+    assert (ally.hit_points.current, ally.hit_points.maximum) == (30, 30)
+    assert len(combat.hp_bonuses) == 1
+    assert combat.hp_bonuses[ally.id].bonus == 10
+    assert combat.hp_bonuses[ally.id].rounds_remaining == 4800

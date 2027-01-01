@@ -1849,3 +1849,230 @@ def test_shipped_revival_rows_are_active() -> None:
     assert true_res.revive_hp == 0
     assert true_res.ends_conditions == ("poisoned",)
     assert true_res.classes == ("cleric",)
+
+
+# --- restoration-life-effects Task 5: temp HP and max-HP bonus ----------------
+
+
+def _temp_hp_fields(**overrides: object) -> dict[str, object]:
+    fields: dict[str, object] = {
+        "spell_id": '"test_temp"',
+        "name": '"Test Temp"',
+        "level": 1,
+        "classes": '["fighter"]',
+        "casting_time": '"action"',
+        "range_ft": 0,
+        "aoe": '""',
+        "concentration": "false",
+        "ritual": "false",
+        "effect": '"temp_hp"',
+        "damage_die_count": 0,
+        "damage_die_size": 0,
+        "damage_type": '""',
+        "scaling": '"none"',
+        "save_ability": '""',
+        "save_success": '""',
+        "condition": '""',
+        "duration_rounds": 600,
+        "temp_hp_die_count": 2,
+        "temp_hp_die_size": 4,
+        "temp_hp_bonus": 4,
+        "temp_hp_per_slot": 5,
+        "status": '"active"',
+    }
+    fields.update(overrides)
+    return fields
+
+
+def _hp_bonus_fields(**overrides: object) -> dict[str, object]:
+    fields: dict[str, object] = {
+        "spell_id": '"test_aid"',
+        "name": '"Test Aid"',
+        "level": 2,
+        "classes": '["fighter"]',
+        "casting_time": '"action"',
+        "range_ft": 30,
+        "aoe": '""',
+        "concentration": "false",
+        "ritual": "false",
+        "effect": '"hp_bonus"',
+        "damage_die_count": 0,
+        "damage_die_size": 0,
+        "damage_type": '""',
+        "scaling": '"none"',
+        "save_ability": '""',
+        "save_success": '""',
+        "condition": '""',
+        "duration_rounds": 4800,
+        "max_targets": 3,
+        "hp_bonus": 5,
+        "hp_bonus_per_slot": 5,
+        "status": '"active"',
+    }
+    fields.update(overrides)
+    return fields
+
+
+def test_temp_hp_and_hp_bonus_rows_validate(tmp_path: Path) -> None:
+    temp_dir = tmp_path / "temp-ok"
+    temp_dir.mkdir()
+    loaded = load_ruleset(
+        _minimal_ruleset(
+            temp_dir, {"spells.toml": _spell_row(_temp_hp_fields())}
+        )
+    )
+    temp = loaded.spell("test_temp")
+    assert temp.effect == "temp_hp" and temp.range_ft == 0
+    assert (temp.temp_hp_die_count, temp.temp_hp_die_size) == (2, 4)
+    assert (temp.temp_hp_bonus, temp.temp_hp_per_slot) == (4, 5)
+    assert temp.duration_rounds == 600
+
+    # Bonus-only temp_hp row (0 dice allowed) is valid too.
+    flat_dir = tmp_path / "temp-flat"
+    flat_dir.mkdir()
+    flat = load_ruleset(
+        _minimal_ruleset(
+            flat_dir,
+            {
+                "spells.toml": _spell_row(
+                    _temp_hp_fields(
+                        temp_hp_die_count=0,
+                        temp_hp_die_size=0,
+                        temp_hp_bonus=5,
+                        temp_hp_per_slot=0,
+                    )
+                )
+            },
+        )
+    )
+    assert flat.spell("test_temp").temp_hp_bonus == 5
+
+    aid_dir = tmp_path / "aid-ok"
+    aid_dir.mkdir()
+    loaded = load_ruleset(
+        _minimal_ruleset(
+            aid_dir, {"spells.toml": _spell_row(_hp_bonus_fields())}
+        )
+    )
+    aid = loaded.spell("test_aid")
+    assert aid.effect == "hp_bonus" and aid.range_ft == 30
+    assert aid.max_targets == 3 and aid.hp_bonus == 5
+    assert aid.hp_bonus_per_slot == 5 and aid.duration_rounds == 4800
+
+    invalid_temp = (
+        (
+            {
+                "temp_hp_die_count": 0,
+                "temp_hp_die_size": 0,
+                "temp_hp_bonus": 0,
+                "temp_hp_per_slot": 0,
+            },
+            "temp_hp",
+        ),
+        ({"temp_hp_die_size": 5}, "temp_hp_die_size"),
+        ({"temp_hp_die_count": 0, "temp_hp_die_size": 4}, "temp_hp_die_size"),
+        ({"range_ft": 30}, "range_ft"),
+        ({"temp_hp_bonus": -1}, "temp_hp_bonus"),
+        ({"temp_hp_per_slot": -1}, "temp_hp_per_slot"),
+        (
+            {
+                "damage_die_count": 1,
+                "damage_die_size": 4,
+                "damage_type": '"force"',
+            },
+            "damage dice",
+        ),
+        ({"ends_conditions": '["blinded"]'}, "ends_conditions"),
+    )
+    for index, (overrides, match) in enumerate(invalid_temp):
+        directory = tmp_path / f"bad-temp-{index}"
+        directory.mkdir()
+        with pytest.raises(RulesetError, match=match):
+            load_ruleset(
+                _minimal_ruleset(
+                    directory,
+                    {
+                        "spells.toml": _spell_row(
+                            _temp_hp_fields(**overrides)
+                        )
+                    },
+                )
+            )
+
+    invalid_aid = (
+        ({"hp_bonus": 0}, "hp_bonus"),
+        ({"hp_bonus_per_slot": -1}, "hp_bonus_per_slot"),
+        ({"duration_rounds": 0}, "duration_rounds"),
+        (
+            {
+                "damage_die_count": 1,
+                "damage_die_size": 6,
+                "damage_type": '"force"',
+            },
+            "damage dice",
+        ),
+        ({"save_ability": '"wis"'}, "save_ability"),
+        ({"max_targets": -2}, "max_targets"),
+    )
+    for index, (overrides, match) in enumerate(invalid_aid):
+        directory = tmp_path / f"bad-aid-{index}"
+        directory.mkdir()
+        with pytest.raises(RulesetError, match=match):
+            load_ruleset(
+                _minimal_ruleset(
+                    directory,
+                    {
+                        "spells.toml": _spell_row(
+                            _hp_bonus_fields(**overrides)
+                        )
+                    },
+                )
+            )
+
+    # Vitality fields are rejected on effects that do not own them.
+    for index, (extra, match) in enumerate(
+        (
+            ({"temp_hp_die_count": 2}, "temp_hp_die_count"),
+            ({"temp_hp_bonus": 4}, "temp_hp_bonus"),
+            ({"temp_hp_per_slot": 5}, "temp_hp_per_slot"),
+            ({"hp_bonus": 5}, "hp_bonus"),
+            ({"hp_bonus_per_slot": 5}, "hp_bonus_per_slot"),
+        )
+    ):
+        directory = tmp_path / f"vitality-on-utility-{index}"
+        directory.mkdir()
+        with pytest.raises(RulesetError, match=match):
+            load_ruleset(
+                _minimal_ruleset(
+                    directory,
+                    {
+                        "spells.toml": _spell_row(
+                            _utility_fields(**extra)
+                        )
+                    },
+                )
+            )
+
+
+def test_shipped_vitality_rows_are_active() -> None:
+    ruleset = load_ruleset(SHIPPED)
+
+    false_life = ruleset.spell("false_life")
+    assert not false_life.is_deferred
+    assert false_life.level == 1 and false_life.casting_time == "action"
+    assert false_life.range_ft == 0 and false_life.effect == "temp_hp"
+    assert false_life.temp_hp_die_count == 2
+    assert false_life.temp_hp_die_size == 4
+    assert false_life.temp_hp_bonus == 4 and false_life.temp_hp_per_slot == 5
+    assert false_life.duration_rounds == 600
+    assert false_life.classes == ("wizard",)
+    assert false_life.concentration is False
+
+    aid = ruleset.spell("aid")
+    assert not aid.is_deferred
+    assert aid.level == 2 and aid.casting_time == "action"
+    assert aid.range_ft == 30 and aid.effect == "hp_bonus"
+    assert aid.max_targets == 3 and aid.hp_bonus == 5
+    assert aid.hp_bonus_per_slot == 5 and aid.duration_rounds == 4800
+    assert aid.classes == ("cleric",)
+    assert aid.concentration is False

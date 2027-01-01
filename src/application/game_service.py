@@ -753,8 +753,9 @@ class GameService:
         ``LongRestCompleted`` lists the members who RECEIVED healing; a
         fully-healed party completes the rest with an empty id list. A member
         raised from 0 hp also loses ``unconscious`` (spec §3: any path that
-        raises hp above 0 stands them up). R8: spent hit dice are restored
-        until half the total (minimum one) is available.
+        raises hp above 0 stands them up). Temporary hp are cleared for every
+        living party member (restoration-life-effects §4). R8: spent hit dice
+        are restored until half the total (minimum one) is available.
         """
         game = self._game(game_id)
         combat = self._combats.get(game_id)
@@ -766,6 +767,9 @@ class GameService:
             character = game.characters[character_id]
             if character.is_dead():
                 continue
+            # Temporary hp end on a long rest (restoration-life-effects §4),
+            # even when the member is already at full hp.
+            character.clear_temporary_hp()
             hp_before = character.hit_points.current
             amount = character.hit_points.maximum - hp_before
             if amount <= 0:

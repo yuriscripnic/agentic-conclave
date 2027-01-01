@@ -620,6 +620,15 @@ def _spell(row: dict[str, Any], where: str, spell_id: str) -> SpellData:
     ) = _heal_fields(row, where, effect, die_count, scaling, max_targets)
     ends_conditions = _ends_conditions(row, where, effect)
     revive_hp = _revive_fields(row, where, effect)
+    range_ft = _non_negative(row, "range_ft", where, default=0)
+    (
+        temp_hp_die_count,
+        temp_hp_die_size,
+        temp_hp_bonus,
+        temp_hp_per_slot,
+        hp_bonus,
+        hp_bonus_per_slot,
+    ) = _vitality_fields(row, where, effect, range_ft, duration_rounds)
     _condition_restoration_shape(where, effect, concentration, scaling)
     _revive_shape(where, effect, concentration, scaling, duration_rounds)
     buff_kind = _buff_kind(row, where, spell_id, effect)
@@ -638,7 +647,7 @@ def _spell(row: dict[str, Any], where: str, spell_id: str) -> SpellData:
         level=level,
         classes=classes,
         casting_time=_casting_time(row, where),
-        range_ft=_non_negative(row, "range_ft", where, default=0),
+        range_ft=range_ft,
         aoe=aoe,
         concentration=concentration,
         ritual=_bool(row, "ritual", where),
@@ -663,6 +672,12 @@ def _spell(row: dict[str, Any], where: str, spell_id: str) -> SpellData:
         max_targets=max_targets,
         ends_conditions=ends_conditions,
         revive_hp=revive_hp,
+        temp_hp_die_count=temp_hp_die_count,
+        temp_hp_die_size=temp_hp_die_size,
+        temp_hp_bonus=temp_hp_bonus,
+        temp_hp_per_slot=temp_hp_per_slot,
+        hp_bonus=hp_bonus,
+        hp_bonus_per_slot=hp_bonus_per_slot,
         buff_kind=buff_kind,
         buff_value=buff_value,
         choices=choices,
@@ -1079,6 +1094,94 @@ def _revive_shape(
         raise RulesetError(
             f"{where} revive row requires scaling = 'none', got {scaling!r}"
         )
+
+
+def _vitality_fields(
+    row: dict[str, Any],
+    where: str,
+    effect: str,
+    range_ft: int,
+    duration_rounds: int,
+) -> tuple[int, int, int, int, int, int]:
+    """Temporary-HP and max-HP bonus fields (restoration-life-effects §3).
+
+    ``temp_hp`` is a self-cast range-0 row with at least one positive
+    source (dice, flat bonus or per-slot scaling); ``hp_bonus`` is a
+    targeted, duration-scoped maximum-HP bonus. Every field is rejected on
+    an effect that does not own it.
+    """
+    temp_hp_die_count = _non_negative(
+        row, "temp_hp_die_count", where, default=0
+    )
+    temp_hp_die_size = _non_negative(row, "temp_hp_die_size", where, default=0)
+    temp_hp_bonus = _non_negative(row, "temp_hp_bonus", where, default=0)
+    temp_hp_per_slot = _non_negative(row, "temp_hp_per_slot", where, default=0)
+    hp_bonus = _non_negative(row, "hp_bonus", where, default=0)
+    hp_bonus_per_slot = _non_negative(row, "hp_bonus_per_slot", where, default=0)
+    if effect != "temp_hp":
+        for key, value in (
+            ("temp_hp_die_count", temp_hp_die_count),
+            ("temp_hp_die_size", temp_hp_die_size),
+            ("temp_hp_bonus", temp_hp_bonus),
+            ("temp_hp_per_slot", temp_hp_per_slot),
+        ):
+            if value:
+                raise RulesetError(
+                    f"{where} {key} is only valid on temp_hp rows, "
+                    f"got effect {effect!r}"
+                )
+    if effect != "hp_bonus":
+        for key, value in (
+            ("hp_bonus", hp_bonus),
+            ("hp_bonus_per_slot", hp_bonus_per_slot),
+        ):
+            if value:
+                raise RulesetError(
+                    f"{where} {key} is only valid on hp_bonus rows, "
+                    f"got effect {effect!r}"
+                )
+    if effect == "temp_hp":
+        if temp_hp_die_count > 0:
+            if temp_hp_die_size not in DIE_SIZES:
+                raise RulesetError(
+                    f"{where} temp_hp_die_size must be one of {DIE_SIZES}, "
+                    f"got d{temp_hp_die_size}"
+                )
+        elif temp_hp_die_size != 0:
+            raise RulesetError(
+                f"{where} temp_hp_die_size must be 0 when temp_hp_die_count "
+                f"is 0, got {temp_hp_die_size}"
+            )
+        if not (
+            temp_hp_die_count > 0 or temp_hp_bonus > 0 or temp_hp_per_slot > 0
+        ):
+            raise RulesetError(
+                f"{where} temp_hp row needs at least one positive source "
+                f"(dice, temp_hp_bonus or temp_hp_per_slot)"
+            )
+        if range_ft != 0:
+            raise RulesetError(
+                f"{where} temp_hp row requires range_ft = 0 (self-cast), "
+                f"got {range_ft}"
+            )
+    if effect == "hp_bonus":
+        if hp_bonus < 1:
+            raise RulesetError(
+                f"{where} hp_bonus row requires hp_bonus >= 1, got {hp_bonus}"
+            )
+        if duration_rounds < 1:
+            raise RulesetError(
+                f"{where} hp_bonus row requires duration_rounds >= 1, got "
+                f"{duration_rounds}"
+            )
+    return (
+        temp_hp_die_count,
+        temp_hp_die_size,
+        temp_hp_bonus,
+        temp_hp_per_slot,
+        hp_bonus,
+        hp_bonus_per_slot,
+    )
 
 
 def _condition_restoration_shape(

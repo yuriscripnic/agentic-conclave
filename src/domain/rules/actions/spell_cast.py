@@ -46,7 +46,7 @@ from domain.combat.concentration import (
 from domain.combat.conditions import apply_condition
 from domain.combat.damage import apply_damage_and_drop
 from domain.combat.healing import heal_and_wake
-from domain.combat.state import ActiveEffect, StagedCondition
+from domain.combat.state import ActiveEffect, ActiveHitPointBonus, StagedCondition
 from domain.common.errors import ValidationError
 from domain.common.ids import CharacterId
 from domain.events.collector import EventCollector
@@ -167,6 +167,7 @@ _TARGETED_EFFECTS: frozenset[str] = frozenset(
         "remove_curse",
         "stabilize",
         "revive",
+        "hp_bonus",
     }
 )
 
@@ -484,11 +485,17 @@ class SpellCastResolver:
             # ally is validated as a same-side, living target instead of
             # the enemy-facing identity check.
             identity = self._bless_target_check(game, proposal)
-        elif spell.effect in {"heal", "restore_condition", "remove_curse"}:
+        elif spell.effect in {
+            "heal",
+            "restore_condition",
+            "remove_curse",
+            "hp_bonus",
+        }:
             # A heal names an ally too (9c): same-side, alive — a dying
             # (0 hp) ally is a valid target because healing stands them
-            # up (R5's wake rule). Condition restoration and curse removal
-            # reuse the same ally rule (restoration-life-effects design §4).
+            # up (R5's wake rule). Condition restoration, curse removal and
+            # the max-HP bonus reuse the same ally rule (restoration-life-
+            # effects design §4).
             identity = self._heal_target_check(game, proposal)
         elif spell.effect == "stabilize":
             # Spare the Dying: a non-dead creature at 0 hp that is still
@@ -814,6 +821,10 @@ class SpellCastResolver:
             self._stabilize(combat, collector, target, spell)
         elif spell.effect == "revive":
             self._revive(combat, collector, target, spell)
+        elif spell.effect == "temp_hp":
+            self._temp_hp(collector, actor, spell, proposal)
+        elif spell.effect == "hp_bonus":
+            self._hp_bonus(combat, collector, actor, target, spell, proposal)
         elif spell.effect == "utility":
             self._utility(collector, actor, spell)
         elif spell.effect == "aoe_save_damage":
@@ -1227,6 +1238,78 @@ class SpellCastResolver:
             )
         )
         self._end_conditions(collector, target, spell.ends_conditions)
+
+    def _temp_hp(
+        self,
+        collector: EventCollector,
+        actor,
+        spell: SpellData,
+        proposal: SpellCastProposal,
+    ) -> None:
+        """Grant temporary HP to the caster (restoration-life-effects §4).
+
+        Self-cast: rolls ``temp_hp_die_count`` d``temp_hp_die_size`` (0 dice
+        allowed), adds the flat bonus and per-slot scaling, and grants the
+        total through the non-stacking path (keeping the larger pool). A
+        zero total grants nothing; the ``temp_hp`` marker is recorded either
+        way.
+        """
+        rolled = 0
+        if spell.temp_hp_die_count > 0:
+            rolled = self._dice.roll(
+                spell.temp_hp_die_count, spell.temp_hp_die_size
+            ).total
+        amount = (
+            rolled
+            + spell.temp_hp_bonus
+            + spell.temp_hp_per_slot * (proposal.slot_level - spell.level)
+        )
+        if amount > 0:
+            actor.grant_temporary_hp(amount)
+        collector.record(
+            SpellEffectApplied(
+                character_id=actor.id,
+                spell_id=spell.spell_id,
+                kind="temp_hp",
+            )
+        )
+
+    def _hp_bonus(
+        self,
+        combat: Combat,
+        collector: EventCollector,
+        actor,
+        target,
+        spell: SpellData,
+        proposal: SpellCastProposal,
+    ) -> None:
+        """Raise a target's maximum and current HP for a duration (§4).
+
+        A prior bonus on the same target is reverted before the new one is
+        applied (replace, never stack); the active bonus is stored keyed by
+        target in ``combat.hp_bonuses`` for the engine's duration tick and
+        combat-end cleanup.
+        """
+        bonus = spell.hp_bonus + spell.hp_bonus_per_slot * (
+            proposal.slot_level - spell.level
+        )
+        previous = combat.hp_bonuses.pop(target.id, None)
+        if previous is not None:
+            target.decrease_hit_point_maximum(previous.bonus)
+        target.increase_hit_point_maximum(bonus)
+        combat.hp_bonuses[target.id] = ActiveHitPointBonus(
+            spell_id=spell.spell_id,
+            caster_id=actor.id,
+            bonus=bonus,
+            rounds_remaining=spell.duration_rounds or None,
+        )
+        collector.record(
+            SpellEffectApplied(
+                character_id=target.id,
+                spell_id=spell.spell_id,
+                kind="hp_bonus",
+            )
+        )
 
     def _end_conditions(
         self, collector: EventCollector, target, ends_conditions

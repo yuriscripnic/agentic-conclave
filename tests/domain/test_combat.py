@@ -12,6 +12,7 @@ from domain.combat.engine import CombatEngine
 from domain.combat.policy import SimpleMeleeEnemyPolicy
 from domain.combat.state import (
     ActiveEffect,
+    ActiveHitPointBonus,
     Combat,
     CombatStatus,
     DeathSaveTracker,
@@ -2390,3 +2391,55 @@ def test_jump_use_flag_resets_at_the_actors_next_turn() -> None:
     engine.advance_turn(game, combat, collector)  # fighter's next turn starts
     assert combat.active_actor() == fighter.id
     assert fighter.id not in combat.jump_used
+
+
+def test_aid_bonus_expires_on_turn_tick_and_combat_end() -> None:
+    # A 1-round bonus ticks down at the beneficiary's turn end and reverts.
+    fighter = _fighter()
+    goblin = _goblin()
+    game = _game(fighter, goblin)
+    seed = _seed_where(lambda rolls: rolls[0] + 1 > rolls[1] + 2, count=2)
+    engine, combat, collector = _start(DiceRoller(seed=seed), game)
+    assert combat.active_actor() == fighter.id
+    fighter.increase_hit_point_maximum(5)
+    combat.hp_bonuses[fighter.id] = ActiveHitPointBonus(
+        spell_id="aid", caster_id=fighter.id, bonus=5, rounds_remaining=1
+    )
+
+    engine.advance_turn(game, combat, collector)
+
+    assert (fighter.hit_points.current, fighter.hit_points.maximum) == (12, 12)
+    assert combat.hp_bonuses == {}
+    assert combat.status is CombatStatus.ACTIVE
+
+    # A bonus still ticking reverts when combat ends, even for a non-actor.
+    fighter_end = _fighter("Borin")
+    goblin_end = _goblin("Snag")
+    game_end = _game(fighter_end, goblin_end)
+    seed_end = _seed_where(lambda rolls: rolls[0] + 1 > rolls[1] + 2, count=2)
+    engine_end, combat_end, collector_end = _start(
+        DiceRoller(seed=seed_end), game_end
+    )
+    assert combat_end.active_actor() == fighter_end.id
+    fighter_end.increase_hit_point_maximum(5)
+    combat_end.hp_bonuses[fighter_end.id] = ActiveHitPointBonus(
+        spell_id="aid",
+        caster_id=fighter_end.id,
+        bonus=5,
+        rounds_remaining=4800,
+    )
+    goblin_end.apply_damage(goblin_end.hit_points.current)
+    confirm_death(game_end, combat_end, collector_end, goblin_end.id)
+
+    engine_end.advance_turn(game_end, combat_end, collector_end)
+
+    assert combat_end.status is CombatStatus.ENDED
+    assert (
+        fighter_end.hit_points.current,
+        fighter_end.hit_points.maximum,
+    ) == (12, 12)
+    assert combat_end.hp_bonuses == {}
+    assert any(
+        event.event_type == "combat_ended" for event in collector_end.events
+    )
+

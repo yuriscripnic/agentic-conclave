@@ -104,6 +104,21 @@ class StagedCondition:
 
 
 @dataclass
+class ActiveHitPointBonus:
+    """One combat-scoped maximum-HP bonus (restoration-life-effects §4).
+
+    Stored keyed by beneficiary id in ``Combat.hp_bonuses``; the engine ticks
+    ``rounds_remaining`` at the beneficiary's turn end and reverts the bonus
+    (``Character.decrease_hit_point_maximum``) at zero or when combat ends.
+    """
+
+    spell_id: str
+    caster_id: CharacterId
+    bonus: int
+    rounds_remaining: int | None
+
+
+@dataclass
 class ActiveEffect:
     """One active spell effect on a combatant (effect-modifier design §2).
 
@@ -165,6 +180,11 @@ class Combat:
     # Staged-save conditions (petrified-condition spec §5): one tracker per
     # affected character, keyed by target id.
     staged_conditions: dict[CharacterId, StagedCondition] = field(
+        default_factory=dict
+    )
+    # Combat-scoped maximum-HP bonuses (restoration-life-effects §4): at most
+    # one per beneficiary (same-spell replace), keyed by beneficiary id.
+    hp_bonuses: dict[CharacterId, ActiveHitPointBonus] = field(
         default_factory=dict
     )
 

@@ -2195,3 +2195,24 @@ def test_command_threads_condition_choice() -> None:
         )
     )
     assert default.condition_choice == ""
+
+
+def test_long_rest_clears_temporary_hp() -> None:
+    service = _service()
+    game_id = service.create_game(CreateGameCommand(seed=1, campaign_name="Ruins"))
+    arin_id = service.add_character(game_id, _fighter_command())
+    borin_id = service.add_character(game_id, _fighter_command(name="Borin"))
+    game = service._game(game_id)
+    arin = game.characters[arin_id]
+    borin = game.characters[borin_id]
+    arin.apply_damage(7)
+    arin.grant_temporary_hp(9)
+    borin.grant_temporary_hp(4)  # already at full hp: temp still clears
+
+    report = service.long_rest(game_id)
+
+    assert report.accepted is True
+    assert arin.hit_points.current == 12
+    assert arin.hit_points.temporary == 0
+    assert borin.hit_points.current == 12
+    assert borin.hit_points.temporary == 0

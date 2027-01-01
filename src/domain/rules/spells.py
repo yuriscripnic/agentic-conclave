@@ -44,6 +44,8 @@ SPELL_EFFECTS: frozenset[str] = frozenset(
         "remove_curse",
         "stabilize",
         "revive",
+        "temp_hp",
+        "hp_bonus",
     }
 )
 
@@ -138,6 +140,14 @@ class SpellData:
     # Revival verb (restoration-life-effects design §3): 1 for revivify;
     # 0 restores the target to its hit point maximum.
     revive_hp: int = 0
+    # Temporary HP verb (false_life): dice plus flat bonus, scaled per slot.
+    temp_hp_die_count: int = 0
+    temp_hp_die_size: int = 0
+    temp_hp_bonus: int = 0
+    temp_hp_per_slot: int = 0
+    # Maximum-HP bonus verb (aid): flat bonus plus per-slot scaling.
+    hp_bonus: int = 0
+    hp_bonus_per_slot: int = 0
 
     @property
     def is_deferred(self) -> bool:
@@ -203,6 +213,12 @@ class SpellData:
             "heal_dice_bonus",
             "heal_pool",
             "revive_hp",
+            "temp_hp_die_count",
+            "temp_hp_die_size",
+            "temp_hp_bonus",
+            "temp_hp_per_slot",
+            "hp_bonus",
+            "hp_bonus_per_slot",
         ):
             value = getattr(self, field_name)
             if value < 0:
