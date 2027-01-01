@@ -7612,3 +7612,173 @@ def test_telekinesis_push_stops_at_walls_and_occupants(ruleset):
             "feet": 5,
         }
     ]
+
+
+# --- mobility and teleport Task 6: utility outcomes -----------------------------
+
+
+def _utility_wizard(
+    level: int = 3,
+    *,
+    prepared: tuple[str, ...] = ("floating_disk", "knock", "rope_trick"),
+    cantrips: tuple[str, ...] = ("fire_bolt",),
+) -> Character:
+    """A wizard prepared with the shipped utility mobility rows."""
+    wizard = Character(
+        id=CharacterId.generate(),
+        name="Wex",
+        character_type=CharacterType.PLAYER_CHARACTER,
+        character_class=CharacterClass.WIZARD,
+        level=level,
+        ability_scores=AbilityScores(
+            strength=8,
+            dexterity=13,
+            constitution=12,
+            intelligence=16,
+            wisdom=10,
+            charisma=10,
+        ),
+        armor_class=12,
+        speed_ft=30,
+        hit_points=HitPoints(current=10 * level, maximum=10 * level),
+    )
+    wizard.prepare_spells(cantrips=cantrips, prepared=prepared)
+    return wizard
+
+
+def test_utility_mobility_spells_record_utility_without_targets(ruleset):
+    cases = (
+        ("floating_disk", 1),
+        ("knock", 2),
+        ("rope_trick", 2),
+    )
+    board = Board(width=8, height=8)
+    spawns = Spawns(party=(Square(0, 0),), enemies=(Square(6, 6),))
+    for spell_id, slot_level in cases:
+        wizard = _utility_wizard(level=3)
+        engine, combat, collector, game, _goblin = _mobility_scene(
+            ruleset, 1, wizard, board=board, spawns=spawns
+        )
+        result = engine.resolve(
+            game,
+            combat,
+            SpellCastProposal(
+                actor_id=wizard.id, spell_id=spell_id, slot_level=slot_level
+            ),
+            collector,
+        )
+        assert result.valid, (spell_id, result.reason)
+        assert combat.economy.action_taken is True
+        assert wizard.spell_slots_used[slot_level - 1] == 1
+        assert _payloads(collector, "spell_cast")[-1]["target_ids"] == []
+        assert _payloads(collector, "spell_effect_applied") == [
+            {
+                "character_id": str(wizard.id),
+                "spell_id": spell_id,
+                "kind": "utility",
+            }
+        ]
+        spent = _payloads(collector, "slot_spent")
+        assert len(spent) == 1
+        assert spent[0]["level"] == slot_level
+        assert wizard.concentrating_on is None
+        assert active_effects(combat, wizard.id) == []
+
+    # floating_disk is a ritual row, but in combat the ritual flag is
+    # data-only: the normal cast path spends its action and slot.
+    assert ruleset.spell("floating_disk").ritual is True
+    assert ruleset.spell("knock").ritual is False
+    assert ruleset.spell("rope_trick").ritual is False
+
+
+def test_utility_range_row_casts_without_board(ruleset):
+    cases = (
+        ("floating_disk", 1),
+        ("knock", 2),
+        ("rope_trick", 2),
+    )
+    for spell_id, slot_level in cases:
+        wizard = _utility_wizard(level=3)
+        engine, combat, collector, game, _goblin = _mobility_scene(
+            ruleset, 1, wizard
+        )
+        assert combat.board is None
+        result = engine.resolve(
+            game,
+            combat,
+            SpellCastProposal(
+                actor_id=wizard.id, spell_id=spell_id, slot_level=slot_level
+            ),
+            collector,
+        )
+        assert result.valid, (spell_id, result.reason)
+        assert wizard.spell_slots_used[slot_level - 1] == 1
+        assert _payloads(collector, "spell_effect_applied") == [
+            {
+                "character_id": str(wizard.id),
+                "spell_id": spell_id,
+                "kind": "utility",
+            }
+        ]
+
+
+def test_existing_utility_targeted_cast_unchanged(ruleset):
+    # An existing range>0 utility row keeps validating an explicitly named
+    # target: the no-target early return applies only when target_id is None.
+    wizard = _utility_wizard(
+        level=1, prepared=("floating_disk",), cantrips=("fire_bolt", "message")
+    )
+    board = Board(width=40, height=4)
+    spawns = Spawns(party=(Square(0, 0),), enemies=(Square(10, 0),))
+    engine, combat, collector, game, goblin = _mobility_scene(
+        ruleset, 1, wizard, board=board, spawns=spawns
+    )
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=wizard.id,
+            spell_id="message",
+            slot_level=0,
+            target_id=goblin.id,
+        ),
+        collector,
+    )
+    assert result.valid, result.reason
+    assert _payloads(collector, "spell_cast")[-1]["target_ids"] == [
+        str(goblin.id)
+    ]
+    assert _payloads(collector, "spell_effect_applied") == [
+        {
+            "character_id": str(wizard.id),
+            "spell_id": "message",
+            "kind": "utility",
+        }
+    ]
+    assert combat.economy.action_taken is True
+
+    # An explicit out-of-range target (150 ft > message's 120 ft) is still
+    # rejected before the slot/action is spent.
+    wizard2 = _utility_wizard(
+        level=1, prepared=("floating_disk",), cantrips=("fire_bolt", "message")
+    )
+    far_board = Board(width=40, height=4)
+    far_spawns = Spawns(party=(Square(0, 0),), enemies=(Square(30, 0),))
+    engine2, combat2, collector2, game2, goblin2 = _mobility_scene(
+        ruleset, 1, wizard2, board=far_board, spawns=far_spawns
+    )
+    rejected = engine2.resolve(
+        game2,
+        combat2,
+        SpellCastProposal(
+            actor_id=wizard2.id,
+            spell_id="message",
+            slot_level=0,
+            target_id=goblin2.id,
+        ),
+        collector2,
+    )
+    assert (rejected.valid, rejected.error_code) == (False, "invalid_target")
+    assert "out of range" in rejected.reason
+    assert _payloads(collector2, "spell_effect_applied") == []
+    assert combat2.economy.action_taken is False

@@ -592,6 +592,11 @@ class SpellCastResolver:
         proposal: SpellCastProposal,
     ) -> ValidationResult | None:
         """One target's identity, range, line of sight, and cover."""
+        if spell.effect == "utility" and proposal.target_id is None:
+            # A target-less utility outcome (floating_disk, knock,
+            # rope_trick) needs no target, line of sight, or board; its
+            # range and duration are data-only (mobility spec §2.7).
+            return None
         if spell.range_ft == 0:
             # Self-cast: no target square to reach. A targeted effect still
             # needs a target on the proposal — _targets drops it for a

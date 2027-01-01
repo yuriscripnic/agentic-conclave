@@ -2883,3 +2883,34 @@ def test_telekinesis_requires_str_save_conc_and_range(tmp_path: Path) -> None:
     assert shipped.damage_type == "" and shipped.scaling == "none"
     assert shipped.targets_count == 1
     assert set(shipped.classes) == {"wizard"}
+
+
+# --- mobility Task 6: utility mobility rows -----------------------------------
+
+
+def test_utility_mobility_rows_match_srd() -> None:
+    shipped = load_ruleset(SHIPPED)
+    expected = {
+        # spell_id: (level, range_ft, duration_rounds, ritual)
+        "floating_disk": (1, 30, 600, True),
+        "knock": (2, 60, 0, False),
+        "rope_trick": (2, 5, 600, False),
+    }
+    for spell_id, (level, range_ft, duration_rounds, ritual) in expected.items():
+        row = shipped.spell(spell_id)
+        assert row.status == "active" and not row.is_deferred, spell_id
+        assert row.level == level, spell_id
+        assert row.casting_time == "action", spell_id
+        assert row.range_ft == range_ft, spell_id
+        assert row.duration_rounds == duration_rounds, spell_id
+        assert row.ritual is ritual, spell_id
+        assert row.effect == "utility", spell_id
+        assert row.concentration is False, spell_id
+        assert row.aoe == "", spell_id
+        assert row.scaling == "none", spell_id
+        assert row.save_ability == "", spell_id
+        assert row.save_success == "", spell_id
+        assert row.condition == "", spell_id
+        assert row.damage_die_count == 0 and row.damage_die_size == 0, spell_id
+        assert row.damage_type == "", spell_id
+        assert set(row.classes) == {"wizard"}, spell_id

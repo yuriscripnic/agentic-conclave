@@ -445,14 +445,15 @@ def test_active_deferred_split_matches_curation() -> None:
     reaction-economy row's 3 reaction-cast activations, the mobility
     Task 1 activation of fly, levitate and spider_climb, Task 2's
     activation of misty_step and dimension_door, Task 3's activation
-    of blink, Task 4's activation of reverse_gravity, and Task 5's
-    activation of telekinesis: 109 spells active
-    (mechanically shippable under the closed effect vocabulary), 176
+    of blink, Task 4's activation of reverse_gravity, Task 5's
+    activation of telekinesis, and Task 6's activation of floating_disk,
+    knock, and rope_trick: 112 spells active
+    (mechanically shippable under the closed effect vocabulary), 173
     deferred with a reason — 285 rows, the SRD 5.2 wizard/cleric list.
     wish is the canonical deferred 9th-level row: its open-ended effect
     has no engine vocabulary, so it is uncastable."""
     ruleset = load_srd_ruleset()
-    assert spell_coverage(ruleset) == (109, 176)
+    assert spell_coverage(ruleset) == (112, 173)
     wish = ruleset.spell("wish")
     assert wish.is_deferred
     assert wish.deferred_reason.strip()

@@ -170,3 +170,27 @@ def test_slot_totals_matches_shipped_srd_tables(ruleset):
 def test_slot_totals_above_max_level_rejected(ruleset):
     with pytest.raises(ValidationError):
         slot_totals("full", MAX_LEVEL + 1, ruleset)
+
+
+def test_utility_mobility_rows_are_active_utility_data(ruleset) -> None:
+    expected = {
+        # spell_id: (level, range_ft, duration_rounds, ritual)
+        "floating_disk": (1, 30, 600, True),
+        "knock": (2, 60, 0, False),
+        "rope_trick": (2, 5, 600, False),
+    }
+    for spell_id, (level, range_ft, duration_rounds, ritual) in expected.items():
+        spell = ruleset.spell(spell_id)
+        assert not spell.is_deferred and spell.status == "active", spell_id
+        assert spell.effect == "utility", spell_id
+        assert (spell.level, spell.range_ft, spell.duration_rounds) == (
+            level,
+            range_ft,
+            duration_rounds,
+        ), spell_id
+        assert spell.ritual is ritual, spell_id
+        assert spell.casting_time == "action", spell_id
+        assert spell.classes == ("wizard",), spell_id
+        assert spell.scaling == "none", spell_id
+        assert spell.damage_die_count == 0 and spell.damage_die_size == 0
+        assert spell.save_ability == "" and spell.condition == ""
