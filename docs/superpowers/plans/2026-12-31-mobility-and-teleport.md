@@ -119,9 +119,9 @@ tests/conformance/test_spell_conformance.py
 
 **Interfaces:** Spec §2.7, §5. Existing `utility` verb and `_utility` unchanged (records `SpellEffectApplied(kind="utility")` on the caster). `_single_target_geometry_check` gains an early return for `spell.effect == "utility" and proposal.target_id is None` before the range/target block (no target, LOS or board required). Data rows (all wizard, action, `scaling="none"`, empty save/condition, `ritual=false` except floating_disk): `floating_disk` (level 1, range 30, duration 600, `ritual=true`), `knock` (level 2, range 60, duration 0), `rope_trick` (level 2, range 5, duration 600).
 
-- [ ] **Step 1: failing tests** — `test_utility_mobility_spells_record_utility_without_targets` (each casts on a board with no target_id, spends its slot, records `SpellEffectApplied(kind="utility")`; floating_disk casts as ritual data-only in combat); `test_utility_range_row_casts_without_board`; loader test `test_utility_mobility_rows_match_srd` (levels, ranges, durations, ritual flag); existing utility rows with explicit targets keep working (`test_existing_utility_targeted_cast_unchanged`).
-- [ ] **Step 2: FAIL** → **Step 3: implement** (geometry early return, 3 rows) → **Step 4: PASS**
-- [ ] **Step 5: full suite + commit** — `feat(rules): floating disk, knock and rope trick utility outcomes`.
+- [x] **Step 1: failing tests** — `test_utility_mobility_spells_record_utility_without_targets` (each casts on a board with no target_id, spends its slot, records `SpellEffectApplied(kind="utility")`; floating_disk casts as ritual data-only in combat); `test_utility_range_row_casts_without_board`; loader test `test_utility_mobility_rows_match_srd` (levels, ranges, durations, ritual flag); existing utility rows with explicit targets keep working (`test_existing_utility_targeted_cast_unchanged`).
+- [x] **Step 2: FAIL** → **Step 3: implement** (geometry early return, 3 rows) → **Step 4: PASS**
+- [x] **Step 5: full suite + commit** — `feat(rules): floating disk, knock and rope trick utility outcomes`.
 
 ### Task 7: Coverage report, register, conformance
 
