@@ -31,21 +31,27 @@ from conformance._helpers import (
     scene as _scene,
 )
 from conformance._helpers import (
+    seed_after as _seed_after,
+)
+from conformance._helpers import (
     seed_with_rolls as _seed_with_rolls,
 )
 from conformance._helpers import (
     types as _types,
 )
 from domain.rules.conditions import ActiveCondition, ConditionType
-from domain.character.abilities import AbilityScores
+from domain.character.abilities import AbilityScores, AbilityType
 from domain.character.character import Character, CharacterClass, CharacterType
 from domain.character.vitals import HitPoints
+from domain.character.weapon import Weapon
+from domain.combat.damage import apply_damage_and_drop
 from domain.combat.engine import CombatEngine
 from domain.combat.state import Combat
 from domain.common.ids import CharacterId
 from domain.events.collector import EventCollector
 from domain.rules.actions import AttackProposal, SpellCastProposal
 from domain.rules.dice import DiceRoller
+from domain.rules.effects import active_effects, modifiers_for
 from domain.rules.spells import (
     spell_attack_bonus,
     spell_damage_dice,
@@ -422,14 +428,15 @@ def test_one_template_case_per_spell_type() -> None:
 
 
 def test_active_deferred_split_matches_curation() -> None:
-    """The R9 SRD curation plus the spell-vocabulary-growth activations
-    and flesh_to_stone's activation: 57 spells active (mechanically
-    shippable under the closed effect vocabulary), 228 deferred with a
-    reason — 285 rows, the SRD 5.2 wizard/cleric list. wish is the
-    canonical deferred 9th-level row: its open-ended effect has no engine
-    vocabulary, so it is uncastable."""
+    """The R9 SRD curation plus the spell-vocabulary-growth activations,
+    flesh_to_stone's activation, and the effect-modifier layer's 27
+    buff/debuff activations: 84 spells active (mechanically shippable under
+    the closed effect vocabulary), 201 deferred with a reason — 285 rows,
+    the SRD 5.2 wizard/cleric list. wish is the canonical deferred
+    9th-level row: its open-ended effect has no engine vocabulary, so it is
+    uncastable."""
     ruleset = load_srd_ruleset()
-    assert spell_coverage(ruleset) == (57, 228)
+    assert spell_coverage(ruleset) == (84, 201)
     wish = ruleset.spell("wish")
     assert wish.is_deferred
     assert wish.deferred_reason.strip()
@@ -1519,3 +1526,271 @@ def test_flesh_to_stone_concentration_break_frees_restrained_not_petrified() -> 
     assert wizard.concentrating_on is None
     assert target.has_condition(ConditionType.PETRIFIED)
     assert not target.has_condition(ConditionType.RESTRAINED)
+
+
+# --- effect-modifier layer (effect-modifier design §4-§5) -------------------------
+
+
+def test_save_buff_bane_penalizes_up_to_three_targets() -> None:
+    """SRD 5.2 bane: up to three creatures make Charisma saves; a failed
+    save subtracts 1d4 from attack rolls and saving throws while the
+    caster concentrates. Fewer than three targets is rejected before the
+    slot is spent (shipped all-or-nothing multi-target validation)."""
+    ruleset = load_srd_ruleset()
+    cleric = _cleric(level=5)  # WIS 16 (+3), prof +3 -> DC 14
+    cleric.prepare_spells(["sacred_flame"], ["bane"])
+    goblins = [_goblin() for _ in range(3)]
+    for index, goblin in enumerate(goblins):
+        goblin.name = f"Goblin {index + 1}"
+    # Four initiative d20s, then three CHA saves: 5 (fail), 20 (make), 4
+    # (fail); goblins have CHA -1 so the totals are 4, 19, 3 against DC 14.
+    seed = _seed_after(4, [5, 20, 4])
+    game, engine, combat, collector = _scene(
+        seed, cleric, *goblins, first=cleric, ruleset=ruleset
+    )
+
+    too_few = SpellCastProposal(
+        actor_id=cleric.id,
+        spell_id="bane",
+        slot_level=1,
+        target_ids=(goblins[0].id, goblins[1].id),
+    )
+    assert not engine.resolve(game, combat, too_few, collector).valid
+    assert cleric.spell_slots_used == (0,) * 9
+
+    proposal = SpellCastProposal(
+        actor_id=cleric.id,
+        spell_id="bane",
+        slot_level=1,
+        target_ids=tuple(goblin.id for goblin in goblins),
+    )
+    assert engine.resolve(game, combat, proposal, collector).valid
+    saves = [e for e in collector.events if e.event_type == "spell_save_resolved"]
+    assert [e.payload["success"] for e in saves] == [False, True, False]
+    assert all(e.payload["ability"] == "cha" for e in saves)
+    assert all(e.payload["dc"] == 14 for e in saves)
+    for target in (goblins[0], goblins[2]):
+        mods = modifiers_for(combat, target.id)
+        assert mods.attack_roll_penalty_die == (1, 4)
+        assert mods.save_penalty_die == (1, 4)
+    assert active_effects(combat, goblins[1].id) == []
+    assert cleric.concentrating_on == "bane"
+
+
+def test_save_buff_ray_of_enfeeblement_repeat_save_ends_it() -> None:
+    """SRD 5.2 ray of enfeeblement: a failed Constitution save gives STR
+    attack disadvantage; the target repeats the save at the end of each of
+    its turns, and a success removes the effect."""
+    ruleset = load_srd_ruleset()
+    wizard = _wizard(level=5)  # INT 16 (+3), prof +3 -> DC 14
+    wizard.prepare_spells(["fire_bolt"], ["ray_of_enfeeblement"])
+    goblin = _goblin(hp=60)
+    # Two initiative d20s, the initial CON save 5 (fail), then the
+    # end-of-turn CON save 18 (success).
+    seed = _seed_after(2, [5, 18])
+    game, engine, combat, collector = _scene(
+        seed, wizard, goblin, first=wizard, ruleset=ruleset
+    )
+    proposal = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="ray_of_enfeeblement",
+        slot_level=2,
+        target_id=goblin.id,
+    )
+    assert engine.resolve(game, combat, proposal, collector).valid
+    effect = active_effects(combat, goblin.id)[0]
+    assert effect.kind == "ray_of_enfeeblement"
+    assert effect.save_ability is AbilityType.CONSTITUTION
+    assert effect.save_dc == 14
+    assert modifiers_for(combat, goblin.id).strength_attack_disadvantage is True
+
+    engine.advance_turn(game, combat, collector)  # wizard -> goblin
+    collector.drain()
+    engine.advance_turn(game, combat, collector)  # goblin's end-of-turn save
+    requested = _last(collector, "recovery_save_requested")
+    assert requested.payload["condition_type"] == "ray_of_enfeeblement"
+    assert requested.payload["ability"] == "constitution"
+    assert requested.payload["dc"] == 14
+    resolved = _last(collector, "recovery_save_resolved")
+    assert resolved.payload["condition_type"] == "ray_of_enfeeblement"
+    assert resolved.payload["dc"] == 14
+    assert resolved.payload["success"] is True
+    assert active_effects(combat, goblin.id) == []
+    assert modifiers_for(combat, goblin.id).strength_attack_disadvantage is False
+
+
+def test_weapon_attack_true_strike_uses_casting_ability_and_radiant_damage() -> None:
+    """SRD 5.2 true strike: one weapon attack using the spellcasting ability
+    for attack and damage, dealing radiant damage with cantrip scaling (+1d6
+    at character level 5)."""
+    ruleset = load_srd_ruleset()
+    wizard = _wizard(level=5)  # INT 16 (+3), prof +3 -> spell attack +6
+    wizard.equipped_weapon = Weapon(
+        weapon_id="longsword",
+        name="Longsword",
+        damage_die_count=1,
+        damage_die_size=8,
+        range_ft=5,
+        ability=AbilityType.STRENGTH,
+        damage_type="slashing",
+    )
+    wizard.prepare_spells(["true_strike"], [])
+    goblin = _goblin(hp=60)
+    # Two initiative d20s, then the attack roll 12: 12 + 6 hits AC 13.
+    seed = _seed_after(2, [12])
+    game, engine, combat, collector = _scene(
+        seed, wizard, goblin, first=wizard, ruleset=ruleset
+    )
+    proposal = SpellCastProposal(
+        actor_id=wizard.id, spell_id="true_strike", target_id=goblin.id
+    )
+    assert engine.resolve(game, combat, proposal, collector).valid
+    assert combat.economy.action_taken is True
+    attack = _last(collector, "attack_resolved")
+    assert attack.payload["attack_bonus"] == 6  # INT +3 + proficiency +3
+    assert attack.payload["hit"] is True
+
+    mirror = DiceRoller(seed=seed)
+    mirror.roll_d20()
+    mirror.roll_d20()  # initiative
+    assert mirror.roll_d20().natural == 12
+    expected = mirror.roll(1, 8).total + 3 + mirror.roll(1, 6).total
+    damage = _last(collector, "damage_applied")
+    assert damage.payload["damage_type"] == "radiant"
+    assert damage.payload["amount"] == expected
+    assert goblin.hit_points.current == 60 - expected
+
+
+def test_choice_buff_stores_choice_and_applies_it() -> None:
+    """The closed per-spell choice is validated before slot spend, stored
+    on the active effect, and selects the modifier row: protection_from_energy
+    resists the chosen damage type and enhance_ability grants advantage on
+    checks with the chosen ability."""
+    ruleset = load_srd_ruleset()
+
+    # protection_from_energy: missing choice rejects; "cold" resists cold.
+    wizard = _wizard(level=5)
+    wizard.prepare_spells(["fire_bolt"], ["protection_from_energy"])
+    goblin = _goblin(hp=60)
+    game, engine, combat, collector = _scene(
+        _seed_with_rolls([15, 3]), wizard, goblin, first=wizard, ruleset=ruleset
+    )
+    missing = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="protection_from_energy",
+        slot_level=3,
+        target_id=wizard.id,
+    )
+    assert not engine.resolve(game, combat, missing, collector).valid
+    assert wizard.spell_slots_used == (0,) * 9
+    proposal = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="protection_from_energy",
+        slot_level=3,
+        target_id=wizard.id,
+        choice="cold",
+    )
+    assert engine.resolve(game, combat, proposal, collector).valid
+    effect = active_effects(combat, wizard.id)[0]
+    assert effect.kind == "protection_from_energy"
+    assert effect.choice == "cold"
+    assert modifiers_for(combat, wizard.id).damage_resistances == frozenset(
+        {"cold"}
+    )
+    # Both concentration saves roll natural 20 (CON +1) so the effect holds.
+    save_dice = DiceRoller(seed=_seed_with_rolls([20, 20]))
+    start = wizard.hit_points.current
+    apply_damage_and_drop(
+        game, combat, collector, wizard, 10, save_dice, damage_type="cold"
+    )
+    assert wizard.hit_points.current == start - 5
+    apply_damage_and_drop(
+        game, combat, collector, wizard, 10, save_dice, damage_type="fire"
+    )
+    assert wizard.hit_points.current == start - 15
+
+    # enhance_ability: choice "int" grants advantage on INT checks.
+    wizard2 = _wizard(level=5)
+    wizard2.prepare_spells(["fire_bolt"], ["enhance_ability"])
+    goblin2 = _goblin()
+    game2, engine2, combat2, collector2 = _scene(
+        _seed_with_rolls([15, 3]), wizard2, goblin2, first=wizard2, ruleset=ruleset
+    )
+    proposal2 = SpellCastProposal(
+        actor_id=wizard2.id,
+        spell_id="enhance_ability",
+        slot_level=2,
+        target_id=wizard2.id,
+        choice="int",
+    )
+    assert engine2.resolve(game2, combat2, proposal2, collector2).valid
+    effect2 = active_effects(combat2, wizard2.id)[0]
+    assert effect2.kind == "enhance_ability"
+    assert effect2.choice == "int"
+    assert modifiers_for(
+        combat2, wizard2.id
+    ).check_advantage_abilities == frozenset({AbilityType.INTELLIGENCE})
+
+
+def test_invisibility_lifecycle_ends_on_attack_and_on_cast() -> None:
+    """SRD 5.2 invisibility: the target is invisible until it makes an
+    attack roll or casts a spell; the spell ends and the INVISIBLE
+    condition is stripped with it."""
+    ruleset = load_srd_ruleset()
+
+    # Ends on the target's attack roll.
+    wizard = _wizard(level=5)
+    wizard.prepare_spells(["fire_bolt"], ["invisibility"])
+    fighter = _fighter()
+    goblin = _goblin()
+    seed = _seed_with_rolls([15])
+    game, engine, combat, collector = _scene(
+        seed, wizard, fighter, goblin, first=wizard, ruleset=ruleset
+    )
+    cast = SpellCastProposal(
+        actor_id=wizard.id,
+        spell_id="invisibility",
+        slot_level=2,
+        target_id=fighter.id,
+    )
+    assert engine.resolve(game, combat, cast, collector).valid
+    assert fighter.has_condition(ConditionType.INVISIBLE)
+    assert wizard.concentrating_on == "invisibility"
+    while combat.active_actor() != fighter.id:
+        engine.advance_turn(game, combat, collector)
+    assert engine.resolve(
+        game,
+        combat,
+        AttackProposal(actor_id=fighter.id, target_id=goblin.id),
+        collector,
+    ).valid
+    assert not fighter.has_condition(ConditionType.INVISIBLE)
+    assert active_effects(combat, fighter.id) == []
+    assert wizard.concentrating_on is None
+
+    # Ends when the invisible target casts a spell.
+    wizard2 = _wizard(level=5)
+    wizard2.prepare_spells(["fire_bolt"], ["invisibility"])
+    goblin2 = _goblin(hp=60)
+    seed2 = _seed_with_rolls([15])
+    game2, engine2, combat2, collector2 = _scene(
+        seed2, wizard2, goblin2, first=wizard2, ruleset=ruleset
+    )
+    self_cast = SpellCastProposal(
+        actor_id=wizard2.id,
+        spell_id="invisibility",
+        slot_level=2,
+        target_id=wizard2.id,
+    )
+    assert engine2.resolve(game2, combat2, self_cast, collector2).valid
+    assert wizard2.has_condition(ConditionType.INVISIBLE)
+    engine2.advance_turn(game2, combat2, collector2)  # wizard -> goblin
+    engine2.advance_turn(game2, combat2, collector2)  # goblin -> wizard
+    assert combat2.active_actor() == wizard2.id
+    bolt = SpellCastProposal(
+        actor_id=wizard2.id, spell_id="fire_bolt", target_id=goblin2.id
+    )
+    assert engine2.resolve(game2, combat2, bolt, collector2).valid
+    assert not wizard2.has_condition(ConditionType.INVISIBLE)
+    assert active_effects(combat2, wizard2.id) == []
+    assert wizard2.concentrating_on is None

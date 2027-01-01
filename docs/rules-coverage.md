@@ -6,7 +6,7 @@ Regenerating must reproduce this file byte-for-byte; the freshness test
 
 ## Actions
 
-Every `ActionType` member and the resolver that owns it. All 19 members
+Every `ActionType` member and the resolver that owns it. All 20 members
 resolve; none is deferred. `move` spends the turn's movement budget, not
 the action pool (R3 spec §1), and resolves through `MoveResolver`
 (Bridge design §3). `opportunity_attack` resolves through the same
@@ -33,6 +33,7 @@ the action pool (R3 spec §1), and resolves through `MoveResolver`
 | unequip_armor | UnequipArmorResolver |
 | cast_spell | SpellCastResolver |
 | opportunity_attack | AttackResolver (shared instance; reaction-economy design §2.2) |
+| breath_weapon | BreathWeaponResolver |
 
 ## Conditions
 
@@ -65,29 +66,23 @@ progression conformance cases).
 
 ## Spells
 
-The registry holds 57 active and 228 deferred spells (285 total); the SRD 5.2 wizard/cleric list is the only spell data shipped. Deferred spells are uncastable; each carries
+The registry holds 84 active and 201 deferred spells (285 total); the SRD 5.2 wizard/cleric list is the only spell data shipped. Deferred spells are uncastable; each carries
 a `deferred_reason` naming the engine vocabulary gap it waits on.
 
 Deferred spells by first deferred reason:
 
 | Reason | Count | Vocabulary gap |
 |---|---|---|
-| AC formula override is not in implemented vocabulary | 1 | no AC-replacement or formula-override effect |
-| bespoke buff effect is not in implemented vocabulary | 2 | the spell's bespoke buff semantics exceed the flat AC/speed buff layer |
 | bespoke spell semantics are not in implemented vocabulary | 4 | the spell's bespoke semantics need a dedicated resolver |
-| condition or forced behavior is not in implemented vocabulary | 26 | the condition or forced behavior it applies is outside the condition registry |
-| effect is not in implemented vocabulary | 83 | the spell's mechanical effect has no implemented effect verb |
+| condition or forced behavior is not in implemented vocabulary | 25 | the condition or forced behavior it applies is outside the condition registry |
+| effect is not in implemented vocabulary | 69 | the spell's mechanical effect has no implemented effect verb |
 | effect not in implemented vocabulary | 1 | the spell's mechanical effect has no implemented effect verb |
-| enemy roll-penalty debuff is not in implemented vocabulary | 1 | no debuff that penalizes a hostile creature's rolls |
 | flat no-dice healing is not in implemented vocabulary | 1 | no flat, non-dice healing effect |
 | max-HP or temporary-HP change is not in implemented vocabulary | 2 | no maximum-HP or temporary-HP modification |
-| movement modifier buff is not in implemented vocabulary | 1 | no movement-distance modifier buff (for example, a jump-distance bonus) |
 | multi-area template placement is not in implemented vocabulary | 2 | no single cast placing multiple AoE templates |
 | out-of-combat or ritual utility is not in implemented vocabulary | 10 | no out-of-combat or ritual utility effect |
-| protective ward or forced-target effect is not in implemented vocabulary | 1 | no protective ward that forces attackers to target another creature |
 | raising or creating undead is not in implemented vocabulary | 2 | no undead creation (a summoning gap plus an NPC-spawning gap) |
 | reaction cast is not in implemented vocabulary | 1 | no reaction-triggered casting |
-| resistance or immunity buff is not in implemented vocabulary | 6 | no damage-resistance or condition-immunity buff layer |
 | summoning a creature or object is not in implemented vocabulary | 14 | no runtime creature/object summoning |
 | sustained effect is not in implemented vocabulary | 10 | no round-over-round sustained effect (repositioning or re-resolution) |
 | sustained illusion is not in implemented vocabulary | 4 | no sustained, controllable illusion |
@@ -99,7 +94,7 @@ Deferred spells by first deferred reason:
 
 ## Documented deviations
 
-SRD 5.2 deviations the R1-R9 programmes and the Part IV closure plans deliberately shipped, pinned by the conformance suite (R10 spec §3). The report documents them rather than hides them:
+SRD 5.2 deviations the R1-R9 programmes, the Part IV closure plans, and the effect-modifier layer deliberately shipped, pinned by the conformance suite (R10 spec §3). The report documents them rather than hides them:
 
 - "creatures of your choice" AoE targeting resolves to everyone-but-caster, with per-creature independent damage rolls (R9 Task 6);
 - thunderwave's cube anchors east by default (R9 Task 4);
@@ -123,4 +118,21 @@ SRD 5.2 deviations the R1-R9 programmes and the Part IV closure plans deliberate
 - cylinder AoE templates have no height: on the 2D grid a cylinder is its radius disc with no vertical extension (row 30);
 - ice_storm's split damage is simplified to its primary type: 2d8 bludgeoning is rolled and the 2d6 cold is omitted (row 30);
 - prayer_of_healing's 10-minute casting time is modeled as an action: the casting-time vocabulary has no long-cast value (row 30);
-- scorching_ray and chain_lightning scale damage dice by slot level on upcast; SRD 5.2 upcasting adds rays (scorching_ray) or targets (chain_lightning) instead (row 30).
+- scorching_ray and chain_lightning scale damage dice by slot level on upcast; SRD 5.2 upcasting adds rays (scorching_ray) or targets (chain_lightning) instead (row 30);
+- invisibility ends when the target makes an attack roll or casts a spell (breaking the caster's concentration with reason `spell_ended`) rather than on any damage roll; greater_invisibility ignores both triggers (effect-modifier layer);
+- freedom_of_movement sets `ignores_difficult_terrain` but the engine has no difficult-terrain movement model, so the flag has no consult site; its auto-escape from grapples is not modeled and the existing Escape action applies (effect-modifier layer);
+- protection_from_evil (protection_from_evil_and_good) gives creature types from the SRD list disadvantage on attack rolls against the target and blocks charm/frightened only; the SRD possession/dominate clause is not modeled (effect-modifier layer);
+- guidance and resistance apply their d4 to the target's next ability check or saving throw respectively and then remove the effect; the SRD choice of skill for guidance and damage type for resistance is not modeled (effect-modifier layer);
+- enlarge_reduce targets allies only (buff validation) and does not model size categories; enlarge applies STR check/save advantage and +1d4 weapon/spell-attack damage, reduce the inverse (effect-modifier layer);
+- magic_weapon follows the SRD 5.2 upcast schedule (+1 at 2nd, +2 at 3rd-5th, +3 at 6th+) and its attack/damage bonus is shared through the effect lookup by spell attacks as well as weapon attacks (effect-modifier layer);
+- warding_bond's 60-ft separation is checked at damage and consult time, not on movement; the transferred damage is untyped, ignores the caster's resistances, and does not chain to further warding bonds (effect-modifier layer);
+- ray_of_enfeeblement applies STR-attack disadvantage only on a failed save; the SRD 2024 success-side clause is not modeled (effect-modifier layer);
+- beacon_of_hope's allies-within-30-ft aura is attached to all living same-side creatures at cast time and filtered by range at consult time (30 ft per shipped row); without a board range cannot be measured and effects stay active (effect-modifier layer);
+- fire_shield resists the chosen type and retaliates with 2d8 of the other type on a melee hit; a melee-range weapon (range <= 5 ft) counts as within 5 ft when no board is present (effect-modifier layer);
+- mirror_image applies to spell attack hits as well as weapon attack hits; a redirected hit records AttackResolved as a miss without a critical (effect-modifier layer);
+- sanctuary forces a WIS save before weapon and spell attack rolls only; save-based/area spells and auto-damage bypass it, and the SRD clause ending the spell when the warded creature attacks or casts is not modeled (effect-modifier layer);
+- jump is modeled as spending 10 ft of movement for one move of up to 30 ft once per turn; normal moves within budget do not consume it and speed 0 blocks it (effect-modifier layer);
+- true_strike makes one equipped-weapon attack using the casting ability with fixed radiant damage and cantrip scaling of 0/1d6/2d6/3d6 extra radiant dice at levels 1/5/11/17 (effect-modifier layer);
+- dragons_breath grants a 15-ft cone breath action that costs the action (not a bonus action), deals fixed fire damage equal to the effect's stored d6 count, and uses the caster's spell save DC captured at cast time; the cone also affects allies (effect-modifier layer);
+- bane requires three targets (all-or-nothing multi-target validation) and subtracts a rolled d4 from attack rolls and saving throws until concentration ends (effect-modifier layer);
+- death_ward clamps the triggering DamageApplied event to the damage actually taken (HP ends at 1) and records SpellEffectApplied(kind='death_ward_triggered') afterwards (effect-modifier layer).

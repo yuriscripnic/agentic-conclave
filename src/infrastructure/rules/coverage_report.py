@@ -80,6 +80,7 @@ def _resolver_classes() -> tuple[type[ActionResolver], ...]:
     from domain.rules.actions import (
         AbilityCheckResolver,
         AttackResolver,
+        BreathWeaponResolver,
         DashResolver,
         DisengageResolver,
         DodgeResolver,
@@ -117,6 +118,7 @@ def _resolver_classes() -> tuple[type[ActionResolver], ...]:
         EscapeResolver,
         UnequipArmorResolver,
         SpellCastResolver,
+        BreathWeaponResolver,
     )
 
 
@@ -132,7 +134,7 @@ def _actions_section() -> list[str]:
     lines = [
         "## Actions",
         "",
-        "Every `ActionType` member and the resolver that owns it. All 19 members",
+        "Every `ActionType` member and the resolver that owns it. All 20 members",
         "resolve; none is deferred. `move` spends the turn's movement budget, not",
         "the action pool (R3 spec §1), and resolves through `MoveResolver`",
         "(Bridge design §3). `opportunity_attack` resolves through the same",
@@ -410,7 +412,68 @@ _DEVIATIONS: tuple[str, ...] = (
     " casting-time vocabulary has no long-cast value (row 30);",
     "- scorching_ray and chain_lightning scale damage dice by slot level on"
     " upcast; SRD 5.2 upcasting adds rays (scorching_ray) or targets"
-    " (chain_lightning) instead (row 30).",
+    " (chain_lightning) instead (row 30);",
+    "- invisibility ends when the target makes an attack roll or casts a spell"
+    " (breaking the caster's concentration with reason `spell_ended`) rather"
+    " than on any damage roll; greater_invisibility ignores both triggers"
+    " (effect-modifier layer);",
+    "- freedom_of_movement sets `ignores_difficult_terrain` but the engine"
+    " has no difficult-terrain movement model, so the flag has no consult"
+    " site; its auto-escape from grapples is not modeled and the existing"
+    " Escape action applies (effect-modifier layer);",
+    "- protection_from_evil (protection_from_evil_and_good) gives creature"
+    " types from the SRD list disadvantage on attack rolls against the target"
+    " and blocks charm/frightened only; the SRD possession/dominate clause is"
+    " not modeled (effect-modifier layer);",
+    "- guidance and resistance apply their d4 to the target's next ability"
+    " check or saving throw respectively and then remove the effect; the SRD"
+    " choice of skill for guidance and damage type for resistance is not"
+    " modeled (effect-modifier layer);",
+    "- enlarge_reduce targets allies only (buff validation) and does not model"
+    " size categories; enlarge applies STR check/save advantage and +1d4"
+    " weapon/spell-attack damage, reduce the inverse (effect-modifier layer);",
+    "- magic_weapon follows the SRD 5.2 upcast schedule (+1 at 2nd, +2 at"
+    " 3rd-5th, +3 at 6th+) and its attack/damage bonus is shared through the"
+    " effect lookup by spell attacks as well as weapon attacks"
+    " (effect-modifier layer);",
+    "- warding_bond's 60-ft separation is checked at damage and consult time,"
+    " not on movement; the transferred damage is untyped, ignores the caster's"
+    " resistances, and does not chain to further warding bonds"
+    " (effect-modifier layer);",
+    "- ray_of_enfeeblement applies STR-attack disadvantage only on a failed"
+    " save; the SRD 2024 success-side clause is not modeled"
+    " (effect-modifier layer);",
+    "- beacon_of_hope's allies-within-30-ft aura is attached to all living"
+    " same-side creatures at cast time and filtered by range at consult time"
+    " (30 ft per shipped row); without a board range cannot be measured and"
+    " effects stay active (effect-modifier layer);",
+    "- fire_shield resists the chosen type and retaliates with 2d8 of the"
+    " other type on a melee hit; a melee-range weapon (range <= 5 ft) counts"
+    " as within 5 ft when no board is present (effect-modifier layer);",
+    "- mirror_image applies to spell attack hits as well as weapon attack"
+    " hits; a redirected hit records AttackResolved as a miss without a"
+    " critical (effect-modifier layer);",
+    "- sanctuary forces a WIS save before weapon and spell attack rolls only;"
+    " save-based/area spells and auto-damage bypass it, and the SRD clause"
+    " ending the spell when the warded creature attacks or casts is not"
+    " modeled (effect-modifier layer);",
+    "- jump is modeled as spending 10 ft of movement for one move of up to"
+    " 30 ft once per turn; normal moves within budget do not consume it and"
+    " speed 0 blocks it (effect-modifier layer);",
+    "- true_strike makes one equipped-weapon attack using the casting ability"
+    " with fixed radiant damage and cantrip scaling of 0/1d6/2d6/3d6 extra"
+    " radiant dice at levels 1/5/11/17 (effect-modifier layer);",
+    "- dragons_breath grants a 15-ft cone breath action that costs the action"
+    " (not a bonus action), deals fixed fire damage equal to the effect's"
+    " stored d6 count, and uses the caster's spell save DC captured at cast"
+    " time; the cone also affects allies (effect-modifier layer);",
+    "- bane requires three targets (all-or-nothing multi-target validation) and"
+    " subtracts a rolled d4 from attack rolls and saving throws until"
+    " concentration ends (effect-modifier layer);",
+    "- death_ward clamps the triggering DamageApplied event to the damage"
+    " actually taken (HP ends at 1) and records"
+    " SpellEffectApplied(kind='death_ward_triggered') afterwards"
+    " (effect-modifier layer).",
 )
 
 
@@ -418,8 +481,9 @@ def _deviations_section() -> list[str]:
     return [
         "## Documented deviations",
         "",
-        "SRD 5.2 deviations the R1-R9 programmes and the Part IV closure plans"
-        " deliberately shipped, pinned by the conformance suite (R10 spec §3)."
+        "SRD 5.2 deviations the R1-R9 programmes, the Part IV closure plans,"
+        " and the effect-modifier layer deliberately shipped, pinned by the"
+        " conformance suite (R10 spec §3)."
         " The report documents them rather than hides them:",
         "",
         *_DEVIATIONS,

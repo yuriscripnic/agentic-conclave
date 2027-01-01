@@ -48,28 +48,40 @@ DEVIATIONS = (
     "ice_storm's split damage",
     "10-minute casting time",
     "scale damage dice by slot level",
+    "invisibility ends when the target makes an attack roll",
+    "no difficult-terrain movement model",
+    "possession/dominate clause",
+    "choice of skill for guidance",
+    "does not model size categories",
+    "shared through the effect lookup by spell attacks",
+    "not on movement",
+    "success-side clause",
+    "allies-within-30-ft aura",
+    "retaliates with 2d8 of the other type",
+    "applies to spell attack hits",
+    "sanctuary forces a WIS save before weapon and spell attack rolls only",
+    "spending 10 ft of movement for one move of up to 30 ft",
+    "fixed radiant damage",
+    "15-ft cone breath action",
+    "bane requires three targets",
+    "death_ward clamps",
 )
 
 # Deferred-reason buckets after the spell-vocabulary-growth activations,
-# the Task 4 reason refresh, and flesh_to_stone's activation in the
-# petrified-condition row (57 active / 228 deferred of 285).
+# the Task 4 reason refresh, flesh_to_stone's activation in the
+# petrified-condition row, and the effect-modifier layer's activation of
+# the 27 buff/debuff spells (84 active / 201 deferred of 285).
 DEFERRED_BUCKETS = {
-    "AC formula override is not in implemented vocabulary": 1,
-    "bespoke buff effect is not in implemented vocabulary": 2,
     "bespoke spell semantics are not in implemented vocabulary": 4,
-    "condition or forced behavior is not in implemented vocabulary": 26,
-    "effect is not in implemented vocabulary": 83,
+    "condition or forced behavior is not in implemented vocabulary": 25,
+    "effect is not in implemented vocabulary": 69,
     "effect not in implemented vocabulary": 1,
-    "enemy roll-penalty debuff is not in implemented vocabulary": 1,
     "flat no-dice healing is not in implemented vocabulary": 1,
     "max-HP or temporary-HP change is not in implemented vocabulary": 2,
-    "movement modifier buff is not in implemented vocabulary": 1,
     "multi-area template placement is not in implemented vocabulary": 2,
     "out-of-combat or ritual utility is not in implemented vocabulary": 10,
-    "protective ward or forced-target effect is not in implemented vocabulary": 1,
     "raising or creating undead is not in implemented vocabulary": 2,
     "reaction cast is not in implemented vocabulary": 1,
-    "resistance or immunity buff is not in implemented vocabulary": 6,
     "summoning a creature or object is not in implemented vocabulary": 14,
     "sustained effect is not in implemented vocabulary": 10,
     "sustained illusion is not in implemented vocabulary": 4,
@@ -123,8 +135,11 @@ def test_report_actions_section_covers_every_action_type() -> None:
         "escape",
         "unequip_armor",
         "cast_spell",
+        "opportunity_attack",
+        "breath_weapon",
     ):
         assert member in report, member
+    assert "All 20 members" in report
 
 
 def test_report_conditions_compare_against_srd_list() -> None:
@@ -159,7 +174,7 @@ def test_report_spells_section_pins_deferred_reason_buckets() -> None:
     ruleset = _ruleset()
     report = build_coverage_report(ruleset)
     assert "unmapped vocabulary gap" not in report
-    assert sum(DEFERRED_BUCKETS.values()) == 228
+    assert sum(DEFERRED_BUCKETS.values()) == 201
     buckets: dict[str, int] = {}
     for line in report.splitlines():
         if line.startswith("| ") and line.endswith(" |") and " | " in line:
