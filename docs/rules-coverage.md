@@ -135,4 +135,8 @@ SRD 5.2 deviations the R1-R9 programmes, the Part IV closure plans, and the effe
 - true_strike makes one equipped-weapon attack using the casting ability with fixed radiant damage and cantrip scaling of 0/1d6/2d6/3d6 extra radiant dice at levels 1/5/11/17 (effect-modifier layer);
 - dragons_breath grants a 15-ft cone breath action that costs the action (not a bonus action), deals fixed fire damage equal to the effect's stored d6 count, and uses the caster's spell save DC captured at cast time; the cone also affects allies (effect-modifier layer);
 - bane requires three targets (all-or-nothing multi-target validation) and subtracts a rolled d4 from attack rolls and saving throws until concentration ends (effect-modifier layer);
-- death_ward clamps the triggering DamageApplied event to the damage actually taken (HP ends at 1) and records SpellEffectApplied(kind='death_ward_triggered') afterwards (effect-modifier layer).
+- death_ward clamps the triggering DamageApplied event to the damage actually taken (HP ends at 1) and records SpellEffectApplied(kind='death_ward_triggered') afterwards (effect-modifier layer);
+- bane's save penalty die is not subtracted from death saving throws: a dying bane'd combatant rolls death saves without the penalty die while bless's d4 still applies (effect-modifier layer);
+- concentration effects do not expire at their spell's duration: a concentration effect keeps `rounds_remaining = None` and lasts while concentration holds, even past the row's duration_rounds (effect-modifier layer);
+- the stabilize check is a flat Wisdom check: Medicine proficiency and effect check modifiers such as guidance's d4 or check advantage are not applied (effect-modifier layer);
+- the breath weapon's cone origin is accepted from the proposal when in bounds, not pinned to the breather's square (effect-modifier layer).

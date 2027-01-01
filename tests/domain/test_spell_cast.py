@@ -3433,6 +3433,59 @@ def test_bane_subtracts_d4_from_attacks_and_saves_up_to_three_targets(ruleset):
     assert resolved["total"] == natural + 1 - penalty
 
 
+def test_bless_adds_d4_to_spell_attack_roll(ruleset):
+    # Final review finding 1: bless's seeded 1d4 rides spell attack rolls
+    # like weapon attacks, rolled before the d20 and before any bane die.
+    cleric = _task3_cleric(level=5)  # WIS +3, prof +3 -> spell attack +6
+    cleric.prepare_spells(
+        cantrips=("sacred_flame",), prepared=("bless", "guiding_bolt")
+    )
+    goblin = _goblin(hp=50)
+    seed = 7
+    engine, combat, collector, game = _task3_scene(
+        ruleset, cleric, enemies=(goblin,), seed=seed
+    )
+
+    assert engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="bless",
+            slot_level=1,
+            target_id=cleric.id,
+        ),
+        collector,
+    ).valid
+    engine.advance_turn(game, combat, collector)  # cleric -> goblin
+    engine.advance_turn(game, combat, collector)  # goblin -> cleric
+    assert combat.active_actor() == cleric.id
+    collector.drain()
+
+    result = engine.resolve(
+        game,
+        combat,
+        SpellCastProposal(
+            actor_id=cleric.id,
+            spell_id="guiding_bolt",
+            slot_level=1,
+            target_id=goblin.id,
+        ),
+        collector,
+    )
+
+    assert result.valid
+    mirror = DiceRoller(seed=seed)
+    mirror.roll_d20()  # initiative
+    mirror.roll_d20()  # initiative
+    bless_die = mirror.roll(1, 4).total
+    natural = mirror.roll_d20().natural
+    resolved = _payloads(collector, "attack_resolved")[-1]
+    assert resolved["roll"] == natural
+    assert resolved["attack_bonus"] == 6 + bless_die
+    assert resolved["total"] == natural + 6 + bless_die
+
+
 def test_ray_of_enfeeblement_disadvantages_strength_attacks_and_repeat_save_ends_it(
     ruleset,
 ):

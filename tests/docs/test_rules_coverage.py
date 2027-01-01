@@ -65,6 +65,10 @@ DEVIATIONS = (
     "15-ft cone breath action",
     "bane requires three targets",
     "death_ward clamps",
+    "bane's save penalty die is not subtracted from death saving throws",
+    "concentration effects do not expire at their spell's duration",
+    "the stabilize check is a flat Wisdom check",
+    "cone origin is accepted from the proposal",
 )
 
 # Deferred-reason buckets after the spell-vocabulary-growth activations,

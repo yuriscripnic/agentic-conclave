@@ -1207,6 +1207,8 @@ class SpellCastResolver:
             elif cover is CoverLevel.THREE_QUARTERS:
                 target_ac += 5
         attack_bonus = self._attack_bonus(combat, actor)
+        # Bless adds a seeded 1d4 to attack rolls (the weapon-attack path).
+        attack_bonus += bless_d4_bonus(game, actor.id, self._dice)
         attack_bonus -= roll_effect_dice(
             self._dice, modifiers_for(combat, actor.id).attack_roll_penalty_die
         )

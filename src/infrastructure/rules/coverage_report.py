@@ -473,7 +473,19 @@ _DEVIATIONS: tuple[str, ...] = (
     "- death_ward clamps the triggering DamageApplied event to the damage"
     " actually taken (HP ends at 1) and records"
     " SpellEffectApplied(kind='death_ward_triggered') afterwards"
-    " (effect-modifier layer).",
+    " (effect-modifier layer);",
+    "- bane's save penalty die is not subtracted from death saving throws:"
+    " a dying bane'd combatant rolls death saves without the penalty die"
+    " while bless's d4 still applies (effect-modifier layer);",
+    "- concentration effects do not expire at their spell's duration: a"
+    " concentration effect keeps `rounds_remaining = None` and lasts while"
+    " concentration holds, even past the row's duration_rounds"
+    " (effect-modifier layer);",
+    "- the stabilize check is a flat Wisdom check: Medicine proficiency and"
+    " effect check modifiers such as guidance's d4 or check advantage are"
+    " not applied (effect-modifier layer);",
+    "- the breath weapon's cone origin is accepted from the proposal when in"
+    " bounds, not pinned to the breather's square (effect-modifier layer).",
 )
 
 
